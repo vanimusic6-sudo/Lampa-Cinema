@@ -1,0 +1,50 @@
+name: Android DEV (source build)
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Ensure sources are imported
+        run: test -s android-offline/build.sh && test -s src/app.js
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Install Android SDK components
+        run: sdkmanager 'platforms;android-36' 'build-tools;36.0.0'
+      - name: Compile web sources
+        run: |
+          npm install --ignore-scripts --no-audit --no-fund
+          npm run build:offline
+      - name: Compile Android and sign with permanent DEV certificate
+        shell: bash
+        env:
+          LAMPA_KEYSTORE_BASE64: ${{ secrets.LAMPA_KEYSTORE_BASE64 }}
+          LAMPA_ANDROID_SIGNING_PASSWORD: ${{ secrets.LAMPA_ANDROID_SIGNING_PASSWORD }}
+        run: |
+          set -euo pipefail
+          : "${LAMPA_KEYSTORE_BASE64:?Configure LAMPA_KEYSTORE_BASE64 in Actions secrets}"
+          : "${LAMPA_ANDROID_SIGNING_PASSWORD:?Configure LAMPA_ANDROID_SIGNING_PASSWORD in Actions secrets}"
+          umask 077
+          export LAMPA_ANDROID_KEYSTORE="$(mktemp "$RUNNER_TEMP/lampa.XXXXXX.p12")"
+          trap 'rm -f "$LAMPA_ANDROID_KEYSTORE"' EXIT
+          printf '%s' "$LAMPA_KEYSTORE_BASE64" | base64 --decode > "$LAMPA_ANDROID_KEYSTORE"
+          unset LAMPA_KEYSTORE_BASE64
+          bash android-offline/build.sh
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose --print-certs build/android-offline/*-DEV.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Lampa-DEV
+          path: build/android-offline/*-DEV.apk
+          if-no-files-found: error
