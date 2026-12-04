@@ -362,5 +362,6 @@ export default {
     hide,
     close,
     closeAll,
+    nativeCompatible: ()=>Boolean(active && !active.onDraw && !active.onFullDraw && Array.isArray(active.items) && active.items.every(item=>item && !item.html && !item.onDraw && (!item.template || item.template==='selectbox_item' || item.template==='selectbox_icon'))),
     render
 }

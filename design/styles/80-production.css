@@ -57,3 +57,8 @@ body .card.cinema-feature-card .card__icons,body .card.cinema-feature-card .card
 
 /* Hide only stock transport chrome while Compose renders the controls. */
 body.cinema-native-player .player-panel,body.cinema-native-player .player-info{opacity:0!important;pointer-events:none!important}
+
+/* Local plugin/legacy surface only: preserve layout, hide unrelated sibling paint and input. */
+body.cinema-scoped .cinema-scope-hidden{opacity:0!important;pointer-events:none!important}
+body.cinema-scoped{background:transparent!important}
+body.cinema-scoped .cinema-local-surface{pointer-events:auto!important}

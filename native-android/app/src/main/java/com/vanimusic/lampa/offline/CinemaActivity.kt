@@ -10,6 +10,18 @@ import android.webkit.WebView
 import android.widget.FrameLayout
 import androidx.activity.compose.setContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.Spring
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.draw.shadow
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Canvas
@@ -69,7 +81,6 @@ import javax.net.ssl.HttpsURLConnection
 class CinemaActivity : MainActivity() {
     private var web: WebView? = null
     private var screen by mutableStateOf(Screen())
-    private var htmlOnly by mutableStateOf(false)
     private var inFlight = false
     private var busy = false
     private var generation = 0L
@@ -93,33 +104,42 @@ class CinemaActivity : MainActivity() {
                         delay(if (starting) 150L else 420L)
                     }
                 }
-                val native = screen.route != "web" && !htmlOnly
-                val nativePlayer = native && screen.route == "player"
+                val local = screen.route == "surface" && !starting
+                val nativePlayer = screen.route == "player" && !starting
+                val webVisible = local || nativePlayer
                 LaunchedEffect(nativePlayer) {
                     if (trustedOrigin()) web?.evaluateJavascript("window.CinemaNative && window.CinemaNative.chrome(" + nativePlayer + ")",null)
                 }
                 Box(Modifier.fillMaxSize().background(Ink).windowInsetsPadding(WindowInsets.safeDrawing)) {
-                    AndroidView(factory = { root }, modifier = Modifier.fillMaxSize(), update = {
-                        val blocked = native || starting
+                    // Same WebView and origin throughout. Only the active plugin/legacy surface is visible.
+                    AndroidView(factory = { root }, modifier = Modifier.fillMaxSize()
+                        .then(if(local) Modifier.padding(top=76.dp,bottom=12.dp,start=8.dp,end=8.dp).clip(RoundedCornerShape(20.dp)) else Modifier), update = {
+                        val blocked = !local
                         val wasBlocked = it.descendantFocusability == ViewGroup.FOCUS_BLOCK_DESCENDANTS
-                        it.alpha = if ((native && !nativePlayer) || starting) 0f else 1f
+                        it.alpha = if (webVisible) 1f else 0f
                         it.descendantFocusability = if (blocked) ViewGroup.FOCUS_BLOCK_DESCENDANTS else ViewGroup.FOCUS_AFTER_DESCENDANTS
                         it.importantForAccessibility = if (blocked) View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS else View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
                         if (blocked && !wasBlocked) view.clearFocus()
                         if (!blocked && wasBlocked) view.requestFocus()
                     })
-                    if (native) {
-                        key(screen.route) {
-                            if(nativePlayer) NativePlayer(screen, ::command) { htmlOnly = true; command("playeroptions", "") }
-                            else CinemaScreen(screen, ::activate, ::command, { htmlOnly = true })
+                    if(local) {
+                        Surface(Modifier.align(Alignment.TopCenter).fillMaxWidth().height(68.dp), color=Ink) {
+                            Row(Modifier.padding(horizontal=16.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
+                                FocusTile(Modifier.size(46.dp).semantics{contentDescription="Назад"},color=Panel,onClick={command("back","")}){
+                                    Box(Modifier.fillMaxSize(),contentAlignment=Alignment.Center){Glyph("back")}
+                                }
+                                Column(Modifier.weight(1f)){
+                                    Text(screen.title.ifBlank{"Дополнительно"},fontSize=19.sp,fontWeight=FontWeight.SemiBold,maxLines=1,overflow=TextOverflow.Ellipsis)
+                                    Text("Lampa Cinema",fontSize=11.sp,color=Quiet)
+                                }
+                            }
                         }
-                    } else if (htmlOnly && screen.route != "web" && !starting) {
-                        Surface(
-                            modifier = Modifier.align(Alignment.TopEnd).padding(10.dp),
-                            shape = RoundedCornerShape(24.dp),
-                            color = Panel,
-                            onClick = { htmlOnly = false }
-                        ) { Text("Cinema", Modifier.padding(horizontal = 16.dp, vertical = 12.dp), fontWeight = FontWeight.Bold) }
+                    } else if(!starting) {
+                        key(screen.route) {
+                            if(nativePlayer) NativePlayer(screen, ::command) { command("playeroptions", "") }
+                            else if(screen.route=="pending") PendingPage(screen,::command)
+                            else CinemaScreen(screen, ::activate, ::command)
+                        }
                     }
                     AnimatedVisibility(starting, enter = fadeIn(), exit = fadeOut()) { Startup() }
                 }
@@ -136,7 +156,7 @@ class CinemaActivity : MainActivity() {
 
     private fun poll() {
         val view = web ?: return
-        if (!trustedOrigin()) { screen = Screen(); htmlOnly = false; return }
+        if (!trustedOrigin()) { screen = Screen(); return }
         if (inFlight || busy) return
         inFlight = true
         val stamp = generation
@@ -144,7 +164,6 @@ class CinemaActivity : MainActivity() {
             inFlight = false
             if (stamp != generation || view !== web || !trustedOrigin() || isFinishing) return@evaluateJavascript
             val next = runCatching { parseScreen(raw) }.getOrDefault(Screen(ready = screen.ready))
-            if (screen.route != next.route) htmlOnly = false
             if (screen != next) screen = next
         }
     }
@@ -173,7 +192,6 @@ class CinemaActivity : MainActivity() {
 
     @Deprecated("Existing Lampa back-stack integration")
     override fun onBackPressed() {
-        if (htmlOnly && screen.route != "web") { htmlOnly = false; return }
         generation++
         super.onBackPressed()
     }
@@ -181,19 +199,19 @@ class CinemaActivity : MainActivity() {
     override fun onDestroy() { generation++; web = null; super.onDestroy() }
 }
 
-private val Ink = Color(0xff101114)
-private val Panel = Color(0xff1b1d22)
-private val Raised = Color(0xff272a30)
-private val Ivory = Color(0xfff3f4f7)
-private val Quiet = Color(0xffb3b6c0)
-private val Accent = Color(0xffa8c7fa)
-private val Hairline = Color(0xff33363e)
+private val Ink = Color(0xff08090b)
+private val Panel = Color(0xff16181c)
+private val Raised = Color(0xff25282f)
+private val Ivory = Color(0xfff5f5f7)
+private val Quiet = Color(0xffa4a7af)
+private val Accent = Color(0xffc6d8ff)
+private val Hairline = Color(0xff303239)
 
 private data class Action(val id:String,val title:String,val value:String,val description:String,val kind:String,val selected:Boolean)
 private data class Film(val id:String,val title:String,val meta:String,val poster:String,val backdrop:String,val description:String,val rating:String)
 private data class Rail(val id:String,val title:String,val cards:List<Film>,val actions:List<Action>)
 private data class Screen(
-    val ready:Boolean=false,val route:String="web",val title:String="Lampa",
+    val ready:Boolean=false,val route:String="pending",val title:String="Lampa",
     val rows:List<Rail> = emptyList(),val actions:List<Action> = emptyList(),
     val description:String="",val poster:String="",val backdrop:String="",val meta:String="",val notice:String="",
     val position:Double=0.0,val duration:Double=0.0,val paused:Boolean=true
@@ -209,7 +227,7 @@ private fun parseActions(a:JSONArray?) = a.objects(180).mapNotNull {
 private fun parseScreen(raw:String?):Screen {
     if(raw.isNullOrBlank() || raw == "null" || raw.length > 2_500_000) return Screen()
     val o=JSONObject(raw)
-    val route=o.optString("route").takeIf { it in setOf("home","catalog","detail","search","settings","menu","player") } ?: "web"
+    val route=o.optString("route").takeIf { it in setOf("home","catalog","detail","search","settings","menu","player","choice","dialog","surface","pending") } ?: "pending"
     val rows=o.optJSONArray("rows").objects(36).mapNotNull { r ->
         val id=r.optString("id")
         if(!token.matches(id)) null else Rail(id,r.optString("title").take(250),
@@ -268,10 +286,15 @@ private object Artwork {
     color:Color=Panel,onClick:()->Unit,onLong:(()->Unit)?=null, content:@Composable ()->Unit
 ){
     var focused by remember { mutableStateOf(false) }
-    Box(modifier.clip(shape).background(if(focused) Raised else color)
+    val interaction=remember{MutableInteractionSource()}
+    val pressed by interaction.collectIsPressedAsState()
+    val scale by animateFloatAsState(if(pressed) .965f else if(focused) 1.025f else 1f,
+        spring(dampingRatio=.78f,stiffness=Spring.StiffnessMedium),label="tileMotion")
+    Box(modifier.graphicsLayer{scaleX=scale;scaleY=scale}
+        .clip(shape).background(if(focused && color!=Ivory) Raised else color)
         .onFocusChanged { focused=it.isFocused }
         .border(if(focused) 2.dp else 0.dp,if(focused) Accent else Color.Transparent,shape)
-        .combinedClickable(onClick=onClick,onLongClick=onLong)) { content() }
+        .combinedClickable(interactionSource=interaction,indication=null,onClick=onClick,onLongClick=onLong)) { content() }
 }
 
 @Composable private fun Glyph(name:String,tint:Color=Ivory,modifier:Modifier=Modifier.size(23.dp)){
@@ -286,6 +309,8 @@ private object Artwork {
                 "back" -> {line(15f,5f,8f,12f);line(8f,12f,15f,19f)}
                 "play" -> drawPath(Path().apply{moveTo(8f,4f);lineTo(21f,12f);lineTo(8f,20f);close()},tint)
                 "more" -> for(x in listOf(5f,12f,19f)) drawCircle(tint,1.8f,Offset(x,12f))
+                "bookmark" -> drawPath(Path().apply{moveTo(6f,3f);lineTo(18f,3f);lineTo(18f,21f);lineTo(12f,16f);lineTo(6f,21f);close()},tint,style=stroke)
+                "trailer" -> {drawPath(Path().apply{moveTo(3f,5f);lineTo(21f,5f);lineTo(21f,19f);lineTo(3f,19f);close()},tint,style=stroke);drawPath(Path().apply{moveTo(10f,8f);lineTo(16f,12f);lineTo(10f,16f);close()},tint)}
                 "menu" -> {line(4f,6f,20f,6f);line(4f,12f,20f,12f);line(4f,18f,20f,18f)}
                 else -> {line(9f,5f,16f,12f);line(16f,12f,9f,19f)}
             }
@@ -308,49 +333,45 @@ private object Artwork {
     }
 }
 
-@Composable private fun CinemaScreen(s:Screen,act:(String,Boolean)->Unit,cmd:(String,String)->Unit,webMode:()->Unit){
-    BoxWithConstraints(Modifier.fillMaxSize().background(Ink).pointerInput(Unit){awaitPointerEventScope{while(true)awaitPointerEvent()}}){
+@Composable private fun PendingPage(s:Screen,cmd:(String,String)->Unit){
+    Column(Modifier.fillMaxSize().padding(28.dp),verticalArrangement=Arrangement.Center,horizontalAlignment=Alignment.CenterHorizontally){
+        CircularProgressIndicator(Modifier.size(30.dp),color=Ivory,strokeWidth=2.dp)
+        Spacer(Modifier.height(20.dp))
+        Text(s.notice.ifBlank{"Подготавливаем каталог"},fontSize=19.sp,fontWeight=FontWeight.SemiBold)
+        Spacer(Modifier.height(24.dp))
+        TextButton(onClick={cmd("back","")}){Text("Назад",color=Ivory)}
+    }
+}
+
+@Composable private fun CinemaScreen(s:Screen,act:(String,Boolean)->Unit,cmd:(String,String)->Unit){
+    BoxWithConstraints(Modifier.fillMaxSize().background(Ink)){
         val wide=maxWidth>=720.dp
-        val compact=wide.not()
         val nav=s.route in setOf("home","catalog","detail")
-        val controls=if(nav) listOf("home" to "Главная","search" to "Поиск","menu" to "Разделы","settings" to "Настройки") else listOf("back" to "Назад")
+        val controls=listOf("home" to "Главная","search" to "Поиск","menu" to "Коллекция","settings" to "Настройки")
         Row(Modifier.fillMaxSize()){
             if(wide&&nav){
-                Column(Modifier.width(176.dp).fillMaxHeight().background(Panel).padding(12.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
-                    Text("Lampa",Modifier.padding(12.dp),fontWeight=FontWeight.Bold,fontSize=29.sp,letterSpacing=(-1).sp)
-                    controls.forEach{(id,title)->
-                        FocusTile(Modifier.fillMaxWidth().heightIn(min=54.dp),color=if(s.route=="home"&&id=="home")Raised else Panel,onClick={cmd(id,"")}){
-                            Row(Modifier.padding(12.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
-                                Glyph(id);Text(title,fontSize=15.sp,fontWeight=FontWeight.Medium)
-                            }
-                        }
-                    }
-                    Spacer(Modifier.weight(1f))
-                    Text("Cinema · DEV",Modifier.padding(12.dp),fontSize=12.sp,color=Quiet)
+                Column(Modifier.width(86.dp).fillMaxHeight().background(Ink).padding(horizontal=9.dp,vertical=20.dp),
+                    horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(16.dp)){
+                    Text("L",fontSize=36.sp,fontWeight=FontWeight.Black,letterSpacing=(-2).sp,color=Ivory)
+                    Spacer(Modifier.height(16.dp))
+                    controls.forEach{(id,title)->NavItem(id,title,s.route=="home"&&id=="home",Modifier.fillMaxWidth(),cmd)}
                 }
             }
             Column(Modifier.weight(1f).fillMaxHeight()){
-                Header(s,wide,cmd,webMode)
+                Header(s,wide,cmd)
                 Box(Modifier.weight(1f).fillMaxWidth()){
                     when(s.route){
-                        "settings","menu"->OptionsPage(s,wide,act)
+                        "settings","menu","choice"->OptionsPage(s,wide,act)
+                        "dialog"->DialogPage(s,wide,act)
                         "search"->SearchPage(s,wide,act,cmd)
                         "detail"->DetailPage(s,wide,act)
                         else->Catalogue(s,wide,act)
                     }
                 }
-                if(compact&&nav){
-                    Surface(color=Panel,shape=RoundedCornerShape(topStart=24.dp,topEnd=24.dp)){
-                        Row(Modifier.fillMaxWidth().padding(horizontal=6.dp,vertical=6.dp),horizontalArrangement=Arrangement.spacedBy(3.dp)){
-                            controls.forEach{(id,title)->
-                                FocusTile(Modifier.weight(1f).heightIn(min=60.dp),shape=RoundedCornerShape(16.dp),
-                                    color=if(s.route=="home"&&id=="home")Raised else Panel,onClick={cmd(id,"")}){
-                                    Column(Modifier.fillMaxWidth().padding(vertical=8.dp,horizontal=2.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(4.dp)){
-                                        Glyph(id,if(s.route=="home"&&id=="home")Accent else Quiet)
-                                        Text(title,fontSize=11.sp, color=Ivory, maxLines=2,lineHeight=13.sp)
-                                    }
-                                }
-                            }
+                if(!wide&&nav){
+                    Surface(Modifier.fillMaxWidth().padding(start=14.dp,end=14.dp,bottom=8.dp,top=4.dp).shadow(10.dp,RoundedCornerShape(29.dp)),color=Panel,shape=RoundedCornerShape(29.dp),border=androidx.compose.foundation.BorderStroke(1.dp,Hairline)){
+                        Row(Modifier.fillMaxWidth().padding(5.dp),horizontalArrangement=Arrangement.spacedBy(2.dp)){
+                            controls.forEach{(id,title)->NavItem(id,title,s.route=="home"&&id=="home",Modifier.weight(1f),cmd)}
                         }
                     }
                 }
@@ -359,50 +380,98 @@ private object Artwork {
     }
 }
 
-@Composable private fun Header(s:Screen,wide:Boolean,cmd:(String,String)->Unit,webMode:()->Unit){
+@Composable private fun NavItem(id:String,title:String,selected:Boolean,modifier:Modifier,cmd:(String,String)->Unit){
+    FocusTile(modifier.heightIn(min=63.dp),shape=RoundedCornerShape(22.dp),color=if(selected) Raised else Color.Transparent,onClick={cmd(id,"")}){
+        Column(Modifier.fillMaxWidth().padding(vertical=9.dp,horizontal=1.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(6.dp)){
+            Glyph(id,if(selected) Ivory else Quiet,Modifier.size(23.dp))
+            Text(title,fontSize=10.sp,fontWeight=if(selected)FontWeight.SemiBold else FontWeight.Normal,color=if(selected)Ivory else Quiet,maxLines=2,lineHeight=12.sp,overflow=TextOverflow.Ellipsis)
+        }
+    }
+}
+
+@Composable private fun Header(s:Screen,wide:Boolean,cmd:(String,String)->Unit){
     val focus=remember{FocusRequester()}
     LaunchedEffect(s.route,wide){if(wide)runCatching{focus.requestFocus()}}
-    Row(Modifier.fillMaxWidth().background(Ink).padding(horizontal=if(wide)24.dp else 14.dp,vertical=10.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
+    Row(Modifier.fillMaxWidth().padding(start=if(wide)28.dp else 20.dp,end=if(wide)28.dp else 16.dp,top=12.dp,bottom=14.dp),
+        verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
         if(s.route!="home"){
-            FocusTile(Modifier.size(46.dp).focusRequester(focus).semantics{contentDescription="Назад"},color=Panel,onClick={cmd("back","")}){Box(Modifier.fillMaxSize(),contentAlignment=Alignment.Center){Glyph("back")}}
+            FocusTile(Modifier.size(44.dp).focusRequester(focus).semantics{contentDescription="Назад"},shape=RoundedCornerShape(22.dp),color=Panel,onClick={cmd("back","")}){
+                Box(Modifier.fillMaxSize(),contentAlignment=Alignment.Center){Glyph("back")}
+            }
         }
         Column(Modifier.weight(1f)){
-            if(s.route=="home")Text("Lampa",fontSize=30.sp,fontWeight=FontWeight.Bold,letterSpacing=(-1.5).sp)
-            else Text(s.title,fontSize=if(wide)24.sp else 23.sp,fontWeight=FontWeight.SemiBold,maxLines=2,overflow=TextOverflow.Ellipsis,lineHeight=27.sp)
-            if(s.route=="home")Text("Кино и сериалы",color=Quiet,fontSize=13.sp)
+            if(s.route=="home"){
+                Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                    Text("lampa.",fontSize=32.sp,fontWeight=FontWeight.Black,letterSpacing=(-1.8).sp)
+                    Text("CINEMA",fontSize=9.sp,color=Quiet,letterSpacing=2.sp,fontWeight=FontWeight.Medium)
+                }
+            } else Text(s.title.ifBlank{"Lampa"},fontSize=if(wide)27.sp else 23.sp,fontWeight=FontWeight.SemiBold,maxLines=2,overflow=TextOverflow.Ellipsis,lineHeight=27.sp,letterSpacing=(-.5).sp)
         }
-        FocusTile(Modifier.heightIn(min=44.dp).then(if(s.route=="home")Modifier.focusRequester(focus) else Modifier),shape=RoundedCornerShape(22.dp),color=Panel,onClick=webMode){
-            Text("HTML",Modifier.padding(horizontal=14.dp,vertical=13.dp),color=Quiet,fontSize=12.sp,fontWeight=FontWeight.Medium)
+        if(s.route=="home"){
+            FocusTile(Modifier.size(46.dp).focusRequester(focus).semantics{contentDescription="Поиск"},shape=RoundedCornerShape(23.dp),color=Panel,onClick={cmd("search","")}){
+                Box(Modifier.fillMaxSize(),contentAlignment=Alignment.Center){Glyph("search")}
+            }
         }
     }
 }
 
 @Composable private fun Catalogue(s:Screen,wide:Boolean,act:(String,Boolean)->Unit){
-    val hero=if(s.route=="home")s.rows.asSequence().flatMap{it.cards.asSequence()}.firstOrNull{it.backdrop.isNotEmpty()} else null
-    LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(bottom=26.dp),verticalArrangement=Arrangement.spacedBy(if(wide)26.dp else 22.dp)){
-        if(hero!=null)item(key="hero"){
-            Featured(hero,wide,{act(hero.id,false)},{act(hero.id,true)})
+    val heroes=if(s.route=="home")s.rows.asSequence().flatMap{it.cards.asSequence()}.filter{it.backdrop.isNotEmpty()}.distinctBy{it.title}.take(5).toList() else emptyList()
+    if(s.route=="catalog"&&s.rows.size<=1&&s.rows.firstOrNull()?.cards?.isNotEmpty()==true){
+        val rail=s.rows.first()
+        LazyVerticalGrid(columns=GridCells.Adaptive(if(wide)150.dp else 103.dp),modifier=Modifier.fillMaxSize(),contentPadding=PaddingValues(horizontal=if(wide)26.dp else 16.dp,vertical=12.dp),horizontalArrangement=Arrangement.spacedBy(12.dp),verticalArrangement=Arrangement.spacedBy(16.dp)){
+            if(s.actions.isNotEmpty())item(span={GridItemSpan(maxLineSpan)}){ActionStrip(s.actions,act,wide)}
+            items(rail.cards,key={it.id}){FilmTile(it,wide,act,Modifier.fillMaxWidth())}
+            items(rail.actions,key={it.id}){a->FocusTile(Modifier.fillMaxWidth().heightIn(min=90.dp),onClick={act(a.id,false)}){Text(a.title,Modifier.padding(12.dp),maxLines=3,overflow=TextOverflow.Ellipsis)}}
+        }
+    } else LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(bottom=22.dp),verticalArrangement=Arrangement.spacedBy(if(wide)30.dp else 23.dp)){
+        if(heroes.isNotEmpty())item(key="hero"){
+            HeroDeck(heroes,wide,act)
         }
         if(s.actions.isNotEmpty())item(key="filters"){ActionStrip(s.actions,act,wide)}
         items(s.rows,key={it.id}){rail->RailView(rail,wide,act)}
-        if(s.rows.isEmpty())item{Text("Нет доступных материалов",Modifier.padding(22.dp),color=Quiet)}
+        if(s.rows.isEmpty())item{
+            Column(Modifier.fillMaxWidth().padding(32.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(10.dp)){
+                Glyph("menu",Quiet,Modifier.size(34.dp))
+                Text(s.notice.ifBlank{"Пока нет материалов"},fontSize=19.sp,fontWeight=FontWeight.Medium)
+            }
+        }
+    }
+}
+
+@Composable private fun HeroDeck(films:List<Film>,wide:Boolean,act:(String,Boolean)->Unit){
+    val pager=rememberPagerState(pageCount={films.size})
+    Column(verticalArrangement=Arrangement.spacedBy(12.dp)){
+        HorizontalPager(state=pager,contentPadding=PaddingValues(horizontal=if(wide)24.dp else 16.dp),pageSpacing=12.dp){
+            val f=films[it]
+            Featured(f,wide,{act(f.id,false)},{act(f.id,true)})
+        }
+        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.Center,verticalAlignment=Alignment.CenterVertically){
+            repeat(films.size){i->
+                val current=i==pager.currentPage
+                val width by animateFloatAsState(if(current)22f else 5f,label="pageIndicator")
+                Box(Modifier.padding(horizontal=3.dp).size(width.dp,5.dp).clip(RoundedCornerShape(5.dp)).background(if(current)Ivory else Hairline))
+            }
+        }
     }
 }
 
 @Composable private fun Featured(f:Film,wide:Boolean,onClick:()->Unit,onLong:()->Unit){
-    val shape=RoundedCornerShape(if(wide)28.dp else 26.dp)
-    FocusTile(Modifier.fillMaxWidth().padding(horizontal=if(wide)24.dp else 14.dp),shape=shape,onClick=onClick,onLong=onLong){
-        Box(Modifier.fillMaxWidth().heightIn(min=if(wide)310.dp else 350.dp)){
+    FocusTile(Modifier.fillMaxWidth(),shape=RoundedCornerShape(22.dp),onClick=onClick,onLong=onLong){
+        Box(Modifier.fillMaxWidth().heightIn(min=if(wide)355.dp else 410.dp).background(Ink)){
             Art(f.backdrop,Modifier.matchParentSize())
-            Box(Modifier.matchParentSize().background(if(wide)Brush.horizontalGradient(listOf(Ink.copy(alpha=.97f),Ink.copy(alpha=.8f),Color.Transparent)) else Brush.verticalGradient(listOf(Color.Transparent,Ink.copy(alpha=.3f),Ink))))
-            Box(Modifier.matchParentSize().background(Brush.verticalGradient(listOf(Color.Transparent,Ink.copy(alpha=.08f),Ink.copy(alpha=.9f)))))
-            Column(Modifier.align(Alignment.BottomStart).fillMaxWidth(if(wide).62f else 1f).padding(if(wide)28.dp else 20.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
-                Text("В ЦЕНТРЕ ВНИМАНИЯ",color=Accent,fontSize=11.sp,letterSpacing=1.5.sp,fontWeight=FontWeight.Bold)
-                Text(f.title,fontSize=if(wide)39.sp else 32.sp,fontWeight=FontWeight.Bold,lineHeight=if(wide)44.sp else 36.sp,maxLines=3,overflow=TextOverflow.Ellipsis,letterSpacing=(-.8).sp)
-                Text(listOf(f.meta,f.rating.takeIf{it.isNotBlank()}?.let{"★ "+it}.orEmpty()).filter{it.isNotBlank()}.joinToString("  ·  "),color=Quiet,fontSize=14.sp)
+            Box(Modifier.matchParentSize().background(if(wide)Brush.horizontalGradient(0f to Ink.copy(alpha=.96f),.45f to Ink.copy(alpha=.65f),1f to Color.Transparent) else Brush.verticalGradient(0f to Color.Transparent,.38f to Ink.copy(alpha=.03f),.72f to Ink.copy(alpha=.78f),1f to Ink)))
+            Box(Modifier.matchParentSize().background(Brush.verticalGradient(listOf(Color.Transparent,Color.Transparent,Ink.copy(alpha=.86f)))))
+            Column(Modifier.align(Alignment.BottomStart).fillMaxWidth(if(wide).64f else 1f).padding(if(wide)32.dp else 20.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
+                Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(7.dp)){
+                    Box(Modifier.size(6.dp).clip(RoundedCornerShape(3.dp)).background(Accent))
+                    Text("СЕГОДНЯ В КИНОТЕКЕ",color=Ivory,fontSize=10.sp,letterSpacing=1.8.sp,fontWeight=FontWeight.Bold)
+                }
+                Text(f.title,fontSize=if(wide)44.sp else 34.sp,fontWeight=FontWeight.Bold,lineHeight=if(wide)47.sp else 37.sp,maxLines=3,overflow=TextOverflow.Ellipsis,letterSpacing=(-1.1).sp)
+                Text(listOf(f.meta,f.rating.takeIf{it.isNotBlank()}?.let{"★ "+it}.orEmpty()).filter{it.isNotBlank()}.joinToString("  ·  "),color=Quiet,fontSize=13.sp,fontWeight=FontWeight.Medium)
                 if(f.description.isNotBlank())Text(f.description,color=Ivory.copy(alpha=.85f),fontSize=14.sp,lineHeight=20.sp,maxLines=if(wide)3 else 2,overflow=TextOverflow.Ellipsis)
-                Row(Modifier.clip(RoundedCornerShape(18.dp)).background(Ivory).padding(horizontal=19.dp,vertical=13.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
-                    Glyph("play",Ink,Modifier.size(19.dp));Text("Подробнее",color=Ink,fontWeight=FontWeight.Bold)
+                Row(Modifier.fillMaxWidth(if(wide).70f else 1f).clip(RoundedCornerShape(14.dp)).background(Ivory).padding(horizontal=16.dp,vertical=13.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.Center){
+                    Glyph("play",Ink,Modifier.size(19.dp));Spacer(Modifier.width(8.dp));Text("Подробнее",color=Ink,fontWeight=FontWeight.Bold,fontSize=15.sp)
                 }
             }
         }
@@ -414,7 +483,7 @@ private object Artwork {
     Column(verticalArrangement=Arrangement.spacedBy(12.dp)){
         if(rail.title.isNotBlank()||rail.actions.isNotEmpty()){
             Row(Modifier.fillMaxWidth().padding(horizontal=gutter),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
-                Text(rail.title,Modifier.weight(1f),fontWeight=FontWeight.Bold,fontSize=if(wide)24.sp else 21.sp,lineHeight=26.sp,maxLines=3,overflow=TextOverflow.Ellipsis)
+                Text(rail.title,Modifier.weight(1f),fontWeight=FontWeight.Bold,fontSize=if(wide)26.sp else 22.sp,lineHeight=28.sp,letterSpacing=(-.5).sp,maxLines=3,overflow=TextOverflow.Ellipsis)
                 rail.actions.firstOrNull()?.let{a->FocusTile(Modifier.heightIn(min=42.dp),shape=RoundedCornerShape(14.dp),onClick={act(a.id,false)}){Text(a.title,Modifier.padding(12.dp),fontSize=12.sp,maxLines=2,overflow=TextOverflow.Ellipsis)}}
             }
         }
@@ -425,13 +494,12 @@ private object Artwork {
     }
 }
 
-@Composable private fun FilmTile(f:Film,wide:Boolean,act:(String,Boolean)->Unit){
-    val width=if(wide)148.dp else 122.dp
-    FocusTile(Modifier.width(width),shape=RoundedCornerShape(15.dp),color=Ink,onClick={act(f.id,false)},onLong={act(f.id,true)}){
+@Composable private fun FilmTile(f:Film,wide:Boolean,act:(String,Boolean)->Unit,modifier:Modifier=Modifier.width(if(wide)148.dp else 122.dp)){
+    FocusTile(modifier,shape=RoundedCornerShape(13.dp),color=Ink,onClick={act(f.id,false)},onLong={act(f.id,true)}){
         Column(Modifier.padding(2.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
             Box(Modifier.fillMaxWidth().aspectRatio(2f/3f).clip(RoundedCornerShape(13.dp))){
                 Art(f.poster,Modifier.fillMaxSize())
-                if(f.rating.isNotBlank())Surface(color=Ink.copy(alpha=.85f),shape=RoundedCornerShape(9.dp),modifier=Modifier.align(Alignment.TopEnd).padding(7.dp)){
+                if(f.rating.isNotBlank())Surface(color=Ink.copy(alpha=.82f),shape=RoundedCornerShape(7.dp),modifier=Modifier.align(Alignment.TopEnd).padding(6.dp)){
                     Text("★ "+f.rating,Modifier.padding(horizontal=7.dp,vertical=4.dp),fontSize=11.sp,fontWeight=FontWeight.SemiBold,color=Ivory)
                 }
             }
@@ -454,61 +522,91 @@ private object Artwork {
 }
 
 @Composable private fun DetailPage(s:Screen,wide:Boolean,act:(String,Boolean)->Unit){
-    LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(bottom=28.dp),verticalArrangement=Arrangement.spacedBy(22.dp)){
+    val primary=s.actions.firstOrNull{it.kind=="play"}
+    val secondary=s.actions.filter{it.id!=primary?.id}
+    LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(bottom=36.dp),verticalArrangement=Arrangement.spacedBy(22.dp)){
         item(key="detailHero"){
-            Box(Modifier.fillMaxWidth().padding(horizontal=if(wide)24.dp else 14.dp).clip(RoundedCornerShape(26.dp)).heightIn(min=if(wide)310.dp else 345.dp).background(Panel)){
-                Art(s.backdrop.ifBlank{s.poster},Modifier.matchParentSize())
-                Box(Modifier.matchParentSize().background(Brush.verticalGradient(listOf(Ink.copy(alpha=.08f),Ink.copy(alpha=.52f),Ink))))
-                Column(Modifier.align(Alignment.BottomStart).padding(22.dp).fillMaxWidth(if(wide).72f else 1f),verticalArrangement=Arrangement.spacedBy(10.dp)){
-                    if(s.poster.isNotBlank())Art(s.poster,Modifier.width(if(wide)104.dp else 78.dp).aspectRatio(2f/3f).clip(RoundedCornerShape(12.dp)))
-                    Text(s.title,fontSize=if(wide)39.sp else 30.sp,fontWeight=FontWeight.Bold,maxLines=4,lineHeight=if(wide)44.sp else 35.sp,overflow=TextOverflow.Ellipsis)
-                    if(s.meta.isNotBlank())Text(s.meta,color=Quiet,fontSize=14.sp,lineHeight=20.sp)
+            Column{
+                Box(Modifier.fillMaxWidth().heightIn(min=if(wide)370.dp else 330.dp).background(Ink)){
+                    Art(s.backdrop.ifBlank{s.poster},Modifier.matchParentSize())
+                    Box(Modifier.matchParentSize().background(Brush.verticalGradient(0f to Color.Transparent,.38f to Ink.copy(alpha=.06f),.82f to Ink.copy(alpha=.83f),1f to Ink)))
+                    if(wide)Box(Modifier.matchParentSize().background(Brush.horizontalGradient(listOf(Ink.copy(alpha=.94f),Ink.copy(alpha=.3f),Color.Transparent))))
+                    Row(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(horizontal=if(wide)34.dp else 20.dp,vertical=20.dp),verticalAlignment=Alignment.Bottom,horizontalArrangement=Arrangement.spacedBy(18.dp)){
+                        if(wide&&s.poster.isNotBlank())Art(s.poster,Modifier.width(126.dp).aspectRatio(2f/3f).clip(RoundedCornerShape(14.dp)))
+                        Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(10.dp)){
+                            Text(s.title,fontSize=if(wide)42.sp else 34.sp,fontWeight=FontWeight.Bold,maxLines=4,lineHeight=if(wide)47.sp else 37.sp,overflow=TextOverflow.Ellipsis,letterSpacing=(-1).sp)
+                            if(s.meta.isNotBlank())Text(s.meta,color=Quiet,fontSize=13.sp,lineHeight=19.sp,maxLines=5,overflow=TextOverflow.Ellipsis)
+                        }
+                    }
                 }
-            }
-        }
-        item(key="actions"){
-            Column(Modifier.padding(horizontal=if(wide)24.dp else 16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
-                s.actions.forEachIndexed{index,a->
-                    FocusTile(Modifier.fillMaxWidth().heightIn(min=52.dp),shape=RoundedCornerShape(18.dp),color=if(index==0)Ivory else Panel,onClick={act(a.id,false)},onLong={act(a.id,true)}){
-                        Row(Modifier.fillMaxWidth().padding(horizontal=17.dp,vertical=14.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
-                            val tint=if(index==0)Ink else Ivory
-                            Glyph(if(index==0)"play" else "more",tint)
-                            Text(a.title,Modifier.weight(1f),color=tint,fontWeight=FontWeight.SemiBold,lineHeight=20.sp)
-                            Glyph("next",tint,Modifier.size(18.dp))
+                if(primary!=null)FocusTile(Modifier.fillMaxWidth().padding(horizontal=if(wide)34.dp else 20.dp).heightIn(min=55.dp),shape=RoundedCornerShape(14.dp),color=Ivory,onClick={act(primary.id,false)},onLong={act(primary.id,true)}){
+                    Row(Modifier.fillMaxWidth().padding(15.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.Center){
+                        Glyph("play",Ink,Modifier.size(22.dp));Spacer(Modifier.width(9.dp))
+                        Text(primary.title,color=Ink,fontWeight=FontWeight.Bold,fontSize=17.sp)
+                    }
+                }
+                if(secondary.isNotEmpty()){
+                    LazyRow(contentPadding=PaddingValues(horizontal=if(wide)34.dp else 20.dp,vertical=15.dp),horizontalArrangement=Arrangement.spacedBy(10.dp)){
+                        items(secondary,key={it.id}){a->
+                            FocusTile(Modifier.widthIn(min=88.dp,max=170.dp).heightIn(min=78.dp),shape=RoundedCornerShape(17.dp),onClick={act(a.id,false)},onLong={act(a.id,true)}){
+                                Column(Modifier.padding(horizontal=13.dp,vertical=10.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(7.dp)){
+                                    Glyph(if(a.kind in setOf("bookmark","trailer","more"))a.kind else "next",Ivory,Modifier.size(22.dp))
+                                    Text(a.title,fontSize=12.sp,lineHeight=16.sp,maxLines=3,overflow=TextOverflow.Ellipsis)
+                                }
+                            }
                         }
                     }
                 }
             }
         }
         if(s.description.isNotBlank())item(key="description"){
-            Column(Modifier.padding(horizontal=if(wide)24.dp else 20.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
-                Text("О фильме",fontSize=23.sp,fontWeight=FontWeight.Bold)
-                Text(s.description,color=Quiet,fontSize=16.sp,lineHeight=24.sp)
+            Column(Modifier.padding(horizontal=if(wide)34.dp else 20.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
+                Text("О фильме",fontSize=24.sp,fontWeight=FontWeight.Bold,letterSpacing=(-.5).sp)
+                Text(s.description,color=Quiet,fontSize=15.sp,lineHeight=23.sp)
             }
         }
         items(s.rows,key={it.id}){rail->RailView(rail,wide,act)}
     }
 }
 
-@Composable private fun OptionsPage(s:Screen,wide:Boolean,act:(String,Boolean)->Unit){
-    LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(horizontal=if(wide)26.dp else 16.dp,vertical=14.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
-        item{Text(s.title,fontSize=if(wide)32.sp else 29.sp,fontWeight=FontWeight.Bold,letterSpacing=(-.5).sp,modifier=Modifier.padding(bottom=12.dp))}
-        items(s.actions,key={it.id}){a->OptionRow(a,act)}
+@Composable private fun DialogPage(s:Screen,wide:Boolean,act:(String,Boolean)->Unit){
+    LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(horizontal=if(wide)64.dp else 22.dp,vertical=26.dp),verticalArrangement=Arrangement.spacedBy(14.dp)){
+        if(s.description.isNotBlank())item{
+            Text(s.description,fontSize=18.sp,lineHeight=27.sp,color=Ivory)
+        }
+        items(s.actions,key={it.id}){a->OptionRow(a,act,false)}
     }
 }
 
-@Composable private fun OptionRow(a:Action,act:(String,Boolean)->Unit){
-    FocusTile(Modifier.fillMaxWidth().heightIn(min=68.dp),shape=RoundedCornerShape(19.dp),onClick={act(a.id,false)},onLong={act(a.id,true)}){
-        Row(Modifier.fillMaxWidth().padding(14.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(13.dp)){
-            Box(Modifier.size(43.dp).clip(RoundedCornerShape(14.dp)).background(Raised),contentAlignment=Alignment.Center){
-                Glyph(when(a.kind){"main"->"home";"interface","settings","player","more"->"settings";"search"->"search";else->"menu"},Accent)
+@Composable private fun OptionsPage(s:Screen,wide:Boolean,act:(String,Boolean)->Unit){
+    LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(horizontal=if(wide)36.dp else 18.dp,vertical=12.dp),verticalArrangement=Arrangement.spacedBy(5.dp)){
+        if(s.route=="menu"||s.route=="settings")item{
+            Column(Modifier.padding(top=8.dp,bottom=20.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
+                Text(if(s.route=="menu")"Всё под рукой" else "Ваш кинотеатр",fontSize=if(wide)36.sp else 31.sp,fontWeight=FontWeight.Bold,letterSpacing=(-1).sp,lineHeight=37.sp)
+                Text(if(s.route=="menu")"Коллекции и разделы" else "Настройте просмотр под себя",fontSize=14.sp,color=Quiet)
+            }
+        }
+        items(s.actions,key={it.id}){item->OptionRow(item,act,s.route=="choice")}
+        if(s.actions.isEmpty())item{Text(s.notice.ifBlank{"Нет доступных вариантов"},Modifier.padding(20.dp),color=Quiet)}
+    }
+}
+
+@Composable private fun OptionRow(a:Action,act:(String,Boolean)->Unit,choice:Boolean){
+    FocusTile(Modifier.fillMaxWidth().heightIn(min=64.dp),shape=RoundedCornerShape(15.dp),color=Panel,onClick={act(a.id,false)},onLong={act(a.id,true)}){
+        Row(Modifier.fillMaxWidth().padding(horizontal=16.dp,vertical=14.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(14.dp)){
+            if(!choice)Box(Modifier.size(39.dp).clip(RoundedCornerShape(11.dp)).background(Raised),contentAlignment=Alignment.Center){
+                Glyph(when(a.kind){"main"->"home";"interface","settings","player","more"->"settings";"search"->"search";else->"menu"},Accent,Modifier.size(21.dp))
             }
             Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(4.dp)){
-                Text(a.title,fontWeight=FontWeight.SemiBold,fontSize=16.sp,lineHeight=21.sp)
-                if(a.value.isNotBlank())Text(a.value,color=Accent,fontSize=14.sp,lineHeight=19.sp)
-                if(a.description.isNotBlank())Text(a.description,color=Quiet,fontSize=13.sp,lineHeight=19.sp)
+                Text(a.title,fontWeight=FontWeight.Medium,fontSize=16.sp,lineHeight=21.sp)
+                if(a.value.isNotBlank())Text(a.value,color=Quiet,fontSize=13.sp,lineHeight=18.sp)
+                if(a.description.isNotBlank())Text(a.description,color=Quiet,fontSize=13.sp,lineHeight=18.sp)
             }
-            Glyph("next",Quiet,Modifier.size(18.dp))
+            if(choice||a.kind=="checkbox"){
+                Box(Modifier.size(22.dp).clip(RoundedCornerShape(if(a.kind=="checkbox")6.dp else 11.dp)).background(if(a.selected)Ivory else Raised).border(1.dp,if(a.selected)Ivory else Hairline,RoundedCornerShape(if(a.kind=="checkbox")6.dp else 11.dp)),contentAlignment=Alignment.Center){
+                    if(a.selected)Canvas(Modifier.size(14.dp)){drawLine(Ink,Offset(size.width*.15f,size.height*.52f),Offset(size.width*.42f,size.height*.79f),2.dp.toPx(),cap=StrokeCap.Round);drawLine(Ink,Offset(size.width*.42f,size.height*.79f),Offset(size.width*.86f,size.height*.23f),2.dp.toPx(),cap=StrokeCap.Round)}
+                }
+            } else Glyph("next",Quiet,Modifier.size(17.dp))
         }
     }
 }
