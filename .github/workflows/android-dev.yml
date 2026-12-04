@@ -50,8 +50,12 @@ jobs:
           done
       - name: Compile web sources
         run: |
+          node --test design/tests/feature-production.test.mjs
           npm install --ignore-scripts --no-audit --no-fund
           npm run build:offline
+          test -s build/offline/cinema.css
+          grep -q 'cinema.css' build/offline/index.html
+          grep -q 'cinema-feature-card' build/offline/app.min.js
       - name: Compile Android and sign with permanent DEV certificate
         shell: bash
         env:

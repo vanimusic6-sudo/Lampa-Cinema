@@ -432,7 +432,7 @@ function copyOfflineAssets(){
 function copyOfflineIndex(){
     return src(idxFolder + 'github/index.html')
         .pipe(replace('window.youtube_lazy_load = true', 'window.youtube_lazy_load = true\n        window.lampa_offline_bundle = true'))
-        .pipe(replace('</head>', '    <link rel="stylesheet" href="./layout.css">\n</head>'))
+        .pipe(replace('</head>', '    <link rel="stylesheet" href="./layout.css">\n    <link rel="stylesheet" href="./cinema.css">\n</head>'))
         .pipe(replace('<div class="welcome"></div>', '<div class="welcome"></div>\n    <script src="./startup.js"></script>'))
         .pipe(replace("putScript('app.min.js?v=' + cache_version, function () {})", "putScript('app.min.js?v=' + cache_version, function () { putScript('hero.js', function () {}) })"))
         .pipe(dest(offlineFolder));
@@ -453,6 +453,12 @@ function copyOfflineShellAssets(){
         .pipe(dest(offlineFolder));
 }
 
+function copyOfflineCinemaStyles(){
+    const modules = fs.readdirSync('./design/styles').filter(name => /^\\d\\d-.*\\.css$/.test(name)).sort();
+    if(!modules.length) throw new Error('Cinema styles missing');
+    return src(modules.map(name => './design/styles/' + name)).pipe(concat('cinema.css')).pipe(dest(offlineFolder));
+}
+
 exports.pack_android_offline = series(merge, uglify_task, parallel(
-    copyOfflineAssets, copyOfflineIndex, copyOfflineIndexAssets, copyOfflineBundle, copyOfflineShellAssets
+    copyOfflineAssets, copyOfflineIndex, copyOfflineIndexAssets, copyOfflineBundle, copyOfflineShellAssets, copyOfflineCinemaStyles
 ));

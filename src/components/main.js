@@ -6,6 +6,8 @@ import Router from '../core/router'
 import Offline from '../core/offline'
 import Activity from '../interaction/activity/activity'
 import Controller from '../core/controller'
+import Lang from '../core/lang'
+import {featureRows, decorateFeature} from './cinema-feature'
 
 /**
  * Компонент главной страницы
@@ -28,7 +30,8 @@ function component(object){
         onCreate: function(){
             if(Offline.active()) window.addEventListener('online', reconnect)
 
-            let nextCall = Api.main(object, this.build.bind(this), this.empty.bind(this))
+            this.html.classList.add('cinema-home')
+            let nextCall = Api.main(object, rows => this.build(featureRows(rows)), this.empty.bind(this))
 
             if(typeof nextCall == 'function') next = nextCall
         },
@@ -42,9 +45,11 @@ function component(object){
             window.removeEventListener('online', reconnect)
         },
         onInstance: function(item, data){
+            const featured = data.params && data.params.type === 'cinema-feature'
             item.use({
                 onMore: Router.call.bind(Router, 'category_full', data),
                 onInstance: function(card, data){
+                    if(featured) decorateFeature(card, data, Api.img(data.backdrop_path, 'w780'), Lang.translate('more'), Lang.translate('title_now_watch'))
                     card.use({
                         onEnter: Router.call.bind(Router, 'full', data),
                         onFocus: function(){
