@@ -23,7 +23,7 @@ let html = Template.elem('div', {class: 'main-search'}),
     input = '',
     params = {},
     additional = [],
-    listener = Subscribe()
+    listener = Subscribe(), nativeUpdate = false
 
 function init(){
     Head.addIcon(Template.string('icon_search'), open).addClass('open--search')
@@ -156,12 +156,12 @@ function createKeyboard(){
         if(input){
             search.find('.search__input').toggleClass('filled', true).text(input)
 
-            sources.search(input)
+            if(!nativeUpdate) sources.search(input)
         }
         else{
             search.find('.search__input').toggleClass('filled', false).text(Lang.translate('search_input') + '...')
 
-            sources.search('')
+            if(!nativeUpdate) sources.search('')
         }
     })
 
@@ -219,8 +219,9 @@ function close(){
 function setNativeQuery(value, immediate = false){
     if(!keyboard || !sources || !document.body.classList.contains('search--open')) return false
     if(typeof value !== 'string' || value.length > 256) return false
-    keyboard.value(value)
-    if(immediate) sources.search(value, true)
+    nativeUpdate=true
+    try{keyboard.value(value)}finally{nativeUpdate=false}
+    sources.search(value, immediate)
     return true
 }
 

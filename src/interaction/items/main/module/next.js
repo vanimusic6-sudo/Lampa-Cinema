@@ -42,7 +42,7 @@ export default{
                 if(!this.scroll.animated()) this.scroll.onAnimateEnd()
             },()=>{
                 this.next_wait = false
-                this.cinemaEnded=true
+                this.cinemaPageError=true
             })
         }
     }

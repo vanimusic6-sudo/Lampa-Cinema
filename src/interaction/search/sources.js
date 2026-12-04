@@ -67,7 +67,7 @@ function Sources(params = {}){
             }
         }
 
-        this.enable(results[0])
+        if(results.length)this.enable(results[0])
 
         if(results.length < 2){
             scroll.render(true).addClass('hide')
@@ -81,6 +81,7 @@ function Sources(params = {}){
     }
 
     this.enable = function(result){
+        if(!result)return
         active = result
 
         if(active.params.lazy && last_query) active.search(last_query, true)
@@ -96,7 +97,8 @@ function Sources(params = {}){
     }
 
     this.build = function(source){
-        let tab    = $('<div class="search-source selector"><div class="search-source__tab">'+source.title+'</div><div class="search-source__count">0</div></div>')
+        let tab    = $('<div class="search-source selector"><div class="search-source__tab"></div><div class="search-source__count">0</div></div>')
+        tab.find('.search-source__tab').text(String(source.title||''))
         let result = new Result(source)
             result.create()
 
@@ -156,14 +158,14 @@ function Sources(params = {}){
                 Controller.collectionSet(scroll.render(true))
                 Controller.collectionFocus(last, scroll.render(true))
 
-                if(from_search && results.length < 2 && active.any()) active.toggle()
+                if(from_search && results.length < 2 && active && active.any()) active.toggle()
             },
             update: ()=>{},
             up: ()=>{
                 this.listener.send('up')
             },
             down: ()=>{
-                if(active.any()) active.toggle()
+                if(active && active.any()) active.toggle()
             },
             right: ()=>{
                 Navigator.move('right')

@@ -4,9 +4,12 @@
 if(window.CinemaNative)return;
 var ids=new WeakMap(), seq=0, targets=new Map(), activeContext=null, htmlRequests=new Map(), leaseSeq=0, surfaceRoot=null, scoped=[];
 var catalog=['main','category','category_full','favorite','bookmarks','feed','watch_history','recomend','recommendations','relise','person','company','myperson','subscribes','timetable','episodes','mytorrents','torrents','discuss','facts','friend'];
-var normal=['content','items_line','head','full_start','full_descr'];
+var normal=['content','items_line','head','full_start','full_descr','full_person','full_episode'];
+var lastSnapshot='';
+var playerControllers=['player','player_panel'];
 var searchControllers=['search','search_history','search_sources','search_results','keyboard','keybord','items_line','content'];
 function inSearch(c){return document.body.classList.contains('search--open')&&searchControllers.indexOf(c.ctl)>=0;}
+function nativeCard(el){return !!(el.card_data||el.cinema_card_data);}
 function paging(c){var comp=c.a&&c.a.activity&&c.a.activity.component;return comp&&typeof comp.cinemaPage==='function'?comp:null;}
 function q(root,s){return root&&root.querySelector(s);}
 function all(root,s){return root?Array.from(root.querySelectorAll(s)):[];}
@@ -72,19 +75,19 @@ function action(el,c){
  return {id:remember(el,c),title:title.slice(0,300),value:value,description:label(el,'.settings-param__descr,.settings-param__description,.selectbox-item__subtitle',400),kind:kind,selected:toggle!==null?toggle:el.classList.contains('active')||el.classList.contains('selected')||el.classList.contains('picked')||el.classList.contains('selectbox-item--checked')};
 }
 function card(el,c){
- var d=el.card_data||{}, title=label(el,'.card__title',400)||String(d.title||d.name||'').slice(0,400);
+ var d=el.card_data||el.cinema_card_data||{}, title=label(el,'.card__title',400)||String(d.title||d.name||'').slice(0,400);
  if(!title)return null;
- return {id:remember(el,c),title:title,meta:label(el,'.card__age',80)||String(d.release_date||d.first_air_date||'').slice(0,4),poster:picture(d.poster_path||d.profile_path||d.still_path,false),backdrop:picture(d.backdrop_path,true),description:typeof d.overview==='string'?d.overview.slice(0,1200):'',rating:Number.isFinite(Number(d.vote_average))&&Number(d.vote_average)>0?Number(d.vote_average).toFixed(1):''};
+ return {id:remember(el,c),title:title,meta:label(el,'.card__age',80)||String(d.character||d.job||(d.episode_number?'Серия '+d.episode_number:'')||d.release_date||d.first_air_date||'').slice(0,80),poster:picture(d.poster_path||d.profile_path||d.still_path,false),backdrop:picture(d.backdrop_path,true),description:typeof d.overview==='string'?d.overview.slice(0,1200):'',rating:Number.isFinite(Number(d.vote_average))&&Number(d.vote_average)>0?Number(d.vote_average).toFixed(1):'',shape:d.episode_number?'episode':d.profile_path?'person':'poster',disabled:!!d.comeing};
 }
 function actions(root,selector,c){return all(root,selector).filter(available).map(function(e){return action(e,c);}).filter(Boolean).slice(0,500);}
 function rows(root,c){
  var used=new Set(), result=[];
  all(root,'.items-line').filter(available).slice(0,100).forEach(function(line){
-  var tiles=all(line,'.card.selector').filter(available).slice(0,500).map(function(e){used.add(e);return card(e,c);}).filter(Boolean);
-  var more=actions(line,'.items-line__more.selector,.more.selector',c);
+  var tiles=all(line,'.card.selector,.full-person,.full-episode').filter(function(e){return available(e)&&nativeCard(e);}).slice(0,500).map(function(e){used.add(e);return card(e,c);}).filter(Boolean);
+  var more=actions(line,'.items-line__more.selector,.more.selector,.card-more.selector',c);
   if(tiles.length||more.length)result.push({id:key(line),title:label(line,'.items-line__title',250),cards:tiles,actions:more});
  });
- var rest=all(root,'.card.selector').filter(function(e){return available(e)&&!used.has(e);}).slice(0,1800).map(function(e){return card(e,c);}).filter(Boolean);
+ var rest=all(root,'.card.selector,.full-person,.full-episode').filter(function(e){return available(e)&&nativeCard(e)&&!used.has(e);}).slice(0,1800).map(function(e){return card(e,c);}).filter(Boolean);
  if(rest.length)result.push({id:key(root),title:'',cards:rest,actions:[]});
  return result;
 }
@@ -137,11 +140,11 @@ function localSurface(result,c){
 }
 function playerVideo(c){
  try{
-  if(!Lampa.Player.opened()||['player','player_panel'].indexOf(c.ctl)<0)return null;
+  if(!Lampa.Player.opened()||playerControllers.indexOf(c.ctl)<0)return null;
   var el=q(document,'.player');
-  if(!el||el.matches('.iptv,.tv,.youtube,.player--loading')||q(el,'.player-info__error:not(.hide)'))return null;
+  if(!el||el.matches('.iptv,.tv,.youtube'))return null;
   var v=Lampa.PlayerVideo.video();
-  return v instanceof HTMLVideoElement&&Number.isFinite(v.duration)&&v.duration>0&&v.readyState>=1?v:null;
+  return typeof HTMLVideoElement!=='undefined'&&v instanceof HTMLVideoElement?v:null;
  }catch(e){return null;}
 }
 function chrome(show){
@@ -167,7 +170,7 @@ function snapshotCore(){
  }
  if(!video||custom)chrome(false);
  if(custom)return localSurface(result,c);
- if(video){result.route='player';result.title=label(document,'.player-panel__filename',400)||label(document,'.player-info__title',400);result.position=Number.isFinite(video.currentTime)?Math.max(0,video.currentTime):0;result.duration=video.duration;result.paused=!!video.paused;result.actions=actions(node(Lampa.PlayerPanel.render()),'.selector',c);return result;}
+ if(video){result.route='player';result.scope='player:'+key(video);result.title=label(document,'.player-panel__filename',400)||label(document,'.player-info__title',400);result.position=Number.isFinite(video.currentTime)?Math.max(0,video.currentTime):0;result.duration=Number.isFinite(video.duration)?Math.max(0,video.duration):0;result.paused=!!video.paused;result.loading=video.readyState<3&&!video.ended;result.notice=label(document,'.player-info__error:not(.hide)',400);result.actions=actions(node(Lampa.PlayerPanel.render()),'.selector',c);return result;}
  if(document.body.classList.contains('player--viewing')||ctl.indexOf('player')===0||ctl==='youtube')return localSurface(result,c);
  if(ctl==='select'){
   root=node(Lampa.Select.render(true));
@@ -204,12 +207,12 @@ function snapshotCore(){
    return action(el,c);
   }).filter(function(item){return item&&item.title;});
   if(!result.actions.length||result.actions.filter(function(item){return item.kind!=='heading';}).length!==selectors.length)return localSurface(result,c);
-  result.route='settings';result.title=root.getAttribute('data-cinema-title')||label(document,'.settings__title',200)||Lampa.Lang.translate('title_settings');
+  result.route='settings';result.settingsRoot=ctl==='settings';result.title=root.getAttribute('data-cinema-title')||label(document,'.settings__title',200)||Lampa.Lang.translate('title_settings');
   result.scope='settings:'+key(root.firstElementChild||root);return result;
  }
  if(ctl==='menu'||(ctl==='modal'&&q(document,'.menu-modal'))){
   root=q(document,ctl==='modal'?'.menu-modal .menu':'.menu');if(!root)return result;
-  result.actions=actions(root,'.menu__item.selector',c);if(!result.actions.length||all(root,'.selector').filter(available).length!==result.actions.length)return result;
+  result.actions=actions(root,'.menu__item.selector',c);if(!result.actions.length)return localSurface(result,c);
   result.route='menu';result.title=Lampa.Lang.translate('title_menu');return result;
  }
  if(ctl==='modal'){
@@ -237,13 +240,17 @@ function snapshotCore(){
   result.poster=picture(d.poster_path,false);result.backdrop=picture(d.backdrop_path,true);
   result.meta=[label(h,'.full-start-new__head',100),label(h,'.full-start-new__details',220),label(h,'.full-start__pg',20)].filter(Boolean).join('  ·  ').slice(0,350)||String(d.release_date||d.first_air_date||'').slice(0,4);
   result.description=label(root,'.full-descr__text',4000)||String(d.overview||'').slice(0,4000);
+  result.rating=Number.isFinite(Number(d.vote_average))&&Number(d.vote_average)>0?Number(d.vote_average).toFixed(1):'';
+  result.tagline=String(d.tagline||'').slice(0,250);
   result.actions=actions(h,'.selector:not(.card):not(.items-line__more):not(.more)',c);
   result.rows=rows(root,c);
   var used=new Set(result.actions.map(function(a){return a.id;}));
+  result.rows.forEach(function(r){r.cards.forEach(function(a){used.add(a.id);});r.actions.forEach(function(a){used.add(a.id);});});
   result.extraActions=actions(root,'.selector:not(.card):not(.items-line__more):not(.more)',c).filter(function(a){return !used.has(a.id);});
   if(!result.actions.length&&!result.rows.length)result.notice='Загрузка информации…';
   // Stock film detail is always native. Unlabelled actionable elements retain a token.
   var represented=new Set(result.actions.concat(result.extraActions).map(function(a){return a.id;}));
+  result.rows.forEach(function(r){r.cards.forEach(function(a){represented.add(a.id);});r.actions.forEach(function(a){represented.add(a.id);});});
   all(root,'.selector').filter(available).filter(function(el){return !el.matches('.card,.items-line__more,.more')&&!represented.has(key(el));}).forEach(function(el,i){result.extraActions.push({id:remember(el,c),title:el.getAttribute('aria-label')||el.getAttribute('title')||'Действие '+(i+1),kind:'more',value:'',description:'',selected:false});});
   return result;
  }
@@ -257,7 +264,7 @@ function snapshotCore(){
   {
    result.route=a.component==='main'?'home':'catalog';
    var comp=paging(c), page=comp&&comp.cinemaPage();result.canLoadMore=!!(page&&page.more);result.loading=!!(page&&page.loading);result.pageError=!!(page&&page.error);
-   result.notice=result.rows.length?'':(navigator.onLine===false?'Нет сети · доступны локальные материалы':'Загружаем каталог…');
+   result.offline=navigator.onLine===false;result.notice=result.rows.length?'':(result.offline?'Нет подключения к интернету':label(root,'.empty__title,.empty__text',300)||'Пока нет материалов');
    // Existing V2 web featured card may duplicate the same original catalogue item.
    if(result.route==='home'&&result.rows.length>1&&q(root,'.cinema-feature-card')&&result.rows[0].cards.length===1)result.rows.shift();
   }
@@ -306,9 +313,11 @@ function command(name,value){
   if(name==='playpause'){Lampa.PlayerVideo.playpause();return true;}
   if(name==='skipback'){Lampa.PlayerVideo.rewind(false);return true;}
   if(name==='skipforward'){Lampa.PlayerVideo.rewind(true);return true;}
-  if(name==='seek'){var pos=Number(value);if(!Number.isFinite(pos)||pos<0||pos>v.duration)return false;Lampa.PlayerVideo.to(pos);return true;}
+  if(name==='seek'){var pos=Number(value);if(!Number.isFinite(pos)||!Number.isFinite(v.duration)||pos<0||pos>v.duration)return false;Lampa.PlayerVideo.to(pos);return true;}
   if(name==='playeroptions'){var button=q(node(Lampa.PlayerPanel.render()),'.player-panel__settings');if(!button)return false;Lampa.Utils.trigger(button,'hover:enter');return true;}
  }
+ if(name==='search'&&inSearch(c))return true;
+ if(inSearch(c)&&['home','menu','settings'].indexOf(name)>=0){Lampa.Search.close();c=state();}
  if(normal.indexOf(c.ctl)<0)return false;
  if(name==='nextpage'){
   if(!c.a||catalog.indexOf(c.a.component)<0||!c.root)return false;
@@ -316,6 +325,7 @@ function command(name,value){
  }
  if(name==='menu'){Lampa.Menu.toggle();return true;}
  if(name==='home'){
+  if(c.a&&c.a.component==='main')return true;
   Lampa.Activity.push({url:'',title:Lampa.Lang.translate('title_main')+' - '+Lampa.Storage.field('source').toUpperCase(),component:'main',source:Lampa.Storage.field('source')});return true;
  }
  if(name==='search'){Lampa.Search.open();return true;}
@@ -325,5 +335,6 @@ function command(name,value){
  }
  return false;
 }
-window.CinemaNative=Object.freeze({version:1,snapshot:snapshot,activate:activate,command:command,requestHtml:requestHtml,chrome:chrome});
+function readFrame(force){var result=snapshot();var value=JSON.stringify(result);if(!force&&value===lastSnapshot)return null;lastSnapshot=value;return result;}
+window.CinemaNative=Object.freeze({version:1,snapshot:snapshot,readFrame:readFrame,activate:activate,command:command,requestHtml:requestHtml,chrome:chrome});
 })();

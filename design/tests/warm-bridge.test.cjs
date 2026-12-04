@@ -56,3 +56,18 @@ test('catalogue pagination reflects component state instead of scroll handler',(
  assert.equal(r.api.command('nextpage',''),true);
  assert.equal(requests,1);
 });
+
+test('unchanged native frames are not sent repeatedly',()=>{
+ const r=runtime({component:'main'});
+ assert.equal(r.api.readFrame(true).route,'home');
+ assert.equal(r.api.readFrame(false),null);
+ r.current.title='Updated';assert.equal(r.api.readFrame(false).title,'Updated');
+});
+test('search keeps the same scope across controller changes',()=>{
+ const r=runtime({controller:'keybord'});
+ let controller='keybord';
+ r.Lampa.Controller.enabled=()=>({name:controller});
+ r.body.classList.add('search--open');r.Lampa.Search={render:()=>r.root,nativeQuery:()=>''};
+ const scope=r.api.snapshot().scope;controller='items_line';
+ assert.equal(r.api.snapshot().scope,scope);
+});

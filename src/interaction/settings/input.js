@@ -62,7 +62,7 @@ function edit(params, call){
 
     $('.settings-input__links', html).toggleClass('hide', params.nosave ? true : false)
 
-    if(params.title) html.find('.settings-input__content').prepend('<div class="settings-input__title">'+params.title+'</div>')
+    if(params.title) html.find('.settings-input__content').prepend($('<div class="settings-input__title"></div>').text(String(params.title)))
     
     keyboard.listener.follow('down',(event)=>{
         if(params.nosave) return
@@ -160,7 +160,7 @@ function back(){
     // Ввод из открытого окна (например, модалки плагина) возвращает фокус в окно, а не в настройки
     let top = Controller.windowTop()
 
-    Controller.toggle(top && top.name == opened_from ? top.name : 'settings_component')
+    Controller.toggle(top && top.name == opened_from ? top.name : opened_from || 'settings_component')
 }
 
 /**

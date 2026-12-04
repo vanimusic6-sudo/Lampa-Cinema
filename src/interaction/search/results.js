@@ -14,7 +14,7 @@ function Results(source){
         html   = Template.elem('div'),
         items  = [],
         active = 0,
-        query, revision=0, destroyed=false, searching=false
+        query, revision=0, destroyed=false, searching=false, watchdog=null
 
     let source_name = 'search_' + source.title.toLowerCase()
 
@@ -53,14 +53,14 @@ function Results(source){
     }
 
     this.cancel = function(){
-        clearTimeout(timer)
+        clearTimeout(timer);clearTimeout(watchdog)
         revision++;searching=false
 
         if(source.onCancel) source.onCancel()
     }
 
     this.search = function(value, immediately){
-        clearTimeout(timer)
+        clearTimeout(timer);clearTimeout(watchdog)
         const ticket=++revision
         searching=false
 
@@ -72,10 +72,13 @@ function Results(source){
 
                 this.loading()
 
-                source.search({query: encodeURIComponent(value)},(data)=>{
-                    if(destroyed||ticket!==revision)return
-                    searching=false
+                const fail=()=>{if(destroyed||ticket!==revision||!searching)return;revision++;searching=false;clearTimeout(watchdog);this.clear();html.empty().append(Template.elem('div',{class:'search-looking__text',text:'Не удалось получить результаты. Повторите поиск.'}));this.listener.send('finded',{count:0,data:[]});};
+                watchdog=setTimeout(fail,18000)
+                try{source.search({query: encodeURIComponent(value)},(data)=>{
+                    if(destroyed||ticket!==revision||!searching)return
+                    clearTimeout(watchdog);searching=false
                     if(!Array.isArray(data))data=[]
+                    data=data.filter(row=>row&&Array.isArray(row.results))
                     this.clear()
 
                     this.dmca(data)
@@ -95,7 +98,7 @@ function Results(source){
                     else this.empty()
 
                     this.listener.send('finded',{count, data})
-                })
+                },fail)}catch(e){fail()}
             },immediately ? 10 : 2500)
         }
         else{
@@ -250,7 +253,7 @@ function Results(source){
 
     this.destroy = function(){
         destroyed=true;revision++
-        clearTimeout(timer)
+        clearTimeout(timer);clearTimeout(watchdog)
 
         this.clear()
 

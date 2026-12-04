@@ -5,6 +5,7 @@ import Utils from '../../../utils/utils'
 export default {
     onCreate: function(){
         this.html   = Template.js('full_episode', this.data)
+        this.html.cinema_card_data=this.data
         this.prefix = Template.prefix(this.html, 'full-episode')
 
         this.html.addClass('full-episode--small')
