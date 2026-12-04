@@ -454,7 +454,7 @@ function copyOfflineShellAssets(){
 }
 
 function copyOfflineCinemaStyles(){
-    const modules = fs.readdirSync('./design/styles').filter(name => /^\\d\\d-.*\\.css$/.test(name)).sort();
+    const modules = fs.readdirSync('./design/styles').filter(name => /^[0-9]{2}-.*[.]css$/.test(name)).sort();
     if(!modules.length) throw new Error('Cinema styles missing');
     return src(modules.map(name => './design/styles/' + name)).pipe(concat('cinema.css')).pipe(dest(offlineFolder));
 }

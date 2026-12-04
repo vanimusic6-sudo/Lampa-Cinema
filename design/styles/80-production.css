@@ -22,10 +22,10 @@ body .items-line--type-cinema-feature .scroll__content{padding-inline:var(--cin-
 body .items-line--type-cinema-feature .card.cinema-feature-card{width:100%;max-width:100%;min-width:0;color:#f5f5f7}
 body .card.cinema-feature-card .card__view{min-height:clamp(19em,48vh,34em);padding-bottom:0;display:flex;flex-direction:column;justify-content:flex-end;isolation:isolate;margin:0;border-radius:1.2em;background:#17171b}
 body .card.cinema-feature-card .card__img{object-position:60% 36%;border-radius:inherit}
-body .card.cinema-feature-card .card__view::before{content:'';position:absolute;inset:0;border-radius:inherit;background:linear-gradient(90deg,rgba(11,11,13,.96),rgba(11,11,13,.4) 55%,rgba(11,11,13,.04)),linear-gradient(0deg,rgba(11,11,13,.95),transparent 85%);z-index:0;pointer-events:none}
+body .card.cinema-feature-card .card__view::before{content:'';position:absolute;inset:0;border-radius:inherit;background:linear-gradient(90deg,rgba(11,11,13,.96),rgba(11,11,13,.4) 55%,rgba(11,11,13,.04)),linear-gradient(0deg,rgba(11,11,13,.95),transparent 85%);z-index:1;pointer-events:none}
 body .card.cinema-feature-card .card__view::after{z-index:4;pointer-events:none}
 body .card.cinema-feature-card .card__title,body .card.cinema-feature-card .card__age{display:none}
-body .cinema-feature__copy{position:relative;z-index:1;width:100%;max-width:65%;padding:2em;min-width:0;pointer-events:none;overflow-wrap:anywhere}
+body .cinema-feature__copy{position:relative;z-index:2;width:100%;max-width:65%;padding:2em;min-width:0;pointer-events:none;overflow-wrap:anywhere}
 body .cinema-feature__eyebrow{font-size:.76em;font-weight:650;letter-spacing:.1em;text-transform:uppercase;color:#d0d0d7;margin-bottom:.9em}
 body .cinema-feature__title{font-size:clamp(1.85em,4.8vw,3.5em);font-weight:750;line-height:1.08;letter-spacing:-.045em}
 body .cinema-feature__meta{font-size:.96em;color:#dedee5;line-height:1.5;margin-top:.6em}
@@ -52,3 +52,5 @@ body.true--mobile .navigation-bar__label{white-space:normal;line-height:1.15;ove
   body .items-line--type-cinema-feature{padding-bottom:1.15em}
   body.true--mobile .navigation-bar__item{min-height:48px}
 }
+
+body .card.cinema-feature-card .card__icons,body .card.cinema-feature-card .card__vote,body .card.cinema-feature-card .card__type,body .card.cinema-feature-card .card__quality{z-index:3}
