@@ -213,6 +213,10 @@ function component(object){
                 // Создаем рекомендации
                 if(!adult_block && data.recomend && data.recomend.results && data.recomend.results.length){
                     data.recomend.title   = Lang.translate('title_recomendations')
+                    if(object.method==='movie'||object.method==='tv'){
+                        data.recomend.url=object.method+'/'+object.id+'/recommendations'
+                        data.recomend.source='tmdb'
+                    }
 
                     this.rows.push(['cards', data.recomend])
                 }
@@ -220,6 +224,10 @@ function component(object){
                 // Создаем похожие
                 if(!adult_block && data.simular && data.simular.results && data.simular.results.length){
                     data.simular.title   = Lang.translate('title_similar')
+                    if(object.method==='movie'||object.method==='tv'){
+                        data.simular.url=object.method+'/'+object.id+'/similar'
+                        data.simular.source='tmdb'
+                    }
 
                     this.rows.push(['cards', data.simular])
                 }
@@ -237,7 +245,7 @@ function component(object){
                 else this.html.find('.full-start__background').remove()
 
                 // Создаем все компоненты
-                this.build(this.rows.slice(0, this.view))
+                this.build(window.CinemaNative ? this.rows : this.rows.slice(0, this.view))
 
                 // Обновляем расписание
                 Timetable.update(data.movie)
@@ -277,7 +285,7 @@ function component(object){
             this.props.get('movie') && Background.immediately(Utils.cardImgBackgroundBlur(this.props.get('movie')))
         },
         onScroll: function(position){
-            let size = this.tv ? Math.min(this.active + this.view, this.rows.length) : this.rows.length
+            let size = this.tv && !window.CinemaNative ? Math.min(this.active + this.view, this.rows.length) : this.rows.length
             let add  = this.rows.slice(this.items.length, size)
 
             if(add.length) {

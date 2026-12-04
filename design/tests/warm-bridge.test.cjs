@@ -71,3 +71,31 @@ test('search keeps the same scope across controller changes',()=>{
  const scope=r.api.snapshot().scope;controller='items_line';
  assert.equal(r.api.snapshot().scope,scope);
 });
+
+test('extensions_line exposes installed plugins and add action without switching renderer',()=>{
+ const r=runtime({controller:'extensions_line'});
+ const root=r.root, block={...r.sibling,parentElement:root}, add={...r.sibling,parentElement:block,textContent:'Добавить'}, item={...r.sibling,parentElement:block};
+ add.classList={...add.classList,contains:x=>x==='extensions__block-add'};
+ item.classList={...item.classList,contains:()=>false};
+ item.cinemaExtension={data:{name:'Example plugin',status:1,author:'Author'},params:{type:'installs'}};
+ root.querySelectorAll=s=>s==='.extensions__block'?[block]:[];
+ block.querySelectorAll=s=>s==='.selector'?[add,item]:[];
+ block.querySelector=s=>s==='.extensions__block-title'?{textContent:'Установленные'}:null;
+ r.Lampa.Extensions={render:()=>root};
+ r.Lampa.Utils={trigger:(el,event)=>{if(event==='hover:enter')r.clicked=el;}};
+ const view=r.api.snapshot();
+ assert.equal(view.route,'extensions');assert.equal(view.rows.length,1);
+ assert.equal(view.rows[0].actions[0].kind,'extension_add');
+ assert.equal(view.rows[0].actions[1].title,'Example plugin');
+ assert.equal(view.rows[0].actions[1].selected,true);
+ assert.equal(r.api.activate(view.rows[0].actions[1].id),true);
+ assert.equal(r.clicked,item);
+});
+test('extensions view exposes local content during remote store loading',()=>{
+ const r=runtime({controller:'extensions'});
+ r.root.getAttribute=n=>n==='data-cinema-loading'?'true':null;
+ r.Lampa.Extensions={render:()=>r.root};
+ const view=r.api.snapshot();
+ assert.equal(view.route,'extensions');assert.equal(view.loading,true);
+ assert.equal(r.body.classList.contains('cinema-scoped'),false);
+});

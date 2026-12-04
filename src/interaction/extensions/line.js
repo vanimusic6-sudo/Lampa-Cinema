@@ -80,6 +80,10 @@ class Line{
         let item = new Class(elem, this.params)
 
         item.create()
+        if(window.CinemaNative){
+            item.update()
+            item.render().cinemaExtension=item
+        }
 
         item.render().addEventListener('hover:focus',()=>{
             this.last = item.render()

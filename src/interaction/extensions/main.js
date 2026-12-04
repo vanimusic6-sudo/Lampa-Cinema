@@ -22,6 +22,8 @@ class Main{
         this.items  = []
         this.active = 0
         this.params = params
+        this.destroyed=false
+        this.timers=[]
     }
 
     create(){
@@ -60,12 +62,21 @@ class Main{
                     return 
                 }
 
-                let data   = {url:url, status: 1}
-                let plugin = new Extension(data, {type: 'installs', autocheck: true})
-                    plugin.create()
-
+                if(!/^https?:\/\/[^\s]+$/i.test(url)){
+                    Noty.show(Lang.translate('extensions_set_url'))
+                    line.toggle()
+                    return
+                }
+                if(Plugins.get().some(p=>p.url===url)){
+                    Noty.show(Lang.translate('extensions_ready'))
+                    line.toggle()
+                    return
+                }
+                let data = {url:url, status: 1}
                 Plugins.add(data)
-
+                line.data.push(data)
+                line.append(data)
+                let plugin=line.items[line.items.length-1]
                 $(add.render()).after(plugin.render())
 
                 line.last = add.render()
@@ -79,7 +90,7 @@ class Main{
             }
         }
 
-        line.scroll.body(true).appendChild(add.render())
+        line.scroll.body(true).prepend(add.render())
     }
 
     loadCustomStore(){
@@ -88,6 +99,7 @@ class Main{
         let net = new Reguest()
 
         net.silent(this.params.store, (data)=>{
+            if(this.destroyed)return
             this.loader.remove()
 
             net = null
@@ -112,7 +124,7 @@ class Main{
 
                 if(this.params.with_installed) this.add()
 
-                this.items.slice(0,3).forEach(i=>i.display())
+                (window.CinemaNative?this.items:this.items.slice(0,3)).forEach(i=>i.display())
 
                 Layer.visible(this.html)
 
@@ -122,6 +134,7 @@ class Main{
                 this.error()
             }
         },()=>{
+            if(this.destroyed)return
             this.loader.remove()
 
             net = null
@@ -131,103 +144,64 @@ class Main{
     }
 
     load(){
-        this.appendLoader()
-
-        let need = 2
-
-        if(window.lampa_settings.plugins_store) need += 2
-
-        let status = new Status(need)
-
-        status.onComplite = ()=>{
-            this.loader.remove()
-
-            this.appendLine(status.data.installs, {
-                title: Lang.translate('extensions_from_memory'),
-                type: 'installs',
-                autocheck: true 
-            })
-
-            if(status.data.plugins.length) this.appendLine(status.data.plugins,{
-                title: Lang.translate('extensions_from_cub'),
-                cub:true, 
-                type: 'plugins',
-                autocheck: true 
-            })
-            
-            if(status.data.best && status.data.best.length) this.appendLine(status.data.best,{
-                title: Lang.translate('extensions_from_popular'),
-                cub:true, 
-                type: 'extensions'
-            })
-
-            if(status.data.all && status.data.all.length)  this.appendLine(status.data.all.reverse(),{
-                title: Lang.translate('extensions_from_lib'),
-                cub:true, 
-                type: 'extensions'
-            })
-
-            if(status.data.list){
-                status.data.list.forEach(data=>{
-                    if(data.results.length){
-                        data.results.forEach(this.translate.bind(this))
-
-                        this.appendLine(data.results,{
-                            title: this.lineTitle(data),
-                            cub:true,
-                            type: 'extensions',
-                            hpu: data.hpu,
-                            card: ['recomend','theme','screensaver'].indexOf(data.hpu) >= 0 ? '' : 'store'
-                        })
-                    }
-                })
-            }
-
-            this.add()
-
-            this.items.slice(0,3).forEach(i=>i.display())
-
-            Layer.visible(this.html)
-
-            this.toggle()
-        }
-
-        status.append('installs', Plugins.get().reverse())
-
-        if(Offline.active()){
-            const account = Account.Permit.access ? Storage.get('account_plugins','[]') : []
-            status.append('plugins', Array.isArray(account) ? account.slice().reverse() : [])
-
-            if(window.lampa_settings.plugins_store){
-                const extensions = Storage.get('account_extensions','{}')
-                if(Array.isArray(extensions.results)){
-                    status.need--
-                    status.append('list', extensions.results)
-                }
-                else{
-                    status.append('best', extensions.best)
-                    status.append('all', extensions.plugins)
-                }
-            }
-
-            return
-        }
-
-        Account.Api.plugins((plugins)=>{
-            status.append('plugins', plugins.reverse())
+        this.appendLine(Plugins.get().slice().reverse(), {
+            title: Lang.translate('extensions_from_memory'), type: 'installs', autocheck: true
         })
+        this.items[0].display()
+        this.add()
+        Layer.visible(this.html)
+        this.toggle()
 
-        if(window.lampa_settings.plugins_store){
-            CUB.extensions((extensions)=>{
-                if(extensions.results){
-                    status.need--
-                    status.append('list', extensions.results)
+        let remaining=window.lampa_settings.plugins_store?2:1
+        this.html.setAttribute('data-cinema-loading','true')
+        const finish=()=>{if(--remaining===0&&!this.destroyed)this.html.removeAttribute('data-cinema-loading')}
+        const safeArray=value=>Array.isArray(value)?value.filter(x=>x&&typeof x==='object'):[]
+        const addGroup=(data,params)=>{
+            if(this.destroyed)return
+            const before=this.items.length
+            this.appendLine(safeArray(data),params)
+            if(this.items.length>before)this.items[this.items.length-1].display()
+        }
+        const account=items=>{
+            addGroup(safeArray(items).slice().reverse(),{title:Lang.translate('extensions_from_cub'),cub:true,type:'plugins',autocheck:true})
+        }
+        const store=data=>{
+            data=data&&typeof data==='object'?data:{}
+            if(Array.isArray(data.results)){
+                data.results.forEach(row=>{
+                    if(!row||!Array.isArray(row.results))return
+                    const results=safeArray(row.results)
+                    results.forEach(this.translate.bind(this))
+                    addGroup(results,{title:this.lineTitle(row),cub:true,type:'extensions',hpu:row.hpu,card:['recomend','theme','screensaver'].includes(row.hpu)?'':'store'})
+                })
+            }else{
+                addGroup(data.best,{title:Lang.translate('extensions_from_popular'),cub:true,type:'extensions'})
+                addGroup(safeArray(data.plugins).slice().reverse(),{title:Lang.translate('extensions_from_lib'),cub:true,type:'extensions'})
+            }
+        }
+        const request=(start,fallback,apply)=>{
+            let done=false,timer
+            const receive=(value,failed=false)=>{
+                if(done||this.destroyed)return
+                done=true;clearTimeout(timer)
+                try{apply(value)}finally{
+                    if(failed)this.html.setAttribute('data-cinema-notice','Часть каталога недоступна. Установленные расширения доступны отдельно.')
+                    finish()
+                    Layer.visible(this.html)
                 }
-                else{
-                    status.append('best', extensions.best)
-                    status.append('all', extensions.plugins)
-                }
-            })
+            }
+            timer=setTimeout(()=>receive(fallback(),true),10000)
+            this.timers.push(timer)
+            try{start(value=>receive(value))}catch(e){receive(fallback(),true)}
+        }
+        const cachedAccount=()=>Account.Permit.access?Storage.get('account_plugins','[]'):[]
+        const cachedStore=()=>Storage.get('account_extensions','{}')
+        if(Offline.active()){
+            account(cachedAccount());finish()
+            if(window.lampa_settings.plugins_store){store(cachedStore());finish()}
+        }else{
+            request(cb=>Account.Api.plugins(cb),cachedAccount,account)
+            if(window.lampa_settings.plugins_store)request(cb=>CUB.extensions(cb),cachedStore,store)
         }
     }
 
@@ -283,10 +257,10 @@ class Main{
     }
 
     appendLine(data, params){
-        let line = new Line(data, params)
+        let line = new Line(Array.isArray(data)?data.filter(item=>item&&typeof item==='object'):[], params)
 
         // Строку магазина, где на этом устройстве нечего показать, не добавляем (в «памяти» — кнопка «Добавить плагин»)
-        if(params.type == 'extensions' && !line.filtered().length) return
+        if(params.type != 'installs' && !line.filtered().length) return
 
         line.onBack = this.onBack.bind(this)
         line.onUp   = this.up.bind(this)
@@ -341,6 +315,9 @@ class Main{
     }
 
     destroy(){
+        this.destroyed=true
+        this.timers.forEach(clearTimeout)
+        this.timers=[]
         Arrays.destroy(this.items)
 
         this.scroll.destroy()

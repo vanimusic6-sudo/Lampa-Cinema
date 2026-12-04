@@ -35,7 +35,7 @@ function blacklist(saved){
 function init(){
     _loaded = Storage.get('plugins','[]')
 
-    Settings.main().render().find('[data-component="plugins"]').unbind('hover:enter').on('hover:enter',()=>{
+    Settings.main().render().find('[data-component="plugins"]').attr('data-static','true').unbind('hover:enter').on('hover:enter',()=>{
         ParentalControl.personal('extensions',()=>{
             Extensions.show()
         }, false, true)

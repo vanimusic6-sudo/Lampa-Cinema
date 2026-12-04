@@ -7,7 +7,7 @@ export default {
     onVisible: function(){
         let pages = this.data.total_pages || 1
 
-        if(pages <= 1) return
+        if(pages <= 1 || this.html.querySelector('.items-line__more')) return
 
         let button = document.createElement('div')
             button.classList.add('items-line__more')

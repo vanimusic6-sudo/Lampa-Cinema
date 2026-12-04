@@ -7,6 +7,7 @@ var catalog=['main','category','category_full','favorite','bookmarks','feed','wa
 var normal=['content','items_line','head','full_start','full_descr','full_person','full_episode'];
 var lastSnapshot='';
 var playerControllers=['player','player_panel'];
+var extensionControllers=['extensions','extensions_line'];
 var searchControllers=['search','search_history','search_sources','search_results','keyboard','keybord','items_line','content'];
 function inSearch(c){return document.body.classList.contains('search--open')&&searchControllers.indexOf(c.ctl)>=0;}
 function nativeCard(el){return !!(el.card_data||el.cinema_card_data);}
@@ -77,7 +78,7 @@ function action(el,c){
 function card(el,c){
  var d=el.card_data||el.cinema_card_data||{}, title=label(el,'.card__title',400)||String(d.title||d.name||'').slice(0,400);
  if(!title)return null;
- return {id:remember(el,c),title:title,meta:label(el,'.card__age',80)||String(d.character||d.job||(d.episode_number?'Серия '+d.episode_number:'')||d.release_date||d.first_air_date||'').slice(0,80),poster:picture(d.poster_path||d.profile_path||d.still_path,false),backdrop:picture(d.backdrop_path,true),description:typeof d.overview==='string'?d.overview.slice(0,1200):'',rating:Number.isFinite(Number(d.vote_average))&&Number(d.vote_average)>0?Number(d.vote_average).toFixed(1):'',shape:d.episode_number?'episode':d.profile_path?'person':'poster',disabled:!!d.comeing};
+ return {id:remember(el,c),title:title,meta:label(el,'.card__age',80)||String(d.character||d.job||(d.episode_number?'Серия '+d.episode_number:'')||d.release_date||d.first_air_date||'').slice(0,80),poster:picture(d.poster_path||d.profile_path||d.still_path,false),backdrop:picture(d.backdrop_path,true),description:'',rating:Number.isFinite(Number(d.vote_average))&&Number(d.vote_average)>0?Number(d.vote_average).toFixed(1):'',shape:d.episode_number?'episode':d.profile_path?'person':'poster',disabled:!!d.comeing};
 }
 function actions(root,selector,c){return all(root,selector).filter(available).map(function(e){return action(e,c);}).filter(Boolean).slice(0,500);}
 function rows(root,c){
@@ -186,6 +187,28 @@ function snapshotCore(){
   if(!result.actions.length||result.actions.filter(function(a){return a.kind!=='heading';}).length!==choices.length)return localSurface(result,c);
   return result;
  }
+ if(extensionControllers.indexOf(ctl)>=0){
+  root=node(Lampa.Extensions.render(true));if(!root)return result;
+  result.route='extensions';result.scope='extensions:'+key(root);result.title=Lampa.Lang.translate('settings_main_plugins');
+  result.loading=root.getAttribute('data-cinema-loading')==='true'||!!q(root,'.broadcast__scan');
+  result.notice=root.getAttribute('data-cinema-notice')||label(root,'.empty__title,.empty__text',300);
+  result.rows=all(root,'.extensions__block').map(function(block){
+   var list=all(block,'.selector').filter(available).map(function(el){
+    if(el.classList.contains('extensions__block-add'))return {id:remember(el,c),title:text(el,300),kind:'extension_add',value:'',description:'',selected:false};
+    var item=el.cinemaExtension;if(!item||item.removed)return null;
+    var data=item.data||{},params=item.params||{};
+    var title=String(data.name||label(el,'.extensions__item-name',300)||'Расширение');
+    var desc=typeof data.descr==='string'?data.descr.slice(0,400):'';
+    var installed=params.type==='installs'||params.type==='plugins';
+    var stateText=installed?(data.status?'Включено':'Выключено'):label(el,'.extensions__item-price',80);
+    var status=label(el,'.extensions__item-status:not(.hide)',120);
+    var author=String(data.author||label(el,'.extensions__item-author',100)||'').slice(0,100);
+    return {id:remember(el,c,'extension'),title:title.slice(0,300),kind:installed?'extension_installed':'extension_store',value:[author,stateText,status].filter(Boolean).join(' · ').slice(0,300),description:desc,selected:installed&&!!data.status};
+   }).filter(Boolean);
+   return {id:key(block),title:label(block,'.extensions__block-title',250),cards:[],actions:list};
+  }).filter(function(row){return row.actions.length;});
+  return result;
+ }
  if(inSearch(c)){
   root=node(Lampa.Search.render(true));
   if(!root)return result;
@@ -289,8 +312,9 @@ function snapshot(){
 }
 function activate(id,longPress){
  var t=targets.get(String(id)),c=state();
- if(!t||!activeContext||t.a!==c.a||!(t.ctl===c.ctl||(normal.indexOf(t.ctl)>=0&&normal.indexOf(c.ctl)>=0)||(inSearch(c)&&searchControllers.indexOf(t.ctl)>=0))||!available(t.el))return false;
+ if(!t||!activeContext||t.a!==c.a||!(t.ctl===c.ctl||(normal.indexOf(t.ctl)>=0&&normal.indexOf(c.ctl)>=0)||(inSearch(c)&&searchControllers.indexOf(t.ctl)>=0)||(extensionControllers.indexOf(t.ctl)>=0&&extensionControllers.indexOf(c.ctl)>=0))||!available(t.el))return false;
  targets.clear();
+ if(t.kind==='extension'&&!t.el.called_visible){t.el.called_visible=true;Lampa.Utils.trigger(t.el,'visible');}
  // Use the application's event utility (jQuery and native handlers both rely on it).
  if(Lampa.Utils&&typeof Lampa.Utils.trigger==='function') Lampa.Utils.trigger(t.el,longPress?'hover:long':'hover:enter');
  else t.el.dispatchEvent(new Event(longPress?'hover:long':'hover:enter',{bubbles:false,cancelable:true}));
