@@ -231,6 +231,7 @@ export default {
     render,
     addSource,
     setNativeQuery,
+    nativeQuery:()=>input,
     removeSource,
     close
 }

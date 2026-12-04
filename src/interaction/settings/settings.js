@@ -42,7 +42,7 @@ function init(){
                 body: main.render()
             })
 
-            body.empty().append(main.render())
+            body.attr('data-cinema-title', Lampa.Lang.translate('title_settings')).empty().append(main.render())
 
             main.active()
 
@@ -108,7 +108,9 @@ function swipeAction(){
 function create(name, params = {}){
     let comp = new Component(name, params)
 
-    body.empty().append(comp.render())
+    const section = main.render().find('.settings-folder[data-component]').filter(function(){return $(this).attr('data-component') === String(name)}).first()
+    const title = section.find('.settings-folder__name').text().trim() || Lampa.Lang.translate('title_settings')
+    body.attr('data-cinema-title', title).empty().append(comp.render())
 
     listener.send('open', {
         name: name,

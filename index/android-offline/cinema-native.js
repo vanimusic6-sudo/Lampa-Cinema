@@ -37,14 +37,24 @@ function action(el,c){
  }
  if(!title)return null;
  var kind=el.getAttribute('data-type')||el.getAttribute('data-component')||el.getAttribute('data-action')||'';
+ var settingName=el.getAttribute('data-name')||'', toggle=null;
+ if(kind==='toggle'&&settingName){
+  try{var current=Lampa.Storage.field(settingName);if(typeof current==='boolean'){toggle=current;kind='switch';}}catch(e){}
+ }
+ var value=label(el,'.settings-param__value,.search-source__count',300);
+ // Native projection must not display stored passwords, tokens or API keys.
+ if(kind==='input')value=value?'••••••':'';
+
  if(el.classList.contains('button--play'))kind='play';
  else if(el.classList.contains('button--book'))kind='bookmark';
  else if(el.classList.contains('button--options'))kind='more';
  else if(el.classList.contains('view--trailer'))kind='trailer';
  else if(el.classList.contains('button--reaction'))kind='reaction';
  else if(el.classList.contains('button--subscribe'))kind='subscribe';
+ else if(/download|скачать/i.test(title))kind='download';
+ else if(/online|онлайн|смотреть/i.test(title))kind='online';
  if(el.classList.contains('selectbox-item--checkbox'))kind='checkbox';
- return {id:remember(el,c),title:title.slice(0,300),value:label(el,'.settings-param__value,.search-source__count',300),description:label(el,'.settings-param__descr,.settings-param__description,.selectbox-item__subtitle',400),kind:kind,selected:el.classList.contains('active')||el.classList.contains('selected')||el.classList.contains('picked')||el.classList.contains('selectbox-item--checked')};
+ return {id:remember(el,c),title:title.slice(0,300),value:value,description:label(el,'.settings-param__descr,.settings-param__description,.selectbox-item__subtitle',400),kind:kind,selected:toggle!==null?toggle:el.classList.contains('active')||el.classList.contains('selected')||el.classList.contains('picked')||el.classList.contains('selectbox-item--checked')};
 }
 function card(el,c){
  var d=el.card_data||{}, title=label(el,'.card__title',400)||String(d.title||d.name||'').slice(0,400);
@@ -125,6 +135,8 @@ function snapshotCore(){
  var result={ready:!!window.show_app,route:'pending',title:'Lampa',rows:[],actions:[],description:'',poster:'',backdrop:'',meta:'',query:'',notice:''};
  if(!window.appready||!window.Lampa||!result.ready)return result;
  var root=c.root, a=c.a||{}, ctl=c.ctl;
+ result.scope=(root?key(root):'boot')+':'+ctl;
+ if(normal.indexOf(ctl)>=0)result.scope=(root?key(root):'boot')+':content';
  var video=playerVideo(c), custom=needsHtml(c);
  if(!video||custom)chrome(false);
  if(custom)return localSurface(result,c);
@@ -140,10 +152,12 @@ function snapshotCore(){
   return result;
  }
  if(document.body.classList.contains('search--open')&&['search','search_history','search_sources','search_results','keyboard'].indexOf(ctl)>=0){
-  root=q(document,'.main-search .search__body');
+  root=node(Lampa.Search.render(true));
   if(!root)return result;
+  result.scope='search:'+key(root.firstElementChild||root);
+  result.query=typeof Lampa.Search.nativeQuery==='function'?Lampa.Search.nativeQuery():'';
   result.route='search';result.title=Lampa.Lang.translate('search');result.rows=rows(q(root,'.search__results'),c);
-  result.actions=actions(root,'.search-source.selector,.search__history .selector,.search__results .selector:not(.card):not(.items-line__more):not(.more)',c);
+  result.actions=actions(root,'.search__sources .selector,.search__history .selector,.search__results .selector:not(.card):not(.items-line__more):not(.more)',c);
   result.notice=label(root,'.search-looking__text,.broadcast__text',300);
   return result;
  }
@@ -152,8 +166,13 @@ function snapshotCore(){
   var selectors=all(root,'.selector').filter(available);
   // Custom widgets/inputs remain HTML. Do not discard unknown controls.
   if(selectors.some(function(e){return !e.matches('.settings-folder,.settings-param')||q(e,'input,textarea,select,canvas,video,iframe');}))return localSurface(result,c);
-  result.actions=actions(root,'.settings-folder.selector,.settings-param.selector',c);
-  result.route='settings';result.title=label(document,'.settings__title',200)||Lampa.Lang.translate('title_settings');return result;
+  result.actions=all(root,'.settings-param-title,.settings-folder.selector,.settings-param.selector').filter(available).slice(0,180).map(function(el){
+   if(el.classList.contains('settings-param-title'))return {id:key(el),title:text(el,300),kind:'heading',value:'',description:'',selected:false};
+   return action(el,c);
+  }).filter(function(item){return item&&item.title;});
+  if(!result.actions.length||result.actions.filter(function(item){return item.kind!=='heading';}).length!==selectors.length)return localSurface(result,c);
+  result.route='settings';result.title=root.getAttribute('data-cinema-title')||label(document,'.settings__title',200)||Lampa.Lang.translate('title_settings');
+  result.scope='settings:'+key(root.firstElementChild||root);return result;
  }
  if(ctl==='menu'||(ctl==='modal'&&q(document,'.menu-modal'))){
   root=q(document,ctl==='modal'?'.menu-modal .menu':'.menu');if(!root)return result;
@@ -174,7 +193,7 @@ function snapshotCore(){
   return localSurface(result,c);
  }
  if(!root||normal.indexOf(ctl)<0||document.body.classList.contains('menu--open')||document.body.classList.contains('settings--open')||document.body.classList.contains('search--open')){
-  if(ctl==='loading'||!ctl)return result;
+  if(ctl==='loading'||!ctl){result.route='pending';return result;}
   return localSurface(result,c);
  }
  result.title=String(a.title||'Lampa').slice(0,300);
@@ -188,6 +207,8 @@ function snapshotCore(){
   result.actions=actions(root,'.selector:not(.card):not(.items-line__more):not(.more)',c);
   result.rows=rows(root,c);
   if(!result.actions.length&&!result.rows.length)result.notice='Загрузка информации…';
+  var detailControls=all(root,'.selector').filter(available).filter(function(el){return !el.matches('.card,.items-line__more,.more');});
+  if(detailControls.length!==result.actions.length||q(root,'input,textarea,select,canvas,iframe,[contenteditable]'))return localSurface(result,c);
   return result;
  }
  if(catalog.indexOf(a.component)>=0){
@@ -195,7 +216,8 @@ function snapshotCore(){
   result.actions=actions(root,'.selector:not(.card):not(.items-line__more):not(.more)',c);
   {
    result.route=a.component==='main'?'home':'catalog';
-   result.notice=result.rows.length?'':(navigator.onLine===false?'Нет сети · откройте локальную коллекцию':'Нет материалов или данные ещё загружаются');
+   var scroll=q(root,'.scroll');result.canLoadMore=!!(scroll&&scroll.Scroll&&typeof scroll.Scroll.onEnd==='function');
+   result.notice=result.rows.length?'':(navigator.onLine===false?'Нет сети · доступны локальные материалы':'Загружаем каталог…');
    // Existing V2 web featured card may duplicate the same original catalogue item.
    if(result.route==='home'&&result.rows.length>1&&q(root,'.cinema-feature-card')&&result.rows[0].cards.length===1)result.rows.shift();
   }
@@ -211,22 +233,31 @@ function snapshot(){
  delete result.surface;
  applyScope(null);
  chrome(false);
- if(result.route==='home'){
-  var c=activeContext, cards=all(c&&c.root,'.card.selector').filter(available);
-  var represented=new Set();
-  result.rows.forEach(function(r){r.cards.forEach(function(card){represented.add(card.id);});});
-  if(!result.rows.length||cards.some(function(el){
-    if(el.classList.contains('cinema-feature-card'))return false;
-    var data=el.card_data||{};
-    return !represented.has(key(el))||(!picture(data.poster_path,false)&&!picture(data.backdrop_path,true));
-  }))result.route='surface';
+ // Native screens remain native while artwork or catalogue rows are arriving.
+ // The renderer is chosen by activity/controller, not the success of a poster request.
+ if(result.route==='home'||result.route==='catalog'){
+  var c=activeContext;
+  if(c&&c.root){
+   var controls=all(c.root,'.selector').filter(available);
+   var represented=new Set(result.actions.map(function(a){return a.id;}));
+   result.rows.forEach(function(r){r.cards.forEach(function(card){represented.add(card.id);});r.actions.forEach(function(a){represented.add(a.id);});});
+   // Preserve genuinely custom plugin content in the original renderer. Missing
+   // art, empty rows and the deliberate duplicate featured card are not reasons.
+   if(controls.some(function(el){
+    return !el.closest('.cinema-feature-card')&&!el.matches('.card,.items-line__more,.more')&&!represented.has(key(el));
+   }))result.route='surface';
+  }
  }
- if(['home','choice','menu'].indexOf(result.route)<0)result.route='surface';
+ if(['home','catalog','settings','choice','menu','dialog','pending','search','detail'].indexOf(result.route)<0)result.route='surface';
+ if(['home','catalog','detail'].indexOf(result.route)>=0){
+  var head=all(document,'.head__actions .selector').filter(available).filter(function(el){return !el.matches('.open--search,.open--settings');});
+  result.headerActions=head.slice(0,50).map(function(el,i){return action(el,activeContext)||{id:remember(el,activeContext),title:el.getAttribute('title')||'Дополнительное действие '+(i+1),kind:'button',value:'',description:'',selected:false};});
+ }
  return result;
 }
 function activate(id,longPress){
  var t=targets.get(String(id)),c=state();
- if(!t||!activeContext||t.a!==c.a||t.ctl!==c.ctl||!available(t.el))return false;
+ if(!t||!activeContext||t.a!==c.a||!(t.ctl===c.ctl||(normal.indexOf(t.ctl)>=0&&normal.indexOf(c.ctl)>=0))||!available(t.el))return false;
  targets.clear();
  // Use the application's event utility (jQuery and native handlers both rely on it).
  if(Lampa.Utils&&typeof Lampa.Utils.trigger==='function') Lampa.Utils.trigger(t.el,longPress?'hover:long':'hover:enter');
@@ -248,7 +279,7 @@ function command(name,value){
  }
  if(normal.indexOf(c.ctl)<0)return false;
  if(name==='nextpage'){
-  if(!c.a||c.a.component!=='main'||!c.root)return false;
+  if(!c.a||catalog.indexOf(c.a.component)<0||!c.root)return false;
   var scroll=q(c.root,'.scroll');
   if(scroll&&scroll.Scroll&&typeof scroll.Scroll.onEnd==='function'){scroll.Scroll.onEnd();return true;}
   return false;

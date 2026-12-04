@@ -26,3 +26,9 @@ test('native action tokens cannot target arbitrary URLs',()=>{
  assert.equal(r.api.activate('https://example.org/'),false);
  assert.equal(r.api.command('eval','alert(1)'),false);
 });
+
+test('missing runtime data remains a non-destructive pending state',()=>{
+ const r=runtime();r.window.appready=false;
+ assert.equal(r.api.snapshot().route,'pending');
+ assert.equal(r.classes.has('cinema-scoped'),false);
+});

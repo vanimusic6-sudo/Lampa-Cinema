@@ -72,3 +72,33 @@ body .welcome,#capsule-welcome{background:#171513}
  body.true--mobile .navigation-bar__item.active{color:var(--cin-accent)}
 }
 @media(prefers-reduced-motion:reduce){#capsule-welcome,.capsule-welcome__halo,.capsule-welcome__shade{transition:none!important}.capsule-welcome__cord{animation:none!important}}
+
+/* Glass treatment for the original renderer, including legacy settings and plugin shells.
+   Do not recolor arbitrary plugin descendants or edit the DOM. */
+body .settings__content,body .selectbox__content,body .modal__content{
+ background:var(--cin-surface);color:var(--cin-text);border-radius:1.15em;
+}
+body .settings__head,body .selectbox__head,body .modal__title{color:var(--cin-text)}
+body .settings-folder,body .settings-param,body .selectbox-item{color:var(--cin-text);background:rgba(51,45,39,.55)}
+body .settings-folder__name,body .settings-param__name,body .selectbox-item__title{color:var(--cin-text)}
+body .settings-param__descr,body .settings-param-title,body .settings-param__value{color:var(--cin-muted)}
+body .settings-param-title{padding:.8em .7em .35em;font-weight:600}
+body .settings-param{padding:.9em 1em;margin:.22em 0;min-height:2.8em}
+body .settings-folder{margin:.22em 0}
+body .settings-folder.focus,body .settings-param.focus,body .selectbox-item.focus{background:var(--cin-raised);color:var(--cin-text)}
+body .settings-folder.focus .settings-folder__name,body .settings-param.focus .settings-param__name,body .selectbox-item.focus .selectbox-item__title{color:var(--cin-text)}
+body .settings-folder.focus .settings-folder__icon,body .settings-param.focus .settings-param__value{color:var(--cin-accent)}
+body .full-start-new__title,body .full-descr__text,body .items-line__title,body .card__title,body .head__title{color:var(--cin-text)}
+body .settings input,body .settings textarea,body .settings select{background:var(--cin-raised);color:var(--cin-text)}
+body .settings input::placeholder,body .settings textarea::placeholder{color:var(--cin-muted)}
+body .navigation-bar__item{color:var(--cin-muted)}
+body .navigation-bar__item.active,body .navigation-bar__item.focus{color:var(--cin-accent)}
+@media (orientation:portrait){
+ body.true--mobile .head{background:linear-gradient(180deg,rgba(23,21,19,.96),rgba(23,21,19,.78));border-bottom:1px solid rgba(239,185,110,.08)}
+ body.true--mobile .navigation-bar__body{background:linear-gradient(180deg,rgba(51,45,39,.84),rgba(23,21,19,.96))!important;border:1px solid rgba(239,185,110,.15);border-radius:1.4em;padding:.22em;margin:.25em .55em .45em}
+ body.true--mobile .navigation-bar{background:linear-gradient(180deg,transparent,rgba(23,21,19,.9))!important}
+ body.true--mobile .settings__content,body.true--mobile .selectbox__content,body.true--mobile .modal__content{background:rgba(36,33,30,.97);border:1px solid var(--cin-line)}
+ @supports (backdrop-filter:blur(12px)){
+  body.true--mobile .head,body.true--mobile .navigation-bar__body{backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px)}
+ }
+}

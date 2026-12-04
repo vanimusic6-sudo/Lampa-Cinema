@@ -65,9 +65,49 @@ capture(){
  return 1
 }
 capture launch
-sleep 15
+# A screenshot of the startup logo is NOT proof that the app is usable.
+# Wait for a real native screen, and save an accessibility tree alongside the PNG.
+ready=0
+for i in $(seq 1 24); do
+ if timeout 18 "$adb" shell uiautomator dump /sdcard/cinema-ui.xml >/dev/null 2>&1 &&
+    timeout 12 "$adb" pull /sdcard/cinema-ui.xml "native-android/screenshots/$device-ui.xml" >/dev/null 2>&1; then
+  if python3 - "native-android/screenshots/$device-ui.xml" <<'PY'
+import sys,xml.etree.ElementTree as ET
+r=ET.parse(sys.argv[1]).getroot()
+for n in r.iter('node'):
+    d=n.get('content-desc','')
+    if any(('Cinema screen: '+x) in d for x in ('home','catalog','settings','menu','detail','search')):
+        raise SystemExit(0)
+raise SystemExit(1)
+PY
+  then ready=1;break;fi
+ fi
+ sleep 3
+done
 capture settled
 "$adb" shell dumpsys activity activities > native-android/screenshots/activity.txt
 grep -Fq "$component" native-android/screenshots/activity.txt
 "$adb" logcat -d -s AndroidRuntime:E > native-android/screenshots/android-runtime.log
 if grep -q 'FATAL EXCEPTION' native-android/screenshots/android-runtime.log; then exit 1; fi
+test "$ready" = 1 || { echo 'App did not reach a native working screen; screenshot is not a visual pass'; exit 1; }
+# Test the actual settings action, not a separate mock Activity.
+if python3 - "native-android/screenshots/$device-ui.xml" > native-android/screenshots/settings-target.txt <<'PY'
+import re,sys,xml.etree.ElementTree as ET
+for n in ET.parse(sys.argv[1]).iter('node'):
+    if n.get('content-desc')=='Настройки' or n.get('text')=='Настройки':
+        b=list(map(int,re.findall(r'\d+',n.get('bounds',''))))
+        if len(b)==4 and b[2]>b[0] and b[3]>b[1]:
+            print((b[0]+b[2])//2,(b[1]+b[3])//2);raise SystemExit(0)
+raise SystemExit(1)
+PY
+then
+ read -r x y < native-android/screenshots/settings-target.txt
+ "$adb" shell input tap "$x" "$y"
+ sleep 4
+ capture settings
+ timeout 18 "$adb" shell uiautomator dump /sdcard/cinema-settings.xml >/dev/null
+ "$adb" pull /sdcard/cinema-settings.xml "native-android/screenshots/$device-settings.xml" >/dev/null
+ grep -q 'Cinema screen: settings' "native-android/screenshots/$device-settings.xml"
+else
+ echo 'Settings action missing from accessibility tree';exit 1
+fi
