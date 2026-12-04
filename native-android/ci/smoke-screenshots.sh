@@ -59,7 +59,7 @@ component="$package/com.vanimusic.lampa.offline.CinemaActivity"
 capture(){
  local name="$1"
  for attempt in 1 2 3; do
-  if timeout 20 "$adb" exec-out screencap -p > "native-android/screenshots/$device-$name.png" && python3 -c 'import sys; p=open(sys.argv[1],"rb").read(); assert p[:8]==b"\\x89PNG\\r\\n\\x1a\\n" and len(p)>1000' "native-android/screenshots/$device-$name.png"; then return 0; fi
+  if timeout 20 "$adb" exec-out screencap -p > "native-android/screenshots/$device-$name.png" && python3 -c 'import sys; p=open(sys.argv[1],"rb").read(); assert p[:8]==bytes.fromhex("89504e470d0a1a0a") and len(p)>1000' "native-android/screenshots/$device-$name.png"; then return 0; fi
   sleep 2
  done
  return 1
