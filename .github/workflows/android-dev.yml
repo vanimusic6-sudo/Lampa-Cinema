@@ -38,7 +38,24 @@ jobs:
           test -x "$manager"
           "$manager" --sdk_root="$sdk" 'platforms;android-35' 'build-tools;36.0.0'
       - name: Test independent native app
-        run: gradle -p cinema-app :app:testDebugUnitTest :app:lintDebug --no-daemon
+        shell: bash
+        run: |
+          set -euo pipefail
+          gradle -p cinema-app :app:testDebugUnitTest :app:lintDebug --no-daemon || {
+            report=cinema-app/app/build/intermediates/lint_intermediate_text_report/debug/lintReportDebug/lint-results-debug.txt
+            if [[ -f "$report" ]]; then cat "$report"; fi
+            exit 1
+          }
+      - name: Preserve lint and unit-test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Cinema-test-reports
+          path: |
+            cinema-app/app/build/reports/lint-results-debug.*
+            cinema-app/app/build/intermediates/lint_intermediate_text_report/debug/lintReportDebug/lint-results-debug.txt
+            cinema-app/app/build/test-results/testDebugUnitTest/
+          if-no-files-found: warn
       - name: Build signed APK
         shell: bash
         env:

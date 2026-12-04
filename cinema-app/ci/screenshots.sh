@@ -5,18 +5,33 @@ avd="$sdk/cmdline-tools/latest/bin/avdmanager"
 if [[ ! -x "$avd" ]]; then avd="$(find "$sdk/cmdline-tools" -type f -path '*/bin/avdmanager' -print -quit)"; fi
 adb="$sdk/platform-tools/adb"
 mkdir -p cinema-app/screenshots
-printf 'no\n' | "$avd" create avd --force --name cinema-ci --package 'system-images;android-35;google_apis;x86_64' --device pixel_6
+# Force both Java avdmanager and native emulator to use identical directories.
+export ANDROID_USER_HOME="$RUNNER_TEMP/cinema-android"
+export ANDROID_EMULATOR_HOME="$ANDROID_USER_HOME"
+export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+unset ANDROID_SDK_HOME
+mkdir -p "$ANDROID_AVD_HOME"
+avd_path="$ANDROID_AVD_HOME/cinema-ci.avd"
+printf 'no\n' | "$avd" create avd --force --name cinema-ci --path "$avd_path" --package 'system-images;android-35;google_apis;x86_64' --device pixel_6
+test -s "$avd_path/config.ini"
+# Some command-line tools write their .ini to a different home when --path is set.
+# The absolute path is verified above; the emulator descriptor must point to it.
+printf 'avd.ini.encoding=UTF-8\npath=%s\ntarget=android-35\n' "$avd_path" > "$ANDROID_AVD_HOME/cinema-ci.ini"
+"$sdk/emulator/emulator" -list-avds | tee cinema-app/screenshots/avds.log
+grep -Fxq cinema-ci cinema-app/screenshots/avds.log
 test -e /dev/kvm
 sudo chmod a+rw /dev/kvm
+"$adb" start-server
 "$sdk/emulator/emulator" -avd cinema-ci -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader_indirect > cinema-app/screenshots/emulator.log 2>&1 &
 epid=$!
-trap '"$adb" emu kill || true; kill "$epid" 2>/dev/null || true' EXIT
-timeout 180 "$adb" wait-for-device
-for i in $(seq 1 90); do
-  if [[ "$("$adb" shell getprop sys.boot_completed | tr -d '\r')" == '1' ]]; then break; fi
+trap 'status=$?; if ((status != 0)); then tail -100 cinema-app/screenshots/emulator.log || true; fi; "$adb" emu kill >/dev/null 2>&1 || true; kill "$epid" 2>/dev/null || true' EXIT
+booted=0
+for i in $(seq 1 150); do
+  kill -0 "$epid" 2>/dev/null || { echo "Emulator exited before boot"; exit 1; }
+  if [[ "$(timeout 8 "$adb" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)" == '1' ]]; then booted=1; break; fi
   sleep 2
 done
-test "$("$adb" shell getprop sys.boot_completed | tr -d '\r')" = '1'
+test "$booted" = '1'
 "$adb" shell input keyevent 82
 "$adb" shell settings put global window_animation_scale 0
 "$adb" shell settings put global transition_animation_scale 0
