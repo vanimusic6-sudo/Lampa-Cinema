@@ -210,7 +210,9 @@ function Sources(params = {}){
     this.destroy = function(){
         scroll.destroy()
 
-        results.forEach(result => result.cancel())
+        results.forEach(result => result.destroy())
+        results.length=0
+        active=null
 
         this.listener.destroy()
     }

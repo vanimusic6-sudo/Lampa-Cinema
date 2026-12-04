@@ -360,7 +360,7 @@ private object Artwork {
     val interaction=remember{MutableInteractionSource()}
     val pressed by interaction.collectIsPressedAsState()
     val scale by animateFloatAsState(if(pressed) .98f else if(focused) 1.015f else 1f,
-        spring(dampingRatio=.87f,stiffness=Spring.StiffnessMediumHigh),label="tileMotion")
+        spring(dampingRatio=.87f,stiffness=Spring.StiffnessMedium),label="tileMotion")
     Box(modifier.graphicsLayer{scaleX=scale;scaleY=scale}
         .clip(shape).background(if(focused && color!=Ivory && color!=Accent && color!=Color.Transparent) Raised else color)
         .onFocusChanged { focused=it.isFocused }

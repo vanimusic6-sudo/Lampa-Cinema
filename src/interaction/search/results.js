@@ -28,7 +28,8 @@ function Results(source){
     this.recall = function(last_query){
         const ticket=revision
         Cache.getData('other', source_name + '_' + (last_query || 'last'), 60 * 24).then((data)=>{
-            if(!data||destroyed||ticket!==revision||searching) return
+            if(!Array.isArray(data)||destroyed||ticket!==revision||searching) return
+            data=data.filter(row=>row&&Array.isArray(row.results))
 
             this.clear()
             
@@ -56,7 +57,7 @@ function Results(source){
         clearTimeout(timer);clearTimeout(watchdog)
         revision++;searching=false
 
-        if(source.onCancel) source.onCancel()
+        if(source.onCancel){try{source.onCancel()}catch(e){/* A provider must not prevent cleanup. */}}
     }
 
     this.search = function(value, immediately){
@@ -252,6 +253,8 @@ function Results(source){
     }
 
     this.destroy = function(){
+        if(destroyed)return
+        this.cancel()
         destroyed=true;revision++
         clearTimeout(timer);clearTimeout(watchdog)
 

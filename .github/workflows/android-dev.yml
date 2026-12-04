@@ -75,6 +75,8 @@ jobs:
           trap 'rm -f "$LAMPA_ANDROID_KEYSTORE"' EXIT
           printf '%s' "$LAMPA_KEYSTORE_BASE64" | base64 --decode > "$LAMPA_ANDROID_KEYSTORE"
           unset LAMPA_KEYSTORE_BASE64
+          # Compile and run unit tests before packaging the signed candidate.
+          gradle -p native-android :app:compileReleaseKotlin :app:compileReleaseJavaWithJavac :app:testReleaseUnitTest --no-daemon
           gradle -p native-android :app:assembleRelease --no-daemon
           mkdir -p build/android-offline
           cp native-android/app/build/outputs/apk/release/app-release.apk build/android-offline/Lampa-Cinema-0.7.4-DEV.apk
@@ -84,7 +86,7 @@ jobs:
           test "$actual" = '6682816221abc795f4d07decf01afa6036ef5574d7229a667e33e7ae1be54bec'
       - uses: actions/upload-artifact@v4
         with:
-          name: Lampa-DEV
+          name: Lampa-DEV-candidate
           path: build/android-offline/*-DEV.apk
           if-no-files-found: error
 
@@ -102,7 +104,7 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
-          name: Lampa-DEV
+          name: Lampa-DEV-candidate
           path: test-apk
       - name: Install emulator SDK
         shell: bash
@@ -123,3 +125,19 @@ jobs:
           name: Lampa-warm-${{ matrix.device }}-screenshots
           path: native-android/screenshots/
           if-no-files-found: warn
+
+  verified:
+    name: Publish tested DEV APK
+    needs: [build, screenshots]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: Lampa-DEV-candidate
+          path: verified-apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Lampa-DEV
+          path: verified-apk/*-DEV.apk
+          if-no-files-found: error
