@@ -215,12 +215,22 @@ function close(){
     destroy()
 }
 
+// Native keyboard uses the original search pipeline, including plugin sources and parental filtering.
+function setNativeQuery(value, immediate = false){
+    if(!keyboard || !sources || !document.body.classList.contains('search--open')) return false
+    if(typeof value !== 'string' || value.length > 256) return false
+    keyboard.value(value)
+    if(immediate) sources.search(value, true)
+    return true
+}
+
 export default {
     init,
     listener,
     open,
     render,
     addSource,
+    setNativeQuery,
     removeSource,
     close
 }

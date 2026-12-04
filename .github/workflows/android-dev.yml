@@ -36,23 +36,28 @@ jobs:
           sdk="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
           echo "ANDROID_HOME=$sdk" >> "$GITHUB_ENV"
           echo "ANDROID_SDK_ROOT=$sdk" >> "$GITHUB_ENV"
-          if [[ ! -s "$sdk/platforms/android-36/android.jar" || ! -x "$sdk/build-tools/36.0.0/apksigner" || ! -x "$sdk/build-tools/36.0.0/aapt2" || ! -x "$sdk/build-tools/36.0.0/d8" || ! -x "$sdk/build-tools/36.0.0/zipalign" ]]; then
+          if [[ ! -s "$sdk/platforms/android-35/android.jar" || ! -s "$sdk/platforms/android-36/android.jar" || ! -x "$sdk/build-tools/36.0.0/apksigner" || ! -x "$sdk/build-tools/36.0.0/aapt2" || ! -x "$sdk/build-tools/36.0.0/d8" || ! -x "$sdk/build-tools/36.0.0/zipalign" ]]; then
             manager="$sdk/cmdline-tools/latest/bin/sdkmanager"
             if [[ ! -x "$manager" ]]; then
               manager="$(find "$sdk/cmdline-tools" -type f -path '*/bin/sdkmanager' -print -quit)"
             fi
             test -x "$manager"
-            "$manager" --sdk_root="$sdk" 'platforms;android-36' 'build-tools;36.0.0'
+            "$manager" --sdk_root="$sdk" 'platforms;android-35' 'platforms;android-36' 'build-tools;36.0.0'
           fi
           test -s "$sdk/platforms/android-36/android.jar"
           for tool in aapt2 d8 zipalign apksigner; do
             test -x "$sdk/build-tools/36.0.0/$tool"
           done
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
       - name: Compile web sources
         run: |
           node --test design/tests/feature-production.test.mjs
           npm install --ignore-scripts --no-audit --no-fund
           npm run build:offline
+          node --check index/android-offline/cinema-native.js
+          test -s build/offline/cinema-native.js
           test -s build/offline/cinema.css
           grep -q 'cinema.css' build/offline/index.html
           grep -q 'cinema-feature-card' build/offline/app.min.js
@@ -70,8 +75,13 @@ jobs:
           trap 'rm -f "$LAMPA_ANDROID_KEYSTORE"' EXIT
           printf '%s' "$LAMPA_KEYSTORE_BASE64" | base64 --decode > "$LAMPA_ANDROID_KEYSTORE"
           unset LAMPA_KEYSTORE_BASE64
-          bash android-offline/build.sh
-          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose --print-certs build/android-offline/*-DEV.apk
+          gradle -p native-android :app:assembleRelease --no-daemon
+          mkdir -p build/android-offline
+          cp native-android/app/build/outputs/apk/release/app-release.apk build/android-offline/Lampa-Cinema-0.5.0-DEV.apk
+          report="$("$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose --print-certs build/android-offline/Lampa-Cinema-0.5.0-DEV.apk)"
+          printf '%s\n' "$report"
+          actual="$(printf '%s\n' "$report" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p')"
+          test "$actual" = '6682816221abc795f4d07decf01afa6036ef5574d7229a667e33e7ae1be54bec'
       - uses: actions/upload-artifact@v4
         with:
           name: Lampa-DEV

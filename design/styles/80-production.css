@@ -54,3 +54,6 @@ body.true--mobile .navigation-bar__label{white-space:normal;line-height:1.15;ove
 }
 
 body .card.cinema-feature-card .card__icons,body .card.cinema-feature-card .card__vote,body .card.cinema-feature-card .card__type,body .card.cinema-feature-card .card__quality{z-index:3}
+
+/* Hide only stock transport chrome while Compose renders the controls. */
+body.cinema-native-player .player-panel,body.cinema-native-player .player-info{opacity:0!important;pointer-events:none!important}
