@@ -1,89 +1,104 @@
-name: Android DEV (source build)
+name: Cinema Android DEV
 on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths-ignore:
-      - '**/*.md'
-      - 'design/examples/screenshots/**'
+    paths:
+      - 'cinema-app/**'
+      - '.github/workflows/android-dev.yml'
 concurrency:
-  group: android-dev-${{ github.ref }}
+  group: cinema-dev-${{ github.ref }}
   cancel-in-progress: true
 permissions:
   contents: read
 jobs:
   build:
-    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Ensure sources are imported
-        run: test -s android-offline/build.sh && test -s src/app.js
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
-      - name: Install Android SDK components
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Android SDK
         shell: bash
         run: |
           set -euo pipefail
           sdk="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
           echo "ANDROID_HOME=$sdk" >> "$GITHUB_ENV"
           echo "ANDROID_SDK_ROOT=$sdk" >> "$GITHUB_ENV"
-          if [[ ! -s "$sdk/platforms/android-35/android.jar" || ! -s "$sdk/platforms/android-36/android.jar" || ! -x "$sdk/build-tools/36.0.0/apksigner" || ! -x "$sdk/build-tools/36.0.0/aapt2" || ! -x "$sdk/build-tools/36.0.0/d8" || ! -x "$sdk/build-tools/36.0.0/zipalign" ]]; then
-            manager="$sdk/cmdline-tools/latest/bin/sdkmanager"
-            if [[ ! -x "$manager" ]]; then
-              manager="$(find "$sdk/cmdline-tools" -type f -path '*/bin/sdkmanager' -print -quit)"
-            fi
-            test -x "$manager"
-            "$manager" --sdk_root="$sdk" 'platforms;android-35' 'platforms;android-36' 'build-tools;36.0.0'
-          fi
-          test -s "$sdk/platforms/android-36/android.jar"
-          for tool in aapt2 d8 zipalign apksigner; do
-            test -x "$sdk/build-tools/36.0.0/$tool"
-          done
-      - uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: '8.9'
-      - name: Compile web sources
-        run: |
-          node --test design/tests/feature-production.test.mjs
-          npm install --ignore-scripts --no-audit --no-fund
-          npm run build:offline
-          node --check index/android-offline/cinema-native.js
-          test -s build/offline/cinema-native.js
-          test -s build/offline/cinema.css
-          grep -q 'cinema.css' build/offline/index.html
-          grep -q 'cinema-feature-card' build/offline/app.min.js
-      - name: Compile Android and sign with permanent DEV certificate
+          manager="$sdk/cmdline-tools/latest/bin/sdkmanager"
+          if [[ ! -x "$manager" ]]; then manager="$(find "$sdk/cmdline-tools" -type f -path '*/bin/sdkmanager' -print -quit)"; fi
+          test -x "$manager"
+          "$manager" --sdk_root="$sdk" 'platforms;android-35' 'build-tools;36.0.0'
+      - name: Test independent native app
+        run: gradle -p cinema-app :app:testDebugUnitTest :app:lintDebug --no-daemon
+      - name: Build signed APK
         shell: bash
         env:
           LAMPA_KEYSTORE_BASE64: ${{ secrets.LAMPA_KEYSTORE_BASE64 }}
           LAMPA_ANDROID_SIGNING_PASSWORD: ${{ secrets.LAMPA_ANDROID_SIGNING_PASSWORD }}
         run: |
           set -euo pipefail
-          : "${LAMPA_KEYSTORE_BASE64:?Configure LAMPA_KEYSTORE_BASE64 in Actions secrets}"
-          : "${LAMPA_ANDROID_SIGNING_PASSWORD:?Configure LAMPA_ANDROID_SIGNING_PASSWORD in Actions secrets}"
+          : "${LAMPA_KEYSTORE_BASE64:?Missing permanent key}"
+          : "${LAMPA_ANDROID_SIGNING_PASSWORD:?Missing permanent password}"
           umask 077
-          export LAMPA_ANDROID_KEYSTORE="$(mktemp "$RUNNER_TEMP/lampa.XXXXXX.p12")"
+          export LAMPA_ANDROID_KEYSTORE="$(mktemp "$RUNNER_TEMP/cinema.XXXXXX.p12")"
           trap 'rm -f "$LAMPA_ANDROID_KEYSTORE"' EXIT
           printf '%s' "$LAMPA_KEYSTORE_BASE64" | base64 --decode > "$LAMPA_ANDROID_KEYSTORE"
           unset LAMPA_KEYSTORE_BASE64
-          gradle -p native-android :app:assembleRelease --no-daemon
-          mkdir -p build/android-offline
-          cp native-android/app/build/outputs/apk/release/app-release.apk build/android-offline/Lampa-Cinema-0.5.1-DEV.apk
-          report="$("$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose --print-certs build/android-offline/Lampa-Cinema-0.5.1-DEV.apk)"
+          gradle -p cinema-app :app:assembleRelease --no-daemon
+          mkdir -p output
+          cp cinema-app/app/build/outputs/apk/release/app-release.apk output/Cinema-0.6.0-DEV.apk
+          report="$("$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose --print-certs output/Cinema-0.6.0-DEV.apk)"
           printf '%s\n' "$report"
           actual="$(printf '%s\n' "$report" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p')"
           test "$actual" = '6682816221abc795f4d07decf01afa6036ef5574d7229a667e33e7ae1be54bec'
       - uses: actions/upload-artifact@v4
         with:
-          name: Lampa-DEV
-          path: build/android-offline/*-DEV.apk
+          name: Cinema-DEV
+          path: output/Cinema-0.6.0-DEV.apk
           if-no-files-found: error
+  screenshots:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: SDK and debug build
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+          echo "ANDROID_HOME=$sdk" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$sdk" >> "$GITHUB_ENV"
+          manager="$sdk/cmdline-tools/latest/bin/sdkmanager"
+          if [[ ! -x "$manager" ]]; then manager="$(find "$sdk/cmdline-tools" -type f -path '*/bin/sdkmanager' -print -quit)"; fi
+          test -x "$manager"
+          "$manager" --sdk_root="$sdk" 'platforms;android-35' 'platform-tools' 'emulator' 'system-images;android-35;google_apis;x86_64'
+          gradle -p cinema-app :app:assembleDebug --no-daemon
+      - name: Start emulator and capture actual native screens
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash cinema-app/ci/screenshots.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Cinema-native-screenshots
+          path: cinema-app/screenshots/
+          if-no-files-found: warn
