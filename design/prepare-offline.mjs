@@ -1,0 +1,21 @@
+import {cpSync,mkdirSync,readFileSync,writeFileSync,existsSync,readdirSync} from 'node:fs';
+import path from 'node:path';
+import {fileURLToPath} from 'node:url';
+import './build.mjs';
+const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
+const out=path.join(root,'build/offline-cinema');
+if(existsSync(out))throw new Error('build/offline-cinema exists. Move it aside before rebuilding (no automatic deletion).');
+mkdirSync(out,{recursive:true});
+const copy=(a,b)=>cpSync(path.join(root,a),path.join(out,b),{recursive:true});
+for(const name of readdirSync(path.join(root,'public'))){if(name!=='index.html'&&name!=='fonts')copy('public/'+name,name);}
+for(const name of ['webos','og.png','LICENSE'])copy('index/github/'+name,name);
+for(const name of ['layout.css','startup.js','hero.js','plugin-worker.js'])copy('index/android-offline/'+name,name);
+copy('prebuilt/app.min.js','app.min.js');
+let html=readFileSync(path.join(root,'index/github/index.html'),'utf8');
+const change=(from,to)=>{if(!html.includes(from))throw new Error('Missing index anchor: '+from);html=html.replace(from,to);};
+change('window.youtube_lazy_load = true','window.youtube_lazy_load = true\n        window.lampa_offline_bundle = true');
+change('<link rel="stylesheet" href="css/cinema.css">','<link rel="stylesheet" href="./layout.css">\n    <link rel="stylesheet" href="css/cinema.css">');
+change('<div class="welcome"></div>','<div class="welcome"></div>\n    <script src="./startup.js"></script>');
+change("putScript('app.min.js?v=' + cache_version, function () {})","putScript('app.min.js?v=' + cache_version, function () { putScript('hero.js', function () {}) })");
+writeFileSync(path.join(out,'index.html'),html);
+console.log('Prepared local Web bundle:',out);

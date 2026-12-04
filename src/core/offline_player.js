@@ -1,0 +1,67 @@
+const origin = 'https://appassets.androidplatform.net'
+const timeout = 2500
+let port
+let pending
+let nextId = 0
+
+function available(){
+    return typeof window !== 'undefined' && window.lampa_offline_bundle === true &&
+        window.location.origin === origin
+}
+
+function acceptPort(event){
+    // A frame can post its own MessagePort, but it always has a window source.
+    if(event.source !== null || event.data !== 'lampa-offline-player' || !event.ports[0]) return
+
+    window.removeEventListener('message', acceptPort)
+    port = event.ports[0]
+    port.onmessage = ({data})=>{
+        try{
+            const reply = JSON.parse(data)
+            if(pending && reply.id === pending.id) pending.finish(reply.opened === true)
+        }catch(ignored){}
+    }
+}
+
+if(available()) window.addEventListener('message', acceptPort)
+
+function open(data, youtube = false){
+    if(!port || typeof data.url !== 'string') return Promise.resolve(false)
+
+    let url
+    try{ url = new URL(data.url) }
+    catch(ignored){ return Promise.resolve(false) }
+
+    if(url.protocol !== 'https:' || url.origin === origin || url.username || url.password)
+        return Promise.resolve(false)
+
+    if(pending) return pending.promise
+
+    const id = ++nextId
+    let resolve
+    const promise = new Promise(complete=>{ resolve = complete })
+    const timer = setTimeout(()=>finish(false), timeout)
+    function finish(opened){
+        clearTimeout(timer)
+        pending = null
+        resolve(opened)
+    }
+
+    pending = {id, promise, finish}
+    try{
+        const seconds = Number(data.timeline?.time) || 0
+        port.postMessage(JSON.stringify({
+            id,
+            expires: Date.now() + timeout - 250,
+            url: url.href,
+            youtube,
+            title: String(data.title || '').slice(0, 160),
+            position: Math.round(Math.max(0, Math.min(seconds, 2147483)) * 1000)
+        }))
+    }catch(ignored){
+        finish(false)
+    }
+    return promise
+}
+
+export default {available, open}

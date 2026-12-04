@@ -1,0 +1,62 @@
+import Api from '../core/api/api'
+import Main from '../interaction/items/main'
+import Background from '../interaction/background'
+import Utils from '../utils/utils'
+import Router from '../core/router'
+import Offline from '../core/offline'
+import Activity from '../interaction/activity/activity'
+import Controller from '../core/controller'
+
+/**
+ * Компонент главной страницы
+ * @param {object} object - Параметры компонента
+ * @return {object} - Экземпляр компонента
+ */
+function component(object){
+    let comp = Utils.createInstance(Main, object)
+    let next = null
+
+    function reconnect(){
+        const controller = Controller.enabled().name
+        if(!Offline.active() && Activity.active() === object && ['content', 'items_line'].indexOf(controller) >= 0){
+            window.removeEventListener('online', reconnect)
+            Activity.replace()
+        }
+    }
+
+    comp.use({
+        onCreate: function(){
+            if(Offline.active()) window.addEventListener('online', reconnect)
+
+            let nextCall = Api.main(object, this.build.bind(this), this.empty.bind(this))
+
+            if(typeof nextCall == 'function') next = nextCall
+        },
+        onNext: function(resolve, reject){
+            if(next){
+                next(resolve.bind(this), reject.bind(this))
+            }
+            else reject.call(this)
+        },
+        onDestroy: function(){
+            window.removeEventListener('online', reconnect)
+        },
+        onInstance: function(item, data){
+            item.use({
+                onMore: Router.call.bind(Router, 'category_full', data),
+                onInstance: function(card, data){
+                    card.use({
+                        onEnter: Router.call.bind(Router, 'full', data),
+                        onFocus: function(){
+                            Background.change(Utils.cardImgBackground(data))
+                        }
+                    })
+                }
+            })
+        }
+    })
+
+    return comp
+}
+
+export default component

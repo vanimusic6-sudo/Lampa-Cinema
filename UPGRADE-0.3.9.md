@@ -1,0 +1,8 @@
+# 0.3.9 DEV
+Local 0.3.8 source/archive and APK; no Git checkout. Native shell unchanged, Android manifest version 22 / 0.3.9. Changes limited to local hero and CSS. No new dependencies or third-party code.
+
+- Mobile action row moves ahead of ratings and reactions; metadata uses quiet text, 1 primary action, adaptive compact secondary grid. Shared navigation backplate is transparent; original frame measurements and icons remain.
+- Long press on a supported card action uses the native selector to choose another available action or reset order. Native DOM and normal handlers remain. Source shortcuts forward to the current available original handler. Preferences saved locally, separated by mobile/TV. Missing chosen primary falls back to native priority/watch. Native priority reset is available from the action menu.
+- Plugin labels are escaped before interpolation in the native selector; source identity is based on classes/label, never saved executable code or URLs. Duplicate indistinguishable identities cannot be independently assigned. Long press is intercepted on supported card buttons, so plugin-specific long-press behavior is superseded. Plugins drawing their own templates/buttons are not guaranteed compatible.
+
+Validation: JS syntax and six Chromium fixtures using real stock CSS/jQuery with stub Lampa selector/controller/storage, dispatch of native long-press/click/enter, source callback and original action, dynamic visibility, missing-primary fallback, reset, grid bounds and transparent navigation. APK v2 digest/RSA and pinned certificate verified, ZIP CRC/alignment verified. No actual Android/TV runtime test or full native rebuild. GPL-2.0 notices retained.

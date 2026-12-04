@@ -1,0 +1,37 @@
+/* Settings, pickers, keyboard, modal and search surfaces. No change to visibility/transform state machines. */
+body .settings__content,body .selectbox__content,body .modal__content,body .settings-input__content {background:var(--cin-panel);background-image:none;box-shadow:inset 0 0 0 1px var(--cin-line),0 14px 45px rgba(0,0,0,.32);backdrop-filter:none;}
+body:not(.glass--style) .settings__content,body:not(.glass--style) .selectbox__content {background:var(--cin-panel);}
+body .settings__layer,body .selectbox__layer {background:rgba(0,0,0,.56);backdrop-filter:none;}
+body .settings__head,body .selectbox__head,body .modal__head {padding:1.5em 1.55em .8em;}
+body .settings__title,body .selectbox__title,body .modal__title {font-size:1.85em;line-height:1.15;letter-spacing:-.035em;font-weight:700;overflow-wrap:anywhere;}
+body .settings-folder,body .settings-param,body .selectbox-item {margin-inline:.65em;padding:.85em .95em;border-radius:var(--cin-r);min-height:3.4em;box-sizing:border-box;}
+body .settings-folder {display:flex;align-items:center;gap:.8em;}
+body .settings-folder__icon {width:2.45em;height:2.45em;flex-shrink:0;display:flex;align-items:center;justify-content:center;background:var(--cin-raised);border-radius:.72em;margin:0;box-shadow:inset 0 0 0 1px var(--cin-line);}
+body .settings-folder__icon > svg,body .settings-folder__icon > img {width:1.32em!important;height:1.32em!important;}
+body .settings-folder__name,body .settings-param__name,body .selectbox-item__title {font-size:1.16em;font-weight:550;line-height:1.3;overflow-wrap:anywhere;}
+body .settings-param__value,body .selectbox-item__subtitle {color:var(--cin-muted);opacity:1;font-size:1em;line-height:1.4;overflow-wrap:anywhere;}
+body .settings-param__descr {color:var(--cin-muted);opacity:1;margin-top:.4em;line-height:1.42;font-size:.9em;overflow-wrap:anywhere;}
+body .settings-param-title {padding:1.2em 1.6em .45em;}
+body .settings-param-title > span {font-size:.9em;color:var(--cin-muted);font-weight:650;letter-spacing:.025em;}
+body .settings-folder.focus,body .settings-param.focus,body .selectbox-item.focus,body.glass--style .settings-folder.focus,body.glass--style .settings-param.focus,body.glass--style .selectbox-item.focus {background:var(--cin-raised);color:var(--cin-text);box-shadow:inset 0 0 0 2px var(--cin-focus);}
+body.glass--style .settings-folder.focus .settings-folder__icon,body.glass--style .selectbox-item.focus .selectbox-item__checkbox {filter:none;}
+body .selectbox-item.focus::after {border-color:var(--cin-focus);}
+body .settings-param__label {background:var(--cin-accent)!important;color:var(--cin-on-accent)!important;border-radius:.45em;}
+body .settings-input__input,body .simple-keyboard-input,body .search__input {background:var(--cin-raised);color:var(--cin-text);border-radius:var(--cin-r);box-shadow:inset 0 0 0 1px var(--cin-line);}
+body .search__input {margin:.3em var(--cin-gutter) .85em;padding:.6em .8em;font-size:1.7em;line-height:1.25;white-space:pre-wrap;overflow-wrap:anywhere;}
+body .search-history-key,body .search-source,body .search-source-item {background:var(--cin-raised);border-radius:var(--cin-r);}
+body .search-history-key.focus,body .search-source.focus {background:var(--cin-accent);color:var(--cin-on-accent);}
+body .simple-keyboard .hg-button {border-radius:.55em;box-shadow:inset 0 0 0 1px var(--cin-line);background:var(--cin-raised);color:var(--cin-text);font-weight:500;}
+body .simple-keyboard .hg-button.focus {background:var(--cin-accent);color:var(--cin-on-accent);}
+body .modal__content {border-radius:var(--cin-r-xl);}
+body .modal__button {min-height:3em;}
+body .modal__close-button {border-radius:50%;}
+body .modal__body {line-height:1.45;}
+body .noty,body .warning,body .helper,body .pincode {border-radius:var(--cin-r-lg);}
+@media(max-width:480px){body.true--mobile .settings__content,body.true--mobile .selectbox__content{border-radius:1.65em 1.65em 0 0;}body.true--mobile .settings__head,body.true--mobile .selectbox__head{padding:1.5em 1.25em .75em;}body.true--mobile .settings-folder,body.true--mobile .settings-param,body.true--mobile .selectbox-item{min-height:48px;padding:.8em .85em;margin-inline:.6em;}body.true--mobile .search__input{font-size:1.35em;}}
+/* Checkbox/lock columns must keep their reserved hit/label area. */
+body .selectbox-item.selectbox-item--checkbox,body .selectbox-item.selected:not(.nomark),body .selectbox-item.picked {padding-right:4em;}
+body .selectbox-item__checkbox {right:1.15em;top:50%;margin-top:-.7em;}
+body .selectbox-item.selected:not(.nomark)::after,body .selectbox-item.picked::after {right:1.45em;}
+body .selectbox-item--checked .selectbox-item__checkbox {border-color:var(--cin-accent);}
+body .selectbox-item--checked .selectbox-item__checkbox::after {border-color:var(--cin-accent);}

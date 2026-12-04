@@ -1,0 +1,24 @@
+{
+  "css_rules": 205,
+  "css_parser_errors": [],
+  "original_files_modified": [
+    "gulpfile.js",
+    "index/github/index.html",
+    "index/tizen/index.html",
+    "index/webos/index.html",
+    "public/index.html"
+  ],
+  "original_files_missing": [],
+  "core_plugins_java_prebuilt": "byte-identical",
+  "new_network_dependencies": 0,
+  "prebuilt_sha256": "01cd9184dfe8b6892a628ca96527fc47e3cabd847aca5b92ac35cdc03d7e6c2b",
+  "limits": [
+    "No full Android build or device D-pad test",
+    "Demo uses fictitious content and mocked actions",
+    "Third-party plugin-specific screens not verified",
+    "No dependency CVE scan; original dependencies unchanged"
+  ],
+  "kotlin_contract_compiled": true,
+  "compose_compiled": false,
+  "offline_asset_preparation": "PASS"
+}

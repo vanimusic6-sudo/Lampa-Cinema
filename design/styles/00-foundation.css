@@ -1,0 +1,28 @@
+/* Cinema / original GPL-2.0-only presentation layer. No external fonts or dependencies. */
+:root {
+  --cin-bg:#0c0e12; --cin-panel:#15181e; --cin-raised:#1e232b; --cin-control:#272d36;
+  --cin-text:#f3f4f6; --cin-muted:#b3bac6; --cin-dim:#929baa;
+  --cin-accent:#e6c499; --cin-on-accent:#21180f; --cin-line:rgba(227,235,250,.13);
+  --cin-focus:#f4d6ad; --cin-danger:#ff9e9e; --cin-success:#a1d8b8;
+  --cin-r-sm: .55em; --cin-r: .9em; --cin-r-lg:1.35em; --cin-r-xl:1.8em;
+  --cin-gutter:1.65em; --cin-fast:140ms; --cin-ease:cubic-bezier(.2,.78,.2,1);
+}
+body {font-family:system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;color:var(--cin-text);background-color:var(--cin-bg)!important;font-weight:400;}
+body.black--style {--cin-bg:#000;--cin-panel:#101114;--cin-raised:#181a1e;--cin-control:#23262a;}
+body.light--version {--cin-r:.65em;--cin-r-lg:1em;}
+body.glass--style {--cin-panel:#191d25;--cin-raised:#232933;}
+body .selector:focus-visible,body .navigation-bar__item:focus-visible {outline:2px solid var(--cin-focus);outline-offset:2px;}
+body .hide {display:none!important;}
+body .background {opacity:.53;}
+body .background__fade {background:linear-gradient(90deg,var(--cin-bg),transparent 65%);}
+body .background__one,body .background__two {transition:opacity 320ms var(--cin-ease);}
+body .activity__body {animation-timing-function:var(--cin-ease);}
+body .scroll__body:not(.notransition):not(.transition-reset) {transition-timing-function:var(--cin-ease);}
+body .simple-button,body .modal__button,body .full-start__button {border-radius:var(--cin-r);font-weight:550;letter-spacing:0;}
+body .simple-button:not(.focus),body .modal__button:not(.focus) {background-color:var(--cin-raised);color:var(--cin-text);box-shadow:inset 0 0 0 1px var(--cin-line);}
+body .simple-button.focus,body .modal__button.focus {background:var(--cin-accent);color:var(--cin-on-accent);}
+body .simple-button > svg,body .modal__button > svg {flex-shrink:0;}
+body .tooltip {font-weight:500;}
+@media(max-width:580px){:root{--cin-gutter:1.1em;}}
+@media(prefers-reduced-motion:reduce){body .activity__body,body .card__view,body .full-start__button,body .menu__item,body .modal__content,body .settings__content,body .selectbox__content{animation-duration:.001ms!important;transition-duration:.001ms!important;}}
+body.no--animation .activity__body,body.no--animation .card__view,body.no--animation .full-start__button{animation:none!important;}
