@@ -14,6 +14,13 @@ mkdir -p "$ANDROID_AVD_HOME"
 avd_path="$ANDROID_AVD_HOME/cinema-ci.avd"
 printf 'no\n' | "$avd" create avd --force --name cinema-ci --path "$avd_path" --package 'system-images;android-35;google_apis;x86_64' --device pixel_6
 test -s "$avd_path/config.ini"
+# The default Pixel 6 profile requests a 7+ GiB userdata image. CI fixtures need
+# only a small app and screenshots. Override the profile before first boot.
+sed -i '/^disk.dataPartition.size=/d' "$avd_path/config.ini"
+printf 'disk.dataPartition.size=2147483648\n' >> "$avd_path/config.ini"
+df -h "$ANDROID_AVD_HOME" | tee cinema-app/screenshots/disk.log
+free_kib="$(df -Pk "$ANDROID_AVD_HOME" | awk 'NR==2 {print $4}')"
+test "$free_kib" -ge 4194304 || { echo "Not enough disk for a 2 GiB emulator partition"; exit 1; }
 # Some command-line tools write their .ini to a different home when --path is set.
 # The absolute path is verified above; the emulator descriptor must point to it.
 printf 'avd.ini.encoding=UTF-8\npath=%s\ntarget=android-35\n' "$avd_path" > "$ANDROID_AVD_HOME/cinema-ci.ini"
@@ -22,7 +29,7 @@ grep -Fxq cinema-ci cinema-app/screenshots/avds.log
 test -e /dev/kvm
 sudo chmod a+rw /dev/kvm
 "$adb" start-server
-"$sdk/emulator/emulator" -avd cinema-ci -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader_indirect > cinema-app/screenshots/emulator.log 2>&1 &
+"$sdk/emulator/emulator" -avd cinema-ci -no-window -no-audio -no-snapshot -no-boot-anim -partition-size 2048 -gpu swiftshader_indirect > cinema-app/screenshots/emulator.log 2>&1 &
 epid=$!
 trap 'status=$?; if ((status != 0)); then tail -100 cinema-app/screenshots/emulator.log || true; fi; "$adb" emu kill >/dev/null 2>&1 || true; kill "$epid" 2>/dev/null || true' EXIT
 booted=0

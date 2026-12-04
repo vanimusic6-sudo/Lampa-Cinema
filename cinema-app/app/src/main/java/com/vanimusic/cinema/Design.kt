@@ -137,7 +137,11 @@ private object ArtCache {
 }
 @Composable internal fun Art(movie:Movie,wide:Boolean,modifier:Modifier=Modifier){
  val url=if(wide)movie.backdrop.ifBlank{movie.poster}else movie.poster.ifBlank{movie.backdrop}
- val image by produceState<Bitmap?>(null,url){value=null;value=ArtCache.load(url)}
+ // A new URL starts with a fresh state; the previous request is cancelled by Compose.
+ var image by remember(url){mutableStateOf<Bitmap?>(null)}
+ LaunchedEffect(url){
+  image=ArtCache.load(url)
+ }
  val palette=listOf(listOf(Color(0xff111b2c),Color(0xffa96a4a)),listOf(Color(0xff3b2034),Color(0xffa34338)),listOf(Color(0xff102b36),Color(0xff337b8b)),listOf(Color(0xff292333),Color(0xff77738e)))
  val colors=palette[(movie.id.hashCode() and Int.MAX_VALUE)%palette.size]
  Box(modifier.background(if(movie.fixture)Brush.linearGradient(colors)else Brush.linearGradient(listOf(Graphite,Raised)))){
@@ -147,7 +151,7 @@ private object ArtCache {
     drawPath(Path().apply{moveTo(0f,size.height*.79f);lineTo(size.width*.38f,size.height*.38f);lineTo(size.width*.67f,size.height*.77f);lineTo(size.width,size.height*.54f);lineTo(size.width,size.height);lineTo(0f,size.height);close()},Black.copy(alpha=.62f))
    }
   }else if(image==null){InkIcon(if(movie.localUri.isNotBlank())"play" else "file",Modifier.align(Alignment.Center).size(36.dp),Muted.copy(alpha=.45f))}
-  if(image!=null)Image(image!!.asImageBitmap(),contentDescription=null,Modifier.matchParentSize(),contentScale=ContentScale.Crop)
+  image?.let { bitmap -> Image(bitmap.asImageBitmap(),contentDescription=null,Modifier.matchParentSize(),contentScale=ContentScale.Crop) }
  }
 }
 @Composable internal fun Spin(modifier:Modifier=Modifier.size(28.dp)){
