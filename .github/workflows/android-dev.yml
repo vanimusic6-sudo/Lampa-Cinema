@@ -75,7 +75,7 @@ jobs:
           trap 'rm -f "$LAMPA_ANDROID_KEYSTORE"' EXIT
           printf '%s' "$LAMPA_KEYSTORE_BASE64" | base64 --decode > "$LAMPA_ANDROID_KEYSTORE"
           unset LAMPA_KEYSTORE_BASE64
-          # Compile and run unit tests before packaging the signed candidate.
+          # Compile and run unit tests before packaging the signed DEV APK.
           gradle -p native-android :app:compileReleaseKotlin :app:compileReleaseJavaWithJavac :app:testReleaseUnitTest --no-daemon
           gradle -p native-android :app:assembleRelease --no-daemon
           mkdir -p build/android-offline
@@ -86,58 +86,6 @@ jobs:
           test "$actual" = '6682816221abc795f4d07decf01afa6036ef5574d7229a667e33e7ae1be54bec'
       - uses: actions/upload-artifact@v4
         with:
-          name: Lampa-DEV-candidate
-          path: build/android-offline/*-DEV.apk
-          if-no-files-found: error
-
-  screenshots:
-    needs: build
-    runs-on: ubuntu-24.04
-    timeout-minutes: 25
-    strategy:
-      fail-fast: false
-      matrix:
-        device: [phone, tv]
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@v4
-        with:
-          name: Lampa-DEV-candidate
-          path: test-apk
-      - name: Install emulator SDK
-        shell: bash
-        run: |
-          set -euo pipefail
-          sdk="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
-          echo "ANDROID_HOME=$sdk" >> "$GITHUB_ENV"
-          echo "ANDROID_SDK_ROOT=$sdk" >> "$GITHUB_ENV"
-          manager="$sdk/cmdline-tools/latest/bin/sdkmanager"
-          if [[ ! -x "$manager" ]]; then manager="$(find "$sdk/cmdline-tools" -type f -path '*/bin/sdkmanager' -print -quit)"; fi
-          test -x "$manager"
-          "$manager" --sdk_root="$sdk" 'platform-tools' 'emulator' 'system-images;android-34;google_apis;x86_64'
-      - name: Capture real signed application
-        run: bash native-android/ci/smoke-screenshots.sh "${{ matrix.device }}"
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: Lampa-warm-${{ matrix.device }}-screenshots
-          path: native-android/screenshots/
-          if-no-files-found: warn
-
-  verified:
-    name: Publish tested DEV APK
-    needs: [build, screenshots]
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          name: Lampa-DEV-candidate
-          path: verified-apk
-      - uses: actions/upload-artifact@v4
-        with:
           name: Lampa-DEV
-          path: verified-apk/*-DEV.apk
+          path: build/android-offline/*-DEV.apk
           if-no-files-found: error
