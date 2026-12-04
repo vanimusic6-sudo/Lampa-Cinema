@@ -34,6 +34,7 @@ function component(object){
             let nextCall = Api.main(object, rows => this.build(featureRows(rows)), this.empty.bind(this))
 
             if(typeof nextCall == 'function') next = nextCall
+            else this.cinemaEnded=true
         },
         onNext: function(resolve, reject){
             if(next){

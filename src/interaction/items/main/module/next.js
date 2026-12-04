@@ -1,6 +1,16 @@
 export default{
     onInit: function(){
-        this.next_wait
+        this.next_wait=false
+        this.cinemaEnded=false
+        this.cinemaPageError=false
+        this.cinemaPage=(request=false)=>{
+            const more=!!(this.items.length&&!this.destroyed&&(this.loaded.length||!this.cinemaEnded))
+            if(!request)return {more,loading:!!this.next_wait,error:!!this.cinemaPageError}
+            if(!more||this.next_wait||Date.now()-this.builded_time<1000)return false
+            this.cinemaPageError=false
+            if(this.loaded.length){this.emit('pushLoaded');return true}
+            this.emit('loadNext');return true
+        }
 
         this.builded_time = Date.now()
     },
@@ -12,7 +22,7 @@ export default{
     },
 
     onLoadNext: function(){
-        if(!this.next_wait && this.items.length && this.builded_time < Date.now() - 1000){
+        if(!this.cinemaEnded && !this.next_wait && this.items.length && this.builded_time < Date.now() - 1000){
             this.next_wait = true
 
             this.emit('next', (new_data)=>{
@@ -20,6 +30,7 @@ export default{
 
                 if(!this.items.length || this.destroyed) return
 
+                if(!Array.isArray(new_data)||!new_data.length){this.cinemaEnded=true;return}
                 let split_total = Math.ceil(new_data.length / this.limit_view)
 
                 // Разбиваем на части, чтобы не лагал браузер
@@ -31,6 +42,7 @@ export default{
                 if(!this.scroll.animated()) this.scroll.onAnimateEnd()
             },()=>{
                 this.next_wait = false
+                this.cinemaEnded=true
             })
         }
     }

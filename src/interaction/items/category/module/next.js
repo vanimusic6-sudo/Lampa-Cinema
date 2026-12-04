@@ -1,6 +1,15 @@
 export default {
     onInit: function(){
-        this.next_wait
+        this.next_wait=false
+        this.cinemaPageError=false
+        this.cinemaPage=(request=false)=>{
+            const more=!!(this.items.length&&!this.destroyed&&(this.loaded.length||Number(this.object.page||1)<Number(this.total_pages||1)))
+            if(!request)return {more,loading:!!this.next_wait,error:!!this.cinemaPageError}
+            if(!more||this.next_wait||Date.now()-this.builded_time<1000)return false
+            this.cinemaPageError=false
+            if(this.loaded.length){this.emit('pushLoaded');return true}
+            this.emit('loadNext');return true
+        }
 
         this.builded_time = Date.now()
     },
@@ -15,13 +24,16 @@ export default {
         if(!this.next_wait && this.items.length && this.builded_time < Date.now() - 1000 && this.object.page < this.total_pages){
             this.next_wait = true
 
-            this.object.page++
+            const previous=Number(this.object.page||1)
+            this.object.page=previous+1
 
             this.emit('next', (new_data)=>{
                 this.next_wait = false
 
                 if(!this.items.length || this.destroyed) return
 
+                if(!new_data||!Array.isArray(new_data.results)||!new_data.results.length){this.total_pages=previous;return}
+                if(Number.isFinite(Number(new_data.total_pages)))this.total_pages=Math.max(this.object.page,Number(new_data.total_pages))
                 let split_total = Math.ceil(new_data.results.length / this.limit_view)
 
                 // Разбиваем на части, чтобы не лагал браузер
@@ -34,6 +46,8 @@ export default {
                 else this.emit('scroll')
             },()=>{
                 this.next_wait = false
+                this.object.page=previous
+                this.cinemaPageError=true
             })
         }
     }

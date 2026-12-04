@@ -38,3 +38,21 @@ test('missing runtime data remains a non-destructive pending state',()=>{
 test('first-run language selection is exposed before appready',()=>{
  const r=runtime({ready:false,controller:'language'});assert.equal(r.api.snapshot().route,'choice');assert.equal(r.api.snapshot().ready,true);
 });
+
+test('keybord controller keeps search native and uses the real query pipeline',()=>{
+ const r=runtime({controller:'keybord'});
+ r.body.classList.add('search--open');
+ let query='';
+ r.Lampa.Search={render:()=>r.root,nativeQuery:()=>query,setNativeQuery:v=>{query=v;return true;}};
+ assert.equal(r.api.snapshot().route,'search');
+ assert.equal(r.api.command('query','test'),true);
+ assert.equal(r.api.snapshot().query,'test');
+});
+test('catalogue pagination reflects component state instead of scroll handler',()=>{
+ const r=runtime({component:'main'});
+ let requests=0;
+ r.current.activity.component={cinemaPage:request=>{if(request){requests++;return true;}return {more:false,loading:false,error:false};}};
+ assert.equal(r.api.snapshot().canLoadMore,false);
+ assert.equal(r.api.command('nextpage',''),true);
+ assert.equal(requests,1);
+});

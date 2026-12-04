@@ -14,7 +14,7 @@ function Results(source){
         html   = Template.elem('div'),
         items  = [],
         active = 0,
-        query
+        query, revision=0, destroyed=false, searching=false
 
     let source_name = 'search_' + source.title.toLowerCase()
 
@@ -26,8 +26,9 @@ function Results(source){
     }
 
     this.recall = function(last_query){
+        const ticket=revision
         Cache.getData('other', source_name + '_' + (last_query || 'last'), 60 * 24).then((data)=>{
-            if(!data) return
+            if(!data||destroyed||ticket!==revision||searching) return
 
             this.clear()
             
@@ -53,22 +54,28 @@ function Results(source){
 
     this.cancel = function(){
         clearTimeout(timer)
+        revision++;searching=false
 
         if(source.onCancel) source.onCancel()
     }
 
     this.search = function(value, immediately){
         clearTimeout(timer)
+        const ticket=++revision
+        searching=false
 
         if(value.length >= 3){
             timer = setTimeout(()=>{
-                if(query == value) return
-
+                if(destroyed||ticket!==revision)return
+                searching=true
                 query = value
 
                 this.loading()
 
                 source.search({query: encodeURIComponent(value)},(data)=>{
+                    if(destroyed||ticket!==revision)return
+                    searching=false
+                    if(!Array.isArray(data))data=[]
                     this.clear()
 
                     this.dmca(data)
@@ -242,6 +249,7 @@ function Results(source){
     }
 
     this.destroy = function(){
+        destroyed=true;revision++
         clearTimeout(timer)
 
         this.clear()

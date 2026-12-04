@@ -63,11 +63,13 @@ export default {
 
         this.scroll.onScroll = this.emit.bind(this, 'scroll')
 
-        this.data.results.slice(0, this.view).forEach(this.emit.bind(this, 'createAndAppend'))
+        // The Compose list is lazy itself; expose the complete provider result, not the old viewport limit.
+        const native=typeof window.CinemaNative!=='undefined'
+        this.data.results.slice(0,native?this.data.results.length:this.view).forEach(this.emit.bind(this, 'createAndAppend'))
     },
 
     onScroll: function(){
-        let size  = this.tv ? (Math.round(this.active / this.view) + 1) * this.view + 1 : this.data.results.length
+        let size  = this.tv && typeof window.CinemaNative==='undefined' ? (Math.round(this.active / this.view) + 1) * this.view + 1 : this.data.results.length
         let start = this.items.length
 
         if(this.has(MoreFirst)) start -= 1

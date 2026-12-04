@@ -55,7 +55,7 @@ export default {
         let add = this.loaded.shift()
 
         if(add && add.length){
-            this.frament = document.createDocumentFragment()
+            this.fragment = document.createDocumentFragment()
 
             add.forEach(this.emit.bind(this, 'createAndAppend'))
 

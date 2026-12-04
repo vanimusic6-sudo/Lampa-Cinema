@@ -134,7 +134,7 @@ export default {
 
         for(let p in this.pages){
             let current = this.pages[p]
-            let visible = p >= page - 1 && p - 1 <= page
+            let visible = typeof window.CinemaNative!=='undefined' || (p >= page - 1 && p - 1 <= page)
 
             // Если страница видна, но была удалена, то вставляем её обратно
             if(visible && current.removed){

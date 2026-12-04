@@ -37,7 +37,8 @@ function History(){
     }
 
     this.append = function(value){
-        let key = $('<div class="search-history-key selector"><div><span>'+value+'</span></div></div>')
+        let key = $('<div class="search-history-key selector"><div><span></span></div></div>')
+        key.find('span').text(String(value))
 
         key.on('hover:enter',()=>{
             this.listener.send('enter', {value: value})

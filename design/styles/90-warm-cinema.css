@@ -109,3 +109,10 @@ body.cinema-scoped{background:#171513!important}
 body.cinema-scoped .cinema-local-surface{pointer-events:auto!important}
 body.cinema-scoped .modal.cinema-local-surface,body.cinema-scoped .selectbox.cinema-local-surface{background:transparent!important}
 body.cinema-native-player .player-panel,body.cinema-native-player .player-info{opacity:0!important;pointer-events:none!important}
+
+/* Uniform contrast for stock controls within locally hosted content. */
+body .offline-hero .offline-custom-actions > .full-start__button.offline-action-main:not(.hide),
+body .full-start__button.button--play:not(.hide){background:#efb96e!important;color:#171513!important}
+body .offline-hero .offline-custom-actions > .full-start__button.offline-action-main:not(.hide) *,
+body .full-start__button.button--play:not(.hide) *{color:#171513!important}
+body .full-start-new__buttons .full-start__button:not(.hide):not(.offline-action-main):not(.button--play){color:#f4eee4}
