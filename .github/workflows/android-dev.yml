@@ -6,7 +6,7 @@ permissions:
 jobs:
   build:
     if: github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
@@ -22,7 +22,24 @@ jobs:
           distribution: temurin
           java-version: '17'
       - name: Install Android SDK components
-        run: sdkmanager 'platforms;android-36' 'build-tools;36.0.0'
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+          echo "ANDROID_HOME=$sdk" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$sdk" >> "$GITHUB_ENV"
+          if [[ ! -s "$sdk/platforms/android-36/android.jar" || ! -x "$sdk/build-tools/36.0.0/apksigner" || ! -x "$sdk/build-tools/36.0.0/aapt2" || ! -x "$sdk/build-tools/36.0.0/d8" || ! -x "$sdk/build-tools/36.0.0/zipalign" ]]; then
+            manager="$sdk/cmdline-tools/latest/bin/sdkmanager"
+            if [[ ! -x "$manager" ]]; then
+              manager="$(find "$sdk/cmdline-tools" -type f -path '*/bin/sdkmanager' -print -quit)"
+            fi
+            test -x "$manager"
+            "$manager" --sdk_root="$sdk" 'platforms;android-36' 'build-tools;36.0.0'
+          fi
+          test -s "$sdk/platforms/android-36/android.jar"
+          for tool in aapt2 d8 zipalign apksigner; do
+            test -x "$sdk/build-tools/36.0.0/$tool"
+          done
       - name: Compile web sources
         run: |
           npm install --ignore-scripts --no-audit --no-fund
