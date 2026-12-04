@@ -2,6 +2,7 @@
 (function(){
  'use strict';
  if (!window.lampa_offline_bundle || document.getElementById('capsule-welcome')) return;
+ // Native Android draws the same lamp. Web startup is retained for browser builds.
  var overlay=document.createElement('div');
  overlay.id='capsule-welcome'; overlay.setAttribute('role','status'); overlay.setAttribute('aria-label','Запуск Lampa');
  overlay.innerHTML='<div class="capsule-welcome__halo"></div><button type="button" class="capsule-welcome__lamp" aria-label="Включить лампу"><svg viewBox="0 0 96 110" aria-hidden="true"><path class="capsule-welcome__shade" d="M20 56 L32 25 Q34 21 39 21 H57 Q62 21 64 25 L76 56Z M44 60 H52 V70 H60 V75 H36 V70 H44Z"/><g class="capsule-welcome__cord"><path d="M65 56V83" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><circle cx="65" cy="85" r="2.8" fill="currentColor"/></g></svg></button><div class="capsule-welcome__word">Lampa</div>';

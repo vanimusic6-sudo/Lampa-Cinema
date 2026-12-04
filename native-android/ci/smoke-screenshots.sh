@@ -1,0 +1,73 @@
+#!/usr/bin/env bash
+set -euo pipefail
+sdk="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
+avd="$sdk/cmdline-tools/latest/bin/avdmanager"
+if [[ ! -x "$avd" ]]; then avd="$(find "$sdk/cmdline-tools" -type f -path '*/bin/avdmanager' -print -quit)"; fi
+adb="$sdk/platform-tools/adb"
+mkdir -p native-android/screenshots
+# Force both Java avdmanager and native emulator to use identical directories.
+export ANDROID_USER_HOME="$RUNNER_TEMP/cinema-android"
+export ANDROID_EMULATOR_HOME="$ANDROID_USER_HOME"
+export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+unset ANDROID_SDK_HOME
+mkdir -p "$ANDROID_AVD_HOME"
+avd_path="$ANDROID_AVD_HOME/cinema-ci.avd"
+printf 'no\n' | "$avd" create avd --force --name cinema-ci --path "$avd_path" --package 'system-images;android-35;google_apis;x86_64' --device pixel_6
+test -s "$avd_path/config.ini"
+# The default Pixel 6 profile requests a 7+ GiB userdata image. CI fixtures need
+# only a small app and screenshots. Override the profile before first boot.
+sed -i '/^disk.dataPartition.size=/d' "$avd_path/config.ini"
+printf 'disk.dataPartition.size=2147483648\n' >> "$avd_path/config.ini"
+df -h "$ANDROID_AVD_HOME" | tee native-android/screenshots/disk.log
+free_kib="$(df -Pk "$ANDROID_AVD_HOME" | awk 'NR==2 {print $4}')"
+test "$free_kib" -ge 4194304 || { echo "Not enough disk for a 2 GiB emulator partition"; exit 1; }
+# Some command-line tools write their .ini to a different home when --path is set.
+# The absolute path is verified above; the emulator descriptor must point to it.
+printf 'avd.ini.encoding=UTF-8\npath=%s\ntarget=android-35\n' "$avd_path" > "$ANDROID_AVD_HOME/cinema-ci.ini"
+"$sdk/emulator/emulator" -list-avds | tee native-android/screenshots/avds.log
+grep -Fxq cinema-ci native-android/screenshots/avds.log
+test -e /dev/kvm
+sudo chmod a+rw /dev/kvm
+"$adb" start-server
+"$sdk/emulator/emulator" -avd cinema-ci -no-window -no-audio -no-snapshot -no-boot-anim -partition-size 2048 -gpu swiftshader_indirect > native-android/screenshots/emulator.log 2>&1 &
+epid=$!
+trap 'status=$?; if ((status != 0)); then tail -100 native-android/screenshots/emulator.log || true; fi; "$adb" emu kill >/dev/null 2>&1 || true; kill "$epid" 2>/dev/null || true' EXIT
+booted=0
+for i in $(seq 1 150); do
+  kill -0 "$epid" 2>/dev/null || { echo "Emulator exited before boot"; exit 1; }
+  if [[ "$(timeout 8 "$adb" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)" == '1' ]]; then booted=1; break; fi
+  sleep 2
+done
+test "$booted" = '1'
+"$adb" shell input keyevent 82
+"$adb" shell settings put global window_animation_scale 0
+"$adb" shell settings put global transition_animation_scale 0
+"$adb" shell settings put global animator_duration_scale 0
+device="${1:?phone or tv}"
+case "$device" in phone) size=390x844;; tv) size=1280x720;; *) exit 2;; esac
+"$adb" shell wm size "$size"
+"$adb" shell wm density 160
+sleep 2
+apk="$(find test-apk -name '*-DEV.apk' -type f -print -quit)"
+test -s "$apk"
+"$adb" install -r "$apk"
+package=com.vanimusic.lampa.offline.player
+component="$package/com.vanimusic.lampa.offline.CinemaActivity"
+"$adb" logcat -c
+"$adb" shell am start -W -n "$component"
+# No preview content: capture the real app, whether the provider is reachable or not.
+capture(){
+ local name="$1"
+ for attempt in 1 2 3; do
+  if timeout 20 "$adb" exec-out screencap -p > "native-android/screenshots/$device-$name.png" && python3 -c 'import sys; p=open(sys.argv[1],"rb").read(); assert p[:8]==b"\\x89PNG\\r\\n\\x1a\\n" and len(p)>1000' "native-android/screenshots/$device-$name.png"; then return 0; fi
+  sleep 2
+ done
+ return 1
+}
+capture launch
+sleep 15
+capture settled
+"$adb" shell dumpsys activity activities > native-android/screenshots/activity.txt
+grep -Fq "$component" native-android/screenshots/activity.txt
+"$adb" logcat -d -s AndroidRuntime:E > native-android/screenshots/android-runtime.log
+if grep -q 'FATAL EXCEPTION' native-android/screenshots/android-runtime.log; then exit 1; fi
