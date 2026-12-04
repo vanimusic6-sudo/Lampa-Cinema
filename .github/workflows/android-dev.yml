@@ -1,6 +1,14 @@
 name: Android DEV (source build)
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths-ignore:
+      - '**/*.md'
+      - 'design/examples/screenshots/**'
+concurrency:
+  group: android-dev-${{ github.ref }}
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
