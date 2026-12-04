@@ -16,7 +16,7 @@ function available(el){
 }
 function key(el){if(!ids.has(el))ids.set(el,String(++seq));return ids.get(el);}
 function state(){
- try{var a=Lampa.Activity.active();var ctl=Lampa.Controller.enabled().name||'';return {a:a,ctl:ctl,root:node(a&&a.activity&&a.activity.render(true))};}catch(e){return {ctl:'',root:null};}
+ try{var a=Lampa.Activity.active();var ctl=Lampa.Controller.enabled().name||'';return {a:a,ctl:ctl,root:node(a&&a.activity&&a.activity.render(true))};}catch(e){return {ctl:'',root:null,failed:true};}
 }
 function remember(el,context,kind){
  var id=key(el);targets.set(id,{el:el,a:context.a,ctl:context.ctl,kind:kind||'enter'});return id;
@@ -39,11 +39,11 @@ function action(el,c){
  var kind=el.getAttribute('data-type')||el.getAttribute('data-component')||el.getAttribute('data-action')||'';
  var settingName=el.getAttribute('data-name')||'', toggle=null;
  if(kind==='toggle'&&settingName){
-  try{var current=Lampa.Storage.field(settingName);if(typeof current==='boolean'){toggle=current;kind='switch';}}catch(e){}
+  try{var current=Lampa.Storage.field(settingName),options=Lampa.Params.values[settingName];if(options&&Object.keys(options).sort().join(',')==='false,true'){toggle=String(current)==='true';kind='switch';}}catch(e){}
  }
  var value=label(el,'.settings-param__value,.search-source__count',300);
  // Native projection must not display stored passwords, tokens or API keys.
- if(kind==='input')value=value?'••••••':'';
+ if(kind==='input'||/password|token|secret|key/i.test(settingName))value=value?'••••••':'';
 
  if(el.classList.contains('button--play'))kind='play';
  else if(el.classList.contains('button--book'))kind='bookmark';
@@ -89,6 +89,7 @@ function node(value){return value&&value.nodeType===1?value:(value&&value[0]&&va
 function visibleLast(selector){return all(document,selector).filter(available).pop()||null;}
 function localRoot(c){
  for(var lease of htmlRequests.values()){if(lease.root&&available(lease.root))return lease.root;}
+ if(document.body.classList.contains('keyboard-input--visible')&&c.ctl!=='select')return visibleLast('.settings-input');
  if(c.ctl==='select')return node(Lampa.Select.render(true));
  if(c.ctl==='modal')return node(Lampa.Modal.render());
  if(c.ctl==='settings'||c.ctl==='settings_component')return visibleLast('.settings__body');
@@ -116,6 +117,7 @@ function localSurface(result,c){
  if(!root||root===document.body||root===document.documentElement){result.route='pending';result.notice='Раздел ещё не готов';return result;}
  result.route='surface';result.title=label(root,'.modal__title,.selectbox__title,.settings__title,.head-backward__title',300)||String((c.a&&c.a.title)||'Дополнительно').slice(0,300);
  result.surface=root;
+ result.scope='local:'+key(root);
  return result;
 }
 function playerVideo(c){
@@ -133,22 +135,37 @@ function chrome(show){
 function snapshotCore(){
  targets.clear();var c=state();activeContext=c;
  var result={ready:!!window.show_app,route:'pending',title:'Lampa',rows:[],actions:[],description:'',poster:'',backdrop:'',meta:'',query:'',notice:''};
- if(!window.appready||!window.Lampa||!result.ready)return result;
+ if(!window.Lampa)return result;
+ if(c.failed){result.route='error';result.notice='Не удалось прочитать состояние приложения';return result;}
+ if(c.ctl==='language'){
+  result.ready=true;result.route='choice';result.title='Язык интерфейса';result.scope='language';
+  result.actions=actions(document,'.lang__selector-item.selector',c);return result;
+ }
+ if(!window.appready||!result.ready)return result;
  var root=c.root, a=c.a||{}, ctl=c.ctl;
  result.scope=(root?key(root):'boot')+':'+ctl;
  if(normal.indexOf(ctl)>=0)result.scope=(root?key(root):'boot')+':content';
  var video=playerVideo(c), custom=needsHtml(c);
+ if(document.body.classList.contains('keyboard-input--visible')&&ctl!=='select'&&Lampa.Input&&Lampa.Input.nativeState){
+  var editor=Lampa.Input.nativeState();
+  if(editor){result.route='input';result.title=editor.title;result.query=editor.value;result.secret=editor.secret;result.canLoadMore=editor.links;result.scope='input:'+editor.id;return result;}
+ }
  if(!video||custom)chrome(false);
  if(custom)return localSurface(result,c);
- if(video){result.route='player';result.title=label(document,'.player-info__title',400)||label(document,'.player-info__name',400);result.position=Number.isFinite(video.currentTime)?Math.max(0,video.currentTime):0;result.duration=video.duration;result.paused=!!video.paused;return result;}
+ if(video){result.route='player';result.title=label(document,'.player-panel__filename',400)||label(document,'.player-info__title',400);result.position=Number.isFinite(video.currentTime)?Math.max(0,video.currentTime):0;result.duration=video.duration;result.paused=!!video.paused;result.actions=actions(node(Lampa.PlayerPanel.render()),'.selector',c);return result;}
  if(document.body.classList.contains('player--viewing')||ctl.indexOf('player')===0||ctl==='youtube')return localSurface(result,c);
  if(ctl==='select'){
   root=node(Lampa.Select.render(true));
   if(!root)return result;
-  if(!Lampa.Select.nativeCompatible||!Lampa.Select.nativeCompatible())return localSurface(result,c);
   result.route='choice';result.title=label(root,'.selectbox__title',300);
-  result.actions=actions(root,'.selectbox-item.selector',c);
-  if(!result.actions.length||all(root,'.selector').filter(available).length!==result.actions.length||q(root,'.settings-param-title'))return localSurface(result,c);
+  result.scope='choice:'+key(q(root,'.scroll__content')||root)+':'+result.title;
+  if(q(root,'input,textarea,select,canvas,video,iframe,[contenteditable]'))return localSurface(result,c);
+  var choices=all(root,'.selector').filter(available);
+  result.actions=all(root,'.settings-param-title,.selector').filter(available).slice(0,180).map(function(el){
+   if(el.classList.contains('settings-param-title'))return {id:key(el),title:text(el,300),kind:'heading',value:'',description:'',selected:false};
+   return action(el,c);
+  }).filter(function(a){return a&&a.title;});
+  if(!result.actions.length||result.actions.filter(function(a){return a.kind!=='heading';}).length!==choices.length)return localSurface(result,c);
   return result;
  }
  if(document.body.classList.contains('search--open')&&['search','search_history','search_sources','search_results','keyboard'].indexOf(ctl)>=0){
@@ -214,6 +231,9 @@ function snapshotCore(){
  if(catalog.indexOf(a.component)>=0){
   result.rows=rows(root,c);
   result.actions=actions(root,'.selector:not(.card):not(.items-line__more):not(.more)',c);
+  var represented=new Set(result.actions.map(function(a){return a.id;}));
+  result.rows.forEach(function(r){r.cards.forEach(function(card){represented.add(card.id);});r.actions.forEach(function(a){represented.add(a.id);});});
+  if(all(root,'.selector').filter(available).some(function(el){return !represented.has(key(el));})||q(root,'input,textarea,select,canvas,iframe,[contenteditable]'))return localSurface(result,c);
   {
    result.route=a.component==='main'?'home':'catalog';
    var scroll=q(root,'.scroll');result.canLoadMore=!!(scroll&&scroll.Scroll&&typeof scroll.Scroll.onEnd==='function');
@@ -226,29 +246,14 @@ function snapshotCore(){
  return localSurface(result,c);
 }
 function snapshot(){
- // Do not hide or reparent stock/plugin elements. The original renderer is the
- // compatibility path whenever native projection cannot faithfully represent it.
  var result;
- try{result=snapshotCore();}catch(e){targets.clear();result={ready:!!window.show_app,route:'surface'};}
+ try{result=snapshotCore();}catch(e){targets.clear();result={ready:!!window.show_app,route:'error',notice:'Не удалось обновить экран'};}
+ var root=result.surface||null;
  delete result.surface;
- applyScope(null);
- chrome(false);
- // Native screens remain native while artwork or catalogue rows are arriving.
- // The renderer is chosen by activity/controller, not the success of a poster request.
- if(result.route==='home'||result.route==='catalog'){
-  var c=activeContext;
-  if(c&&c.root){
-   var controls=all(c.root,'.selector').filter(available);
-   var represented=new Set(result.actions.map(function(a){return a.id;}));
-   result.rows.forEach(function(r){r.cards.forEach(function(card){represented.add(card.id);});r.actions.forEach(function(a){represented.add(a.id);});});
-   // Preserve genuinely custom plugin content in the original renderer. Missing
-   // art, empty rows and the deliberate duplicate featured card are not reasons.
-   if(controls.some(function(el){
-    return !el.closest('.cinema-feature-card')&&!el.matches('.card,.items-line__more,.more')&&!represented.has(key(el));
-   }))result.route='surface';
-  }
- }
- if(['home','catalog','settings','choice','menu','dialog','pending','search','detail'].indexOf(result.route)<0)result.route='surface';
+ // The app has one native shell. Only a concrete active HTML subtree may be displayed.
+ if(result.route==='surface'&&!root)result.route='pending';
+ applyScope(result.route==='surface'?root:null);
+ chrome(result.route==='player');
  if(['home','catalog','detail'].indexOf(result.route)>=0){
   var head=all(document,'.head__actions .selector').filter(available).filter(function(el){return !el.matches('.open--search,.open--settings');});
   result.headerActions=head.slice(0,50).map(function(el,i){return action(el,activeContext)||{id:remember(el,activeContext),title:el.getAttribute('title')||'Дополнительное действие '+(i+1),kind:'button',value:'',description:'',selected:false};});
@@ -265,8 +270,15 @@ function activate(id,longPress){
  return true;
 }
 function command(name,value){
- if(!window.appready||!window.Lampa)return false;
+ if(!window.Lampa)return false;
  var c=state();
+ if(name==='inputSubmit'||name==='inputCancel'||name==='inputLinks'){
+  if(!Lampa.Input||!Lampa.Input.nativeState||!Lampa.Input.nativeState()||c.ctl==='select')return false;
+  if(name==='inputSubmit')return typeof value==='string'&&value.length<=4096&&Lampa.Input.nativeSubmit(value);
+  if(name==='inputCancel')return Lampa.Input.nativeCancel();
+  return Lampa.Input.nativeLinks();
+ }
+ if(!window.appready)return false;
  if(name==='query')return c.ctl&&typeof value==='string'&&Lampa.Search.setNativeQuery(value,true);
  if(name==='back'){Lampa.Controller.back();return true;}
  var v=playerVideo(c);
@@ -275,7 +287,7 @@ function command(name,value){
   if(name==='skipback'){Lampa.PlayerVideo.rewind(false);return true;}
   if(name==='skipforward'){Lampa.PlayerVideo.rewind(true);return true;}
   if(name==='seek'){var pos=Number(value);if(!Number.isFinite(pos)||pos<0||pos>v.duration)return false;Lampa.PlayerVideo.to(pos);return true;}
-  if(name==='playeroptions'){chrome(false);if(c.ctl==='player')Lampa.PlayerPanel.toggle();return true;}
+  if(name==='playeroptions'){var button=q(node(Lampa.PlayerPanel.render()),'.player-panel__settings');if(!button)return false;Lampa.Utils.trigger(button,'hover:enter');return true;}
  }
  if(normal.indexOf(c.ctl)<0)return false;
  if(name==='nextpage'){

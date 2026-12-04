@@ -68,6 +68,7 @@ capture launch
 # A screenshot of the startup logo is NOT proof that the app is usable.
 # Wait for a real native screen, and save an accessibility tree alongside the PNG.
 ready=0
+language_chosen=0
 for i in $(seq 1 24); do
  if timeout 18 "$adb" shell uiautomator dump /sdcard/cinema-ui.xml >/dev/null 2>&1 &&
     timeout 12 "$adb" pull /sdcard/cinema-ui.xml "native-android/screenshots/$device-ui.xml" >/dev/null 2>&1; then
@@ -81,6 +82,22 @@ for n in r.iter('node'):
 raise SystemExit(1)
 PY
   then ready=1;break;fi
+  if [[ "$language_chosen" = 0 ]] && python3 - "native-android/screenshots/$device-ui.xml" > native-android/screenshots/language-target.txt <<'PY'
+import re,sys,xml.etree.ElementTree as ET
+for n in ET.parse(sys.argv[1]).iter('node'):
+    name=(n.get('text','')+' '+n.get('content-desc','')).strip().lower()
+    if name in ('русский','russian','русский язык'):
+        b=list(map(int,re.findall(r'\d+',n.get('bounds',''))))
+        if len(b)==4 and b[2]>b[0] and b[3]>b[1]:
+            print((b[0]+b[2])//2,(b[1]+b[3])//2);raise SystemExit(0)
+raise SystemExit(1)
+PY
+  then
+    capture language
+    read -r x y < native-android/screenshots/language-target.txt
+    "$adb" shell input tap "$x" "$y"
+    language_chosen=1
+  fi
  fi
  sleep 3
 done
@@ -108,6 +125,12 @@ then
  timeout 18 "$adb" shell uiautomator dump /sdcard/cinema-settings.xml >/dev/null
  "$adb" pull /sdcard/cinema-settings.xml "native-android/screenshots/$device-settings.xml" >/dev/null
  grep -q 'Cinema screen: settings' "native-android/screenshots/$device-settings.xml"
+ "$adb" shell input keyevent 4
+ sleep 3
+ capture returned
+ timeout 18 "$adb" shell uiautomator dump /sdcard/cinema-return.xml >/dev/null
+ "$adb" pull /sdcard/cinema-return.xml "native-android/screenshots/$device-return.xml" >/dev/null
+ grep -Eq 'Cinema screen: (home|catalog)' "native-android/screenshots/$device-return.xml"
 else
  echo 'Settings action missing from accessibility tree';exit 1
 fi

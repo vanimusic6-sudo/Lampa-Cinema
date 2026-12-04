@@ -3,32 +3,38 @@ const assert=require('node:assert/strict');
 const vm=require('node:vm');
 const fs=require('node:fs');
 const source=fs.readFileSync('index/android-offline/cinema-native.js','utf8');
-function runtime(){
- const classes=new Set(), body={classList:{contains:x=>classes.has(x),toggle:(x,v)=>{if(v)classes.add(x);else classes.delete(x)}},querySelector:()=>null,querySelectorAll:()=>[]};
- const window={show_app:true,appready:true};
- const Lampa={Activity:{active:()=>({component:'custom_plugin',title:'Plugin'})},Controller:{enabled:()=>({name:'content'})},Player:{opened:()=>false}};
+function runtime({component='custom_plugin',controller='content',ready=true,hasRoot=true}={}){
+ function el(parent=null){const classes=new Set();return {nodeType:1,isConnected:true,parentElement:parent,children:[],tagName:'DIV',classList:{contains:x=>classes.has(x),toggle:(x,v)=>v?classes.add(x):classes.delete(x),add:x=>classes.add(x),remove:x=>classes.delete(x)},closest:()=>null,querySelector:()=>null,querySelectorAll:()=>[],getAttribute:()=>null,textContent:'',matches:()=>false};}
+ const body=el(),root=el(body),sibling=el(body);body.children=[root,sibling];
+ const current={component,title:'Plugin',activity:{render:()=>hasRoot?root:null}};
+ const window={show_app:ready,appready:ready};
+ const Lampa={Activity:{active:()=>current},Controller:{enabled:()=>({name:controller})},Player:{opened:()=>false},Lang:{translate:x=>x}};
  window.Lampa=Lampa;
- const context={window,Lampa,document:{body,querySelector:()=>null,querySelectorAll:()=>[]},navigator:{onLine:true},getComputedStyle:()=>({display:'block',visibility:'visible'})};
+ const document={body,querySelector:()=>null,querySelectorAll:()=>[]};
+ const context={window,Lampa,document,navigator:{onLine:true},getComputedStyle:()=>({display:'block',visibility:'visible'})};
  vm.runInNewContext(source,context);
- return {api:window.CinemaNative,classes,window,Lampa};
+ return {api:window.CinemaNative,body,root,sibling,window,Lampa,document,current};
 }
-test('unknown plugin screen never hides the original UI',()=>{
- const r=runtime(); const view=r.api.snapshot();
- assert.equal(view.route,'surface');assert.equal(view.ready,true);
- assert.equal(r.classes.has('cinema-scoped'),false);
+test('plugin content has a bounded root, not the entire original application',()=>{
+ const r=runtime();const view=r.api.snapshot();assert.equal(view.route,'surface');assert.equal(view.ready,true);
+ assert.equal(r.body.classList.contains('cinema-scoped'),true);
+ assert.equal(r.sibling.classList.contains('cinema-scope-hidden'),true);
+ assert.equal(r.root.classList.contains('cinema-local-surface'),true);
+ r.current.component='main';assert.equal(r.api.snapshot().route,'home');
+ assert.equal(r.sibling.classList.contains('cinema-scope-hidden'),false);
 });
-test('bridge failures keep the original interface available',()=>{
- const r=runtime();r.Lampa.Activity.active=()=>{throw new Error('plugin failure')};
- assert.equal(r.api.snapshot().route,'surface');
+test('missing root remains pending, never shows the old interface',()=>{
+ const r=runtime({hasRoot:false});assert.equal(r.api.snapshot().route,'pending');assert.equal(r.body.classList.contains('cinema-scoped'),false);
+});
+test('bridge failures produce explicit recovery',()=>{
+ const r=runtime();r.Lampa.Activity.active=()=>{throw new Error('plugin failure')};assert.equal(r.api.snapshot().route,'error');
 });
 test('native action tokens cannot target arbitrary URLs',()=>{
- const r=runtime();r.api.snapshot();
- assert.equal(r.api.activate('https://example.org/'),false);
- assert.equal(r.api.command('eval','alert(1)'),false);
+ const r=runtime();r.api.snapshot();assert.equal(r.api.activate('https://example.org/'),false);assert.equal(r.api.command('eval','alert(1)'),false);
 });
-
 test('missing runtime data remains a non-destructive pending state',()=>{
- const r=runtime();r.window.appready=false;
- assert.equal(r.api.snapshot().route,'pending');
- assert.equal(r.classes.has('cinema-scoped'),false);
+ const r=runtime({ready:false});assert.equal(r.api.snapshot().route,'pending');assert.equal(r.body.classList.contains('cinema-scoped'),false);
+});
+test('first-run language selection is exposed before appready',()=>{
+ const r=runtime({ready:false,controller:'language'});assert.equal(r.api.snapshot().route,'choice');assert.equal(r.api.snapshot().ready,true);
 });

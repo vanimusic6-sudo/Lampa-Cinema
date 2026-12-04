@@ -102,3 +102,10 @@ body .navigation-bar__item.active,body .navigation-bar__item.focus{color:var(--c
   body.true--mobile .head,body.true--mobile .navigation-bar__body{backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px)}
  }
 }
+
+/* Local active content only; keep plugin DOM and event handlers in place. */
+body.cinema-scoped .cinema-scope-hidden{opacity:0!important;pointer-events:none!important}
+body.cinema-scoped{background:#171513!important}
+body.cinema-scoped .cinema-local-surface{pointer-events:auto!important}
+body.cinema-scoped .modal.cinema-local-surface,body.cinema-scoped .selectbox.cinema-local-surface{background:transparent!important}
+body.cinema-native-player .player-panel,body.cinema-native-player .player-info{opacity:0!important;pointer-events:none!important}

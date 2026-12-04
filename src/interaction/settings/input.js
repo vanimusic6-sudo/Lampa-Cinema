@@ -9,6 +9,7 @@ import Lang from '../../core/lang'
 import Utils from '../../utils/utils'
 
 let html,keyboard,input,opened_from,input_value = ''
+let nativeEditor=null, nativeSeq=0
 
 /**
  * Заустить редактор
@@ -17,6 +18,7 @@ let html,keyboard,input,opened_from,input_value = ''
  */
 function edit(params, call){
     opened_from = Controller.enabled().name
+    nativeEditor={id:++nativeSeq,title:String(params.title||Lang.translate('settings_this_value')),secret:!!params.password||/password|token|secret|key/i.test(String(params.name||'')),links:!params.nosave}
 
     html = Template.get('settings_input')
 
@@ -171,11 +173,16 @@ function destroy(){
 
     $('body').removeClass('keyboard-input--visible')
 
+    nativeEditor = null
     html = null
     keyboard = null
     input = null
 }
 
 export default {
-    edit
+    edit,
+    nativeState:()=>nativeEditor&&keyboard&&{...nativeEditor,value:nativeEditor.secret?'':String(input_value||'').slice(0,4096)},
+    nativeSubmit:value=>{if(!nativeEditor||!keyboard)return false;keyboard.value(value);keyboard.listener.send('enter',{});return true;},
+    nativeCancel:()=>{if(!nativeEditor||!keyboard)return false;back();return true;},
+    nativeLinks:()=>{if(!nativeEditor||!keyboard||!nativeEditor.links||nativeEditor.secret)return false;keyboard.listener.send('down',{});return true;}
 }
