@@ -17,6 +17,12 @@ public final class CinemaLayoutTest {
         check(CinemaLayout.from(200,100,true).railWidth<=40,"small rail");
         check(CinemaLayout.from(Float.NaN,Float.NaN,false).drawerWidth==0,"invalid dimensions");
         check(tv.headerActions(Float.POSITIVE_INFINITY,true,true,true)==0,"invalid action dimensions");
-        System.out.println("10 CinemaLayout scenarios passed");
+        check(CinemaLayout.detailArtHeight(390,844,false,true)>=550,"large portrait artwork");
+        check(CinemaLayout.detailArtHeight(390,844,false,true)>CinemaLayout.detailArtHeight(390,844,false,false),"portrait beats backdrop");
+        check(CinemaLayout.detailArtHeight(320,568,false,true)<=421,"compact phone fits");
+        check(CinemaLayout.detailArtHeight(960,540,true,false)>=400,"large television artwork");
+        check(CinemaLayout.detailArtHeight(800,320,true,false)<=282,"short landscape fits");
+        check(CinemaLayout.detailArtHeight(Float.NaN,540,true,false)==0,"invalid artwork dimensions");
+        System.out.println("16 CinemaLayout scenarios passed");
     }
 }

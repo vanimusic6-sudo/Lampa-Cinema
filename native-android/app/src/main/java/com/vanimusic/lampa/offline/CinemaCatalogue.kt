@@ -253,9 +253,9 @@ import javax.net.ssl.HttpsURLConnection
                     Text(f.rating,Modifier.padding(horizontal=6.dp,vertical=3.dp),fontSize=11.sp,fontWeight=FontWeight.SemiBold,color=Ivory)
                 }
             }
-            if(!posterOnly&&f.shape!="logo")Column(Modifier.padding(horizontal=2.dp)){
-                Text(f.title,fontSize=13.sp,fontWeight=FontWeight.Medium,maxLines=2,overflow=TextOverflow.Ellipsis,lineHeight=16.sp)
-                if(f.meta.isNotBlank())Text(f.meta,fontSize=11.sp,color=Quiet,maxLines=1,overflow=TextOverflow.Ellipsis,lineHeight=15.sp)
+            if(f.shape!="logo")Column(Modifier.padding(horizontal=2.dp)){
+                Text(f.title,fontSize=12.sp,fontWeight=FontWeight.Medium,maxLines=if(posterOnly)1 else 2,overflow=TextOverflow.Ellipsis,lineHeight=16.sp)
+                if(!posterOnly&&f.meta.isNotBlank())Text(f.meta,fontSize=11.sp,color=Quiet,maxLines=1,overflow=TextOverflow.Ellipsis,lineHeight=15.sp)
             }
         }
     }

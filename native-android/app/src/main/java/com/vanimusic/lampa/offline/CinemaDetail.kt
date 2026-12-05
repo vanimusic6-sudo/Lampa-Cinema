@@ -124,27 +124,31 @@ import javax.net.ssl.HttpsURLConnection
     val collapseOffset=with(androidx.compose.ui.platform.LocalDensity.current){120.dp.roundToPx()}
     val collapsed by remember(scroll,collapseOffset){derivedStateOf{scroll.firstVisibleItemIndex>0||scroll.firstVisibleItemScrollOffset>collapseOffset}}
     val toolbarAlpha by animateFloatAsState(if(collapsed).98f else .65f,tween(if(!prefs.animation)0 else if(tv)100 else 240),label="detailToolbar")
-    Box(Modifier.fillMaxSize()){
+    BoxWithConstraints(Modifier.fillMaxSize()){
+    val portraitArt=!wide&&prefs.poster&&s.poster.isNotBlank()
+    val artHeight=CinemaLayout.detailArtHeight(maxWidth.value,maxHeight.value,wide,portraitArt).dp
+    val heroHeight=if(prefs.cover||portraitArt)artHeight else 0.dp
     LazyColumn(Modifier.fillMaxSize(),state=scroll,contentPadding=PaddingValues(bottom=40.dp),verticalArrangement=Arrangement.spacedBy(if(wide)24.dp else 18.dp)){
         item(key="film"){
             Column{
-                Box(Modifier.fillMaxWidth().heightIn(min=if(wide)380.dp else 270.dp).clip(RoundedCornerShape(0.dp)).background(Ink)){
-                    if(prefs.cover)Art(s.backdrop.ifBlank{s.poster},Modifier.matchParentSize().graphicsLayer{translationY=drift;scaleX=if(tv||!prefs.animation||!prefs.advanced)1f else 1.025f;scaleY=scaleX})
-                    Box(Modifier.matchParentSize().background(Brush.verticalGradient(0f to Color.Transparent,.33f to Color.Transparent,.49f to Ink.copy(alpha=.09f),.64f to Ink.copy(alpha=.34f),.80f to Ink.copy(alpha=.72f),.94f to Ink.copy(alpha=.96f),1f to Ink)))
-                    if(wide)Box(Modifier.matchParentSize().background(Brush.horizontalGradient(listOf(Ink.copy(alpha=.98f),Ink.copy(alpha=.61f),Color.Transparent))))
-                    Row(Modifier.align(Alignment.BottomStart).fillMaxWidth(if(wide).74f else 1f).padding(horizontal=gutter,vertical=18.dp),verticalAlignment=Alignment.Bottom,horizontalArrangement=Arrangement.spacedBy(18.dp)){
-                        if(wide&&prefs.poster&&s.poster.isNotBlank())Art(s.poster,Modifier.width(144.dp).aspectRatio(2f/3f).clip(RoundedCornerShape(12.dp)).border(1.dp,Ivory.copy(alpha=.12f),RoundedCornerShape(12.dp)))
-                        Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(9.dp)){
-                            Text(s.title,color=Ivory,fontSize=if(wide)46.sp else 32.sp,fontWeight=FontWeight.Bold,lineHeight=if(wide)47.sp else 36.sp,maxLines=4,overflow=TextOverflow.Ellipsis,letterSpacing=(-1).sp)
-                            Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(9.dp)){
-                                if(s.rating.isNotBlank())Text("★ "+s.rating,color=Accent,fontSize=15.sp,fontWeight=FontWeight.Bold)
-                                if(s.meta.isNotBlank())Text(s.meta,Modifier.weight(1f),color=Ivory.copy(alpha=.83f),fontSize=13.sp,lineHeight=19.sp,maxLines=3,overflow=TextOverflow.Ellipsis)
-                            }
-                            if(s.tagline.isNotBlank())Text(s.tagline,color=Quiet,fontSize=14.sp,lineHeight=20.sp,maxLines=2,overflow=TextOverflow.Ellipsis)
+                if(heroHeight>0.dp)Box(Modifier.fillMaxWidth().height(heroHeight).clip(RoundedCornerShape(0.dp)).background(Ink)){
+                    val image=if(portraitArt)s.poster else s.backdrop.ifBlank{s.poster}
+                    if(image.isNotBlank())Art(image,Modifier.matchParentSize().graphicsLayer{translationY=drift.coerceAtMost(10.dp.toPx());scaleX=if(tv||!prefs.animation||!prefs.advanced)1f else 1.025f;scaleY=scaleX},ContentScale.Crop){
+                        Text(s.title,Modifier.padding(24.dp),color=Quiet,fontSize=22.sp,textAlign=androidx.compose.ui.text.style.TextAlign.Center,maxLines=4,overflow=TextOverflow.Ellipsis)
+                    }
+                    Box(Modifier.matchParentSize().background(Brush.verticalGradient(0f to Ink.copy(alpha=.16f),.16f to Color.Transparent,.70f to Color.Transparent,.87f to Ink.copy(alpha=.35f),1f to Ink)))
+                    if(wide)Box(Modifier.matchParentSize().background(Brush.horizontalGradient(0f to Ink,.34f to Ink.copy(alpha=.72f),.78f to Color.Transparent)))
+                    if(wide)Row(Modifier.align(Alignment.BottomStart).fillMaxWidth(.76f).padding(horizontal=gutter,vertical=20.dp),verticalAlignment=Alignment.Bottom,horizontalArrangement=Arrangement.spacedBy(24.dp)){
+                        if(prefs.poster&&s.poster.isNotBlank()&&heroHeight>=230.dp)Art(s.poster,Modifier.width((heroHeight*.48f).coerceIn(150.dp,240.dp)).aspectRatio(2f/3f).clip(RoundedCornerShape(12.dp)))
+                        Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(10.dp)){
+                            DetailTitle(s,true)
                         }
                     }
                 }
-                Column(Modifier.fillMaxWidth().padding(horizontal=gutter),verticalArrangement=Arrangement.spacedBy(10.dp)){
+                if(!wide||heroHeight==0.dp)Column(Modifier.fillMaxWidth().padding(horizontal=gutter,vertical=if(heroHeight==0.dp)24.dp else 10.dp),horizontalAlignment=if(wide)Alignment.Start else Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(10.dp)){
+                    DetailTitle(s,wide,center=!wide)
+                }
+                Column(Modifier.fillMaxWidth().padding(horizontal=gutter,vertical=8.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
                     Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(10.dp)){
                         if(primary!=null)FocusTile(Modifier.weight(1f).heightIn(min=54.dp),shape=RoundedCornerShape(CinemaGeometry.control),color=Ivory,onClick={act(primary.id,false)},onLong={act(primary.id,true)}){
                             Row(Modifier.fillMaxWidth().padding(horizontal=12.dp,vertical=15.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.Center){
@@ -152,13 +156,13 @@ import javax.net.ssl.HttpsURLConnection
                                 Text(primary.title,color=Ink,fontWeight=FontWeight.Bold,fontSize=16.sp,maxLines=2,overflow=TextOverflow.Ellipsis)
                             }
                         }
-                        if(download!=null)FocusTile((if(primary==null)Modifier.weight(1f) else Modifier.widthIn(min=56.dp,max=if(wide)230.dp else 126.dp)).heightIn(min=54.dp),shape=RoundedCornerShape(9.dp),color=Raised,onClick={act(download.id,false)},onLong={act(download.id,true)}){
+                        if(download!=null)FocusTile((if(primary==null)Modifier.weight(1f) else Modifier.widthIn(min=64.dp,max=if(wide)230.dp else 140.dp)).heightIn(min=54.dp),shape=RoundedCornerShape(9.dp),color=Raised,onClick={act(download.id,false)},onLong={act(download.id,true)}){
                             Row(Modifier.padding(horizontal=12.dp,vertical=15.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(7.dp)){Glyph("download",Ivory,Modifier.size(21.dp));Text(download.title,color=Ivory,fontSize=13.sp,fontWeight=FontWeight.Medium,maxLines=2,overflow=TextOverflow.Ellipsis)}
                         }
                     }
                     if(primary==null&&s.notice.isNotBlank())Text(s.notice,color=Quiet,fontSize=14.sp)
                 }
-                if(quick.isNotEmpty()||other.isNotEmpty())Row(Modifier.fillMaxWidth().padding(horizontal=gutter,vertical=12.dp),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                if(quick.isNotEmpty()||other.isNotEmpty())Row(Modifier.fillMaxWidth().padding(horizontal=gutter,vertical=6.dp),horizontalArrangement=Arrangement.spacedBy(8.dp)){
                     quick.forEach{a->
                         FocusTile(Modifier.weight(1f).heightIn(min=64.dp).semantics{contentDescription=a.title},shape=RoundedCornerShape(15.dp),color=if(a.selected)Raised else Color.Transparent,onClick={act(a.id,false)},onLong={act(a.id,true)}){
                             Column(Modifier.fillMaxWidth().padding(horizontal=3.dp,vertical=4.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(4.dp)){
@@ -167,7 +171,7 @@ import javax.net.ssl.HttpsURLConnection
                             }
                         }
                     }
-                    if(other.isNotEmpty())FocusTile(Modifier.weight(1f).heightIn(min=58.dp).semantics{contentDescription="Другие действия"},shape=RoundedCornerShape(15.dp),color=Color.Transparent,onClick={if(other.size==1&&other[0].kind=="more")act(other[0].id,false) else moreActions=true}){
+                    if(other.isNotEmpty())FocusTile(Modifier.weight(1f).heightIn(min=64.dp).semantics{contentDescription="Другие действия"},shape=RoundedCornerShape(15.dp),color=Color.Transparent,onClick={if(other.size==1&&other[0].kind=="more")act(other[0].id,false) else moreActions=true}){
                         Column(Modifier.fillMaxWidth(),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(4.dp)){Glyph("more",Ivory);Text("Ещё",color=Quiet,fontSize=11.sp,maxLines=1)}
                     }
                 }
@@ -180,7 +184,7 @@ import javax.net.ssl.HttpsURLConnection
         }
         items(s.rows,key={it.id}){rail->RailView(rail,wide,act,detail=true)}
     }
-    Box(Modifier.align(Alignment.TopCenter).fillMaxWidth().height(if(wide)124.dp else 116.dp).drawBehind{
+    Box(Modifier.align(Alignment.TopCenter).fillMaxWidth().height(if(wide)92.dp else 84.dp).drawBehind{
         val a=toolbarAlpha
         drawRect(Brush.verticalGradient(0f to Ink.copy(alpha=a),.18f to Ink.copy(alpha=a*.96f),.38f to Ink.copy(alpha=a*.70f),.62f to Ink.copy(alpha=a*.32f),.84f to Ink.copy(alpha=a*.07f),1f to Color.Transparent))
     }){
@@ -192,6 +196,17 @@ import javax.net.ssl.HttpsURLConnection
     }
     LaunchedEffect(other.isEmpty()){if(other.isEmpty())moreActions=false}
     if(moreActions&&other.isNotEmpty())DetailMoreMenu(s.title,other,wide,{moreActions=false}){id,longPress->moreActions=false;act(id,longPress)}
+}
+
+@Composable private fun DetailTitle(s:Screen,wide:Boolean,center:Boolean=false){
+    val alignment=if(center)androidx.compose.ui.text.style.TextAlign.Center else androidx.compose.ui.text.style.TextAlign.Start
+    Text(s.title,color=Ivory,fontSize=if(wide)44.sp else 30.sp,fontWeight=FontWeight.Bold,lineHeight=if(wide)47.sp else 34.sp,maxLines=4,overflow=TextOverflow.Ellipsis,letterSpacing=(-.8).sp,textAlign=alignment)
+    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=if(center)Arrangement.Center else Arrangement.Start){
+        if(s.rating.isNotBlank())Text("★ "+s.rating,color=Accent,fontSize=15.sp,fontWeight=FontWeight.Bold)
+        if(s.rating.isNotBlank()&&s.meta.isNotBlank())Spacer(Modifier.width(10.dp))
+        if(s.meta.isNotBlank())Text(s.meta,Modifier.weight(1f,fill=false),color=Quiet,fontSize=13.sp,lineHeight=18.sp,maxLines=3,overflow=TextOverflow.Ellipsis,textAlign=alignment)
+    }
+    if(s.tagline.isNotBlank())Text(s.tagline,color=Quiet,fontSize=14.sp,lineHeight=20.sp,maxLines=2,overflow=TextOverflow.Ellipsis,textAlign=alignment)
 }
 
 @Composable private fun DetailMoreMenu(title:String,actions:List<Action>,wide:Boolean,dismiss:()->Unit,act:(String,Boolean)->Unit){

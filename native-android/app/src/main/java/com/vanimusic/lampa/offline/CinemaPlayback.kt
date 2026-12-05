@@ -149,7 +149,7 @@ internal fun clockTime(value:Double):String {
         val narrow=maxWidth<340.dp
         val gutter=if(wide)32.dp else if(narrow)10.dp else 16.dp
         val buttonSize=if(wide&&!compact)56.dp else 44.dp
-        val episodeButtons=offline&&s.extraActions.size>1&&maxWidth>=340.dp
+        val episodeButtons=offline&&s.extraActions.size>1&&maxWidth>=(if(wide&&!compact)440.dp else 340.dp)
         val transport:@Composable ()->Unit={
                     Row(Modifier,verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(if(wide&&!compact)18.dp else 6.dp)){
                         if(episodeButtons)PlayerIcon("previous","Предыдущая серия",buttonSize,{cmd("offline_previous","");touch()},enabled=s.offlinePrevious)
@@ -162,7 +162,6 @@ internal fun clockTime(value:Double):String {
                     }
         }
         Box(Modifier.fillMaxSize().clickable(interactionSource=remember{MutableInteractionSource()},indication=null){visible=if(s.paused||s.loading||s.notice.isNotBlank())true else !visible;interaction++})
-        if(s.paused&&!visible&&!s.loading&&s.notice.isBlank()&&s.description.isNotBlank()&&offline)Text(s.description,Modifier.align(Alignment.Center).padding(24.dp),color=Ivory,fontSize=14.sp,textAlign=androidx.compose.ui.text.style.TextAlign.Center)
         if(s.loading&&s.notice.isBlank())CircularProgressIndicator(Modifier.align(Alignment.Center).size(36.dp),color=Accent,strokeWidth=3.dp)
         if(s.notice.isNotBlank())Surface(Modifier.align(Alignment.Center).padding(24.dp),shape=RoundedCornerShape(20.dp),color=Ink.copy(alpha=.94f),contentColor=Ivory,border=androidx.compose.foundation.BorderStroke(1.dp,Hairline)){
             Column(Modifier.padding(20.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(12.dp)){

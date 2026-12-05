@@ -146,7 +146,7 @@ import javax.net.ssl.HttpsURLConnection
                     }
                 }
             }
-            if((waiting||s.loading)&&!hasFilms)item(key="search-loading",span={GridItemSpan(maxLineSpan)}){Row(Modifier.fillMaxWidth().padding(24.dp),horizontalArrangement=Arrangement.Center){CircularProgressIndicator(Modifier.size(24.dp),color=Accent,strokeWidth=2.dp)}}
+            if(waiting||(s.loading&&!hasFilms))item(key="search-loading",span={GridItemSpan(maxLineSpan)}){Row(Modifier.fillMaxWidth().padding(24.dp),horizontalArrangement=Arrangement.Center){CircularProgressIndicator(Modifier.size(24.dp),color=Accent,strokeWidth=2.dp)}}
             if((!hasFilms||pending)&&!s.loading&&!waiting)item(key="search-empty",span={GridItemSpan(maxLineSpan)}){
                 Column(Modifier.fillMaxWidth().padding(vertical=20.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
                     CinemaHeading(if(query.isBlank())"Поиск" else if(query.length<3)"Введите ещё немного" else "Ничего не найдено")
@@ -164,7 +164,7 @@ import javax.net.ssl.HttpsURLConnection
                 }
                 if(rail.actions.isNotEmpty()&&rail.cards.all{it.shape=="poster"})item(key="actions:"+rail.id,span={GridItemSpan(maxLineSpan)}){ActionStrip(rail.actions,act,wide,innerPadding=false)}
             }
-            if((waiting||s.loading)&&hasFilms)item(key="search-progress",span={GridItemSpan(maxLineSpan)}){Row(Modifier.fillMaxWidth().padding(16.dp),horizontalArrangement=Arrangement.Center){CircularProgressIndicator(Modifier.size(24.dp),color=Accent,strokeWidth=2.dp)}}
+            if(!waiting&&s.loading&&hasFilms)item(key="search-progress",span={GridItemSpan(maxLineSpan)}){Row(Modifier.fillMaxWidth().padding(16.dp),horizontalArrangement=Arrangement.Center){CircularProgressIndicator(Modifier.size(24.dp),color=Accent,strokeWidth=2.dp)}}
             if(other.isNotEmpty())item(key="search-actions",span={GridItemSpan(maxLineSpan)}){ActionStrip(other,act,wide,innerPadding=false)}
         }
     }
