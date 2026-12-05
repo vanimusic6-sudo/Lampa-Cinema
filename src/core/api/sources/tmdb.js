@@ -320,7 +320,7 @@ function get(method, params = {}, oncomplete, onerror, cache = false){
         if(s) seasonFix(parseInt(s[2]), method, params = {}, oncomplete, onerror, cache)
         else if(onerror) onerror(params.cinemaFeed?{cinemaFailure:true}:undefined)
     }, false, {
-        cache: cache
+        cinemaMetadata: 'tmdb', cache: cache
     })
 }
 
@@ -359,7 +359,7 @@ function seasonFix(season_need, method, params = {}, oncomplete, onerror, cache)
         }
         else if(onerror) onerror()
     }, onerror, false, {
-        cache: cache
+        cinemaMetadata: 'tmdb', cache: cache
     })
 }
 

@@ -37,7 +37,7 @@ function url(u, params = {}){
 
     let email = Storage.get('account','{}').email || ''
 
-    return Utils.addUrlComponent(Utils.protocol() + 'tmdb.'+Manifest.cub_domain+'/' + u, 'email=' + encodeURIComponent(email))
+    return Utils.addUrlComponent((window.CinemaNative?'https://':Utils.protocol()) + 'tmdb.'+Manifest.cub_domain+'/' + u, 'email=' + encodeURIComponent(email))
 }
 
 function add(u, params){
@@ -68,7 +68,7 @@ function get(method, params = {}, oncomplete, onerror, cache = false){
 
         oncomplete(Utils.addSource(json, source))
     }, (...args)=>{if(onerror)params.cinemaFeed?onerror({cinemaFailure:true}):onerror(...args)}, false, {
-        cache: cache
+        cinemaMetadata: 'cub', cache: cache
     })
 }
 
@@ -78,7 +78,7 @@ function list(params = {}, oncomplete, onerror){
     network.silent(u, (data)=>{
         oncomplete(Utils.addSource(data, source))
     }, onerror, false, {
-        cache: {life: day * 2}
+        cinemaMetadata: 'cub', cache: {life: day * 2}
     })
 }
 

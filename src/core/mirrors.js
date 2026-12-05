@@ -6,6 +6,7 @@ import Timer from './timer'
 
 let connected = true
 let protocols = ['https://', 'http://']
+let nativeProbe=false
 
 function init(){
     Timer.add(1000 * 60 * 15, ()=>{
@@ -101,6 +102,20 @@ function check(url, call){
 function task(call){
     if(!window.lampa_settings.mirrors) return call && call()
 
+    if(window.CinemaNative){
+        if(call)call()
+        if(nativeProbe)return
+        nativeProbe=true
+        const domains=Manifest.cub_mirrors.filter(m=>['cub.best','cub.black','durex.monster','cubnotrip.top'].includes(m))
+        if(!domains.includes(Manifest.cub_domain)){nativeProbe=false;return}
+        if(!domains.length){nativeProbe=false;return}
+        let pending=domains.length,chosen=false
+        domains.forEach(domain=>check('https://'+domain,ok=>{
+            if(ok&&!chosen){chosen=true;connected=true;redirect('https://'+domain);Markers.normal('mirrors')}
+            if(--pending===0){nativeProbe=false;if(!chosen){connected=false;Markers.error('mirrors')}}
+        }))
+        return
+    }
     let status = new Status(protocols.length)
 
     connected = true

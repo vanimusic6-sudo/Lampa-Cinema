@@ -112,3 +112,10 @@ test('viewport look-ahead advances in bounded rows, not per-page gestures',async
  comp.cinemaPage(true,400);assert.equal(comp.cinemaInitialRows,16);assert.equal(comp.requests,8);doc.hidden=true;await complete();assert.equal(comp.requests,8);assert.equal(comp.items.length,9);
  doc.hidden=false;mod.onCinemaFill.call(comp);assert.equal(comp.requests,9);comp.callbacks.shift()[1]({end:false});mod.onCinemaFill.call(comp);assert.equal(comp.requests,9);
 });
+
+
+test('native metadata route health is bounded, HTTPS-only and does not rewrite arbitrary hosts',()=>{
+ const src=readFileSync('src/core/cinema-network.js','utf8').replace(/export function/g,'function');const r=new Function('URL',src+';return {routeCandidates,retryable,routeResult}')(URL);
+ const u='https://tmdb.cub.best/movie/popular?language=ru';let routes=r.routeCandidates(u,'cub',true,100);assert.equal(routes.length,3);assert.equal(routes[0],u);r.routeResult(u,false,100);routes=r.routeCandidates(u,'cub',true,101);assert.equal(routes[0].includes('cub.best'),false);assert.equal(r.routeCandidates(u,'cub',true,50000)[0],u);
+ const tm='https://apitmdb.cub.best/3/movie/popular?email=test%40example.com';assert.equal(r.routeCandidates(tm,'tmdb',true,50000).find(x=>x.includes('api.themoviedb.org')).includes('email='),false);assert.equal(r.routeCandidates('https://evil.test/tmdb.cub.best','cub').length,0);assert.equal(r.routeCandidates('http://tmdb.cub.best/movie','cub').length,0);assert.equal(r.retryable(403,'error'),true);assert.equal(r.retryable(404,'error'),false);assert.equal(r.retryable(0,'abort'),false);
+});

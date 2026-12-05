@@ -10,6 +10,7 @@ import Manifest from '../core/manifest'
 import Mirrors from '../core/mirrors'
 import Cache from './cache'
 import Utils from './utils'
+import {routeCandidates,retryable,routeResult} from '../core/cinema-network'
 
 let bad_mirrors = {}
 
@@ -152,6 +153,7 @@ function Request(){
 
             post_data: post_data,
 
+            cinemaActive: ()=>_calls.indexOf(call)!==-1,
             complite: function(data){
                 if(_calls.indexOf(call) !== -1 && call.complete) call.complete(data);
             },
@@ -223,6 +225,7 @@ function Request(){
 
             post_data: post_data,
 
+            cinemaActive: ()=>_calls.indexOf(call)!==-1,
             complite: function(data){
                 if(_calls.indexOf(call) !== -1 && call.complete) call.complete(data);
             },
@@ -330,7 +333,27 @@ function Request(){
         params.url = params.url || 'no url'
 
         let error     = false
+        if(window.CinemaNative&&params.cinemaMetadata&&!params.post_data&&!params.headers&&!params.beforeSend&&!params.withCredentials&&(!params.type||String(params.type).toUpperCase()==='GET')){
+            const routes=routeCandidates(params.url,params.cinemaMetadata,['true','1'].includes(String(Storage.field('proxy_tmdb_auto')))||['true','1'].includes(String(Storage.field('proxy_tmdb'))))
+            if(routes.length){
+                const original=params.url,started=Date.now();let index=0
+                const done=(xhr,exception)=>{if(params.before_error)params.before_error(xhr,exception);if(params.error)params.error(xhr,exception);if(params.after_error)params.after_error(xhr,exception);if(params.end)params.end()}
+                const attempt=()=>{
+                    if(params.cinemaActive&&!params.cinemaActive())return
+                    const url=routes[index++],remaining=16000-(Date.now()-started)
+                    if(remaining<=0)return done({status:0},'timeout')
+                    request({...params,url,cinemaCacheUrl:original,cinemaRouted:true,attempts:0,timeout:Math.min(5500,remaining),complite:data=>{routeResult(url,true);if(params.complite)params.complite(data)}},(xhr,exception)=>{
+                        if(params.cinemaActive&&!params.cinemaActive())return
+                        if(retryable(Number(xhr.status)||0,exception)){routeResult(url,false);if(index<routes.length&&Date.now()-started<16000)return attempt()}
+                        done(xhr,exception)
+                    })
+                };attempt();return
+            }
+        }
         let hasmirror = Manifest.cub_mirrors.find(m=>params.url.indexOf(m) >= 0)
+        if(window.CinemaNative){
+            try{const u=new URL(params.url);hasmirror=Manifest.cub_mirrors.find(m=>u.hostname===m||u.hostname.endsWith('.'+m));if(params.post_data||params.headers||params.beforeSend||params.withCredentials||(params.type&&String(params.type).toUpperCase()!=='GET'))hasmirror=null}catch(e){hasmirror=null}
+        }
         
         if(hasmirror){
             // Заменияем протокол на живой урл
@@ -370,7 +393,7 @@ function Request(){
 
                     let next = mirrors.shift()
 
-                    console.log('Request','try next mirror for:', params.url, 'next mirror:', next)
+                    console.log('Request','try next mirror for:', String(params.url).split('?')[0], 'next mirror:', next)
 
                     Manifest.cub_mirrors.forEach(mirror=>{
                         params.url = params.url.replace(mirror, next)
@@ -415,7 +438,7 @@ function Request(){
     }
 
     function cacheName(params) {
-        let url = params.url || ''
+        let url = params.cinemaCacheUrl || params.url || ''
 
         // убираем зеркало из урла, что бы не было дублей в кеше
         Manifest.cub_mirrors.forEach(mirror=>{
@@ -442,14 +465,14 @@ function Request(){
             if(params.attempts && params.attempts > 0){
                 params.attempts--
 
-                console.log('Request','attempt left:', params.attempts, 'for', params.url)
+                console.log('Request','attempt left:', params.attempts, 'for', String(params.url).split('?')[0])
 
                 return go(params)
             }
 
             // Если есть старый кеш отдаем его
             if(cache_old){
-                console.log('Request','use old cache for:', params.url, 'key:', cacheName(params))
+                console.log('Request','use old cache for:', String(params.url).split('?')[0])
 
                 return success(cache_old, true)
             }
@@ -464,9 +487,9 @@ function Request(){
             let end_time = Date.now() - start_time
             let time = end_time > 1000 ? Math.round(end_time / 1000) + 's' : end_time + 'ms'
 
-            jqXHR.error_time = time
+            jqXHR.error_time = end_time
             
-            console.log('Request',params.post_data ? 'POST' : 'GET','time:',time,'error of '+params.url+' :', errorDecode(jqXHR, exception));
+            console.log('Request',params.post_data ? 'POST' : 'GET','time:',time,'error of '+String(params.url).split('?')[0]+' :', errorDecode(jqXHR, exception));
 
             if(errorCallback) return errorCallback(jqXHR, exception);
 
@@ -523,7 +546,7 @@ function Request(){
         }
 
         let datatype = params.dataType || 'json';
-        let timeout  = !Mirrors.connected() && params.url.indexOf(Manifest.cub_domain) >= 0 ? 2000 : params.timeout || need.timeout;
+        let timeout  = !params.cinemaRouted && !Mirrors.connected() && params.url.indexOf(Manifest.cub_domain) >= 0 ? 2000 : params.timeout || need.timeout;
 
         let data = {
             dataType: datatype,
@@ -599,7 +622,7 @@ function Request(){
             let end_time = Date.now() - start_time
             let time = end_time > 1000 ? Math.round(end_time / 1000) + 's' : end_time + 'ms'
 
-            console.log('Request',params.post_data ? 'POST' : 'GET','time:',time,'error of '+params.url+' :', errorDecode(jqXHR, exception));
+            console.log('Request',params.post_data ? 'POST' : 'GET','time:',time,'error of '+String(params.url).split('?')[0]+' :', errorDecode(jqXHR, exception));
 
             if(params.before_error) params.before_error(jqXHR, exception);
 

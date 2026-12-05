@@ -64,7 +64,10 @@ function ImageMirror(){
     }
 }
 
+let installed=false
 function init(){
+    if(installed&&window.CinemaNative)return
+    installed=true
     let tmdb_proxy = {
         name: 'TMDB Proxy',
         version: '1.0.6',
@@ -90,12 +93,20 @@ function init(){
     TMDB.image = function(url){
         let base  = Utils.protocol() + 'image.tmdb.org/' + url
 
+        if(window.CinemaNative){
+            if(Storage.field('proxy_tmdb')&&Storage.field('tmdb_proxy_image'))return 'https://'+String(Storage.field('tmdb_proxy_image')).replace(/^https?:\/\//,'').replace(/\/$/,'')+'/https://image.tmdb.org/'+url
+            return Storage.field('proxy_tmdb')?'https://'+IMG.current()+url:'https://image.tmdb.org/'+url
+        }
         return Utils.addUrlComponent(filter(Storage.field('proxy_tmdb') ? Utils.protocol() + IMG.current() + url : base), 'email=' + encodeURIComponent(email()))
     }
 
     TMDB.api = function(url){
         let base  = Utils.protocol() + 'api.themoviedb.org/3/' + url
 
+        if(window.CinemaNative){
+            if(Storage.field('proxy_tmdb')&&Storage.field('tmdb_proxy_api'))return 'https://'+String(Storage.field('tmdb_proxy_api')).replace(/^https?:\/\//,'').replace(/\/$/,'')+'/https://api.themoviedb.org/3/'+url
+            return Storage.field('proxy_tmdb')?'https://apitmdb.'+Manifest.cub_domain+'/3/'+url:'https://api.themoviedb.org/3/'+url
+        }
         return Utils.addUrlComponent(filter(Storage.field('proxy_tmdb') ? Utils.protocol() + tmdb_proxy.path_api + url : base), 'email=' + encodeURIComponent(email()))
     }
 
@@ -103,7 +114,7 @@ function init(){
         IMG.broken(url)
     }
 
-    Settings.listener.follow('open', function (e) {
+    if(!window.CinemaNative)Settings.listener.follow('open', function (e) {
         if(e.name == 'tmdb'){
             e.body.find('[data-parent="proxy"]').remove()
         }

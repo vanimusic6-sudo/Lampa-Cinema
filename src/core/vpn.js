@@ -63,6 +63,11 @@ let extract = (call, error)=>{
 function task(call){
     if(!window.lampa_settings.geo) return call && call()
 
+    if(window.CinemaNative){
+        if(!window.lampa_settings.disable_features.install_proxy&&Storage.field('proxy_tmdb_auto'))TMDBProxy.init()
+        if(call)call()
+        call=()=>{}
+    }
     extract((country)=>{
         console.log('VPN', 'geo.' + Manifest.cub_domain + ' domain responding ', country)
 
@@ -74,7 +79,7 @@ function task(call){
             console.warn('VPN', 'wrong response, use default ru')
         } 
 
-        if((country == 'ru' || country == 'by' || country == '' || country.length > 10) && !window.lampa_settings.disable_features.install_proxy){
+        if((country == 'ru' || country == 'by' || country == '' || country.length > 10) && !window.lampa_settings.disable_features.install_proxy&&(!window.CinemaNative||Storage.field('proxy_tmdb_auto'))){
             console.log('VPN', 'launch TMDB Proxy')
 
             TMDBProxy.init()
@@ -89,7 +94,7 @@ function task(call){
     }, (e,x)=>{
         console.warn('VPN', 'geo.' + Manifest.cub_domain + ' domain not responding:', network.errorDecode(e,x))
 
-        if(!window.lampa_settings.disable_features.install_proxy){
+        if(!window.lampa_settings.disable_features.install_proxy&&(!window.CinemaNative||Storage.field('proxy_tmdb_auto'))){
             console.log('VPN', 'launch TMDB Proxy')
 
             TMDBProxy.init() //будем считать что если не ответил, то все равно запускаем
