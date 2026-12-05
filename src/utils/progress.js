@@ -20,35 +20,27 @@ import Arrays from './arrays'
  * })
  */
 function Progress(){
-    let works  = []
-    let result = []
-    let loaded = 0
-
-    this.append = function(call){
-        if(Arrays.isArray(call)) works = works.concat(call)
-        else if(typeof call == 'function') works.push(call)
+    let works=[]
+    let running=false
+    this.append=call=>{
+        if(Arrays.isArray(call))works=works.concat(call.filter(fn=>typeof fn==='function'))
+        else if(typeof call==='function')works.push(call)
     }
-
-    this.start = function(complete){
-        works.forEach((fun,i)=>{
-            try{
-                fun((data)=>{
-                    result[i] = data
-
-                    loaded++
-
-                    if(loaded == works.length) complete(result)
-                })
+    this.start=complete=>{
+        if(running)return
+        running=true
+        const batch=works.slice(),result=new Array(batch.length)
+        let remaining=batch.length
+        if(!remaining){running=false;complete(result);return}
+        batch.forEach((fun,i)=>{
+            let done=false
+            const finish=data=>{
+                if(done)return
+                done=true;result[i]=data
+                if(--remaining===0){running=false;complete(result)}
             }
-            catch(e){
-                console.warn('Progress', 'task error:', e.message, e.stack)
-                
-                loaded++
-
-                if(loaded == works.length) complete(result)
-            }
+            try{fun(finish)}catch(e){console.warn('Progress','task error:',e.message);finish(undefined)}
         })
     }
 }
-
 export default Progress

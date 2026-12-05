@@ -1,65 +1,28 @@
-import Progress from '../utils/progress'
 import Task from '../utils/task'
 
-let queue_calls = []
-let secondary_calls = []
-
-function queue(call){
-    queue_calls.push(call)
-}
-
-function secondary(call){
-    secondary_calls.push(call)
-}
-
-/**
- * Запуск очереди загрузки
- * 1. Выполняет задачи из очереди queue_calls последовательно
- * 2. После завершения всех задач из очереди queue_calls выполняет задачи из очереди secondary_calls параллельно
- */
-function start(timeout = 16000){
-    let task = new Task(queue_calls)
-
-    task.onProgress = (call, next)=>{
-        let called = false
-
-        let launch = ()=>{
-            if(called) return
-            called = true
-            next()
+const priority=[]
+const deferred=[]
+let phase='idle'
+function queue(call){if(phase==='idle'&&typeof call==='function')priority.push(call)}
+function secondary(call){if(phase==='idle'&&typeof call==='function')deferred.push(call)}
+function start(timeout=16000){
+    if(phase!=='idle')return
+    phase='priority'
+    const task=new Task(priority.slice())
+    task.onProgress=(call,next)=>{
+        let settled=false,timer
+        const finish=()=>{
+            if(settled)return
+            settled=true;clearTimeout(timer);next()
         }
-
-        let timer = setTimeout(launch, timeout)
-
-        try{
-            call(()=>{
-                clearTimeout(timer)
-
-                launch()
-            })
-        }
-        catch(e){
-            console.warn('Loader', 'queue task error:', e.message, e.stack)
-
-            clearTimeout(timer)
-
-            launch()
-        }
+        timer=setTimeout(finish,timeout)
+        try{call(finish)}catch(e){console.warn('Loader','queue task error:',e.message);finish()}
     }
-
-    task.onComplite = ()=>{
-        let progress = new Progress()
-
-        progress.append(secondary_calls)
-
-        progress.start(()=>{})
+    task.onComplite=()=>{
+        phase='secondary'
+        for(const call of deferred.slice())try{call(()=>{})}catch(e){console.warn('Loader','secondary task error:',e.message)}
+        phase='done'
     }
-
     task.start()
 }
-
-export default {
-    queue,
-    secondary,
-    start
-}
+export default {queue,secondary,start}

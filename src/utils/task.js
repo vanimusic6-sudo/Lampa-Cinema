@@ -18,24 +18,31 @@ function Task(data){
     this.data = data
     this.work = 0
     this.need = data.length
-
-    this.check = function(){
-        if(this.work >= this.need) this.onComplite()
+    let state='new',running=false,waiting=false
+    this.check=()=>{
+        if(state==='running'&&this.work>=this.need){
+            state='done';this.onComplite()
+        }
     }
-
-    this.next = function(){
-        this.onProgress(this.data[this.work], ()=>{
-            this.work++
-
-            if(this.work < this.need) this.next()
-            else this.check()
-        })
+    this.next=()=>{
+        if(state!=='running'||running||waiting)return
+        running=true
+        try{
+            while(state==='running'&&!waiting&&this.work<this.need){
+                waiting=true
+                let called=false
+                this.onProgress(this.data[this.work],()=>{
+                    if(called||state!=='running')return
+                    called=true;waiting=false;this.work++
+                    if(!running)this.next()
+                })
+            }
+        }finally{running=false}
+        this.check()
     }
-
-    this.start = function(){
-        if(this.need) this.next()
-        else this.check()
+    this.start=()=>{
+        if(state!=='new')return
+        state='running';this.next()
     }
 }
-
 export default Task
