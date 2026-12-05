@@ -17,9 +17,11 @@ const revisions=new Map()
 let resetGeneration=0
 const own=(map,key)=>Object.prototype.hasOwnProperty.call(map,key)
 function touch(name){const revision=(revisions.get(name)||0)+1;revisions.set(name,revision);return revision}
-let loaded   = false
+let loaded=false,initialized=false
 
 function init(){
+    if(initialized)return
+    initialized=true
     sync('online_view','array_string')
     sync('torrents_view','array_string')
     sync('search_history','array_string')
@@ -46,9 +48,10 @@ function init(){
 function task(next){
     // Замер свободного места мог прерваться и оставить ключ в localStorage
     try{window.localStorage.removeItem('testsize')}catch(e){}
+    if(loaded){next();return}
     const startRevisions=new Map(revisions),generation=resetGeneration
     Cache.getData('storage').then((result)=>{
-        if(result){
+        if(Array.isArray(result)){
             console.log('Storage', 'load cache:', result.length)
 
             result.forEach(data=>{
@@ -59,16 +62,7 @@ function task(next){
             })
         }
 
-        ready()
-
-        next()
-    }).catch((e)=>{
-        console.log('Storage', 'cache error:', e.message, e.stack, e)
-
-        ready()
-
-        next()
-    })
+    }).catch(e=>console.warn('Storage','cache unavailable:',e.message)).then(()=>{ready();next()})
 }
 
 /**
@@ -145,19 +139,15 @@ function get(name, empty){
     let value = readed[name]
 
     if(typeof value == 'undefined'){
-        item  = window.localStorage.getItem(name)
-        value = item
-
-        if(item == null && own(reserve,name)){
-            value = reserve[name]
-        }
+        item=own(reserve,name)?reserve[name]:window.localStorage.getItem(name)
+        value=item
     }
 
     let missing = value === null || typeof value == 'undefined'
 
     if(missing && !loaded) early[name] = true
 
-    if(!value && value !== false && value !== 0) value = empty || ''
+    if(!value&&value!==false&&value!==0)value=empty??''
 
     if(value == 'true' || value == 'false') return value == 'true' ? true : false
 
@@ -193,9 +183,7 @@ function get(name, empty){
  */
 
 function value(name,empty){
-    let item = window.localStorage.getItem(name)
-
-    if(item === null && own(reserve,name)) item = reserve[name] + ''
+    let item=own(reserve,name)?String(reserve[name]):window.localStorage.getItem(name)
 
     return item || empty || '';
 }
@@ -239,7 +227,7 @@ function set(name, value, nolisten, callerror){
             writeReserve(name, write)
 
             if(callerror) callerror(e)
-        }
+        }else if(callerror)callerror(e)
     }
     
     if(!nolisten) listener.send('change', {name: name, value: value})
@@ -257,8 +245,8 @@ function set(name, value, nolisten, callerror){
  */
 
 function add(name, new_value, nolisten){
-    let list = get(name, '[]')
-
+    const current=get(name,'[]')
+    const list=Array.isArray(current)?current:[]
     if(list.indexOf(new_value) == -1){
         list.push(new_value)
 
@@ -295,9 +283,10 @@ function field(name){
  */
 
 function cache(name, max, empty){
-    let result = get(name, JSON.stringify(empty))
-
+    let result=get(name,JSON.stringify(empty))
+    max=Number.isFinite(Number(max))?Math.max(0,Math.floor(Number(max))):0
     if(Arrays.isObject(empty)){
+        if(!Arrays.isObject(result))result={...empty}
         let keys = Arrays.getKeys(result)
 
         if(keys.length > max){
@@ -310,11 +299,10 @@ function cache(name, max, empty){
             set(name,result)
         }
     }
-    else if(result.length > max){
-        result = result.slice(result.length - max)
-
-        set(name,result)
-    }
+    else if(Array.isArray(empty)){
+        if(!Array.isArray(result))result=empty.slice()
+        if(result.length>max){result=result.slice(result.length-max);set(name,result)}
+    }else if(typeof result==='string'&&result.length>max){result=result.slice(result.length-max);set(name,result)}
 
     return result
 }

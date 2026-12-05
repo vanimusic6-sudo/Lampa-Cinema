@@ -27,6 +27,7 @@ export default class IndexedDB {
             request.onerror=()=>fail(request.error||new Error('Database open failed'))
             request.onblocked=()=>fail(new Error('Database upgrade blocked'))
             request.onupgradeneeded=event=>{
+                if(settled){try{request.transaction.abort()}catch(e){};return}
                 const db=event.target.result
                 for(const name of this.tables)if(!db.objectStoreNames.contains(name))db.createObjectStore(name,{keyPath:'key'})
             }
@@ -60,7 +61,7 @@ export default class IndexedDB {
             const result=v=>{value=v}
             const watch=(request,success)=>{
                 request.onerror=()=>abort(request.error)
-                request.onsuccess=event=>{try{success(event)}catch(e){abort(e)}}
+                request.onsuccess=event=>{if(failed)return;try{success(event)}catch(e){abort(e)}}
             }
             try{work(tx,result,watch,abort)}catch(e){abort(e)}
         })
