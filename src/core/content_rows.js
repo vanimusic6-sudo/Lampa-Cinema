@@ -250,7 +250,7 @@ function call(screen, params, calls){
 
     if(stop.find(a=>params[a])) return
 
-    rows.filter(row=>{
+    if(!params.cinemaSecondary)rows.filter(row=>{
         return row.screen ? (Arrays.isArray(row.screen) ? row.screen.indexOf(screen) >= 0 : row.screen == screen) : false
     }).filter(row=>{
         return Storage.get(component + '_' + (row.name || 'unknown'), 'true')
@@ -277,7 +277,10 @@ function call(screen, params, calls){
 
     if(screen == 'main'){
         try{
-            applyOrder(calls)
+            if(params.cinemaSecondary){
+                const known=knownRows(),names=new Set(known.map(r=>r.name));const added=Order.rowsOf(calls).filter(r=>!names.has(r.name));
+                if(added.length)Storage.set(known_key,known.concat(added));Order.arrange(calls,orderSettings(profile()))
+            }else applyOrder(calls)
         }
         catch(e){
             console.error('ContentRows', 'order error:', e.message)

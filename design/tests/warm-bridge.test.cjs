@@ -223,3 +223,16 @@ test('plugin settings action uses its original image rather than a generic gear'
  r.root.querySelectorAll=s=>s==='.selector:not(.card):not(.items-line__more):not(.more)'?[button]:[];
  assert.equal(r.api.snapshot().actions[0].icon,'https://image.tmdb.org/t/p/w300/studio.png');
 });
+
+test('settings entries hidden only by viewport visibility remain accessible',()=>{
+ const r=runtime({controller:'settings',style:e=>({display:'block',visibility:e.offscreen?'hidden':'visible'})});
+ const el={...r.sibling,parentElement:r.root,offscreen:true,textContent:'More settings',matches:s=>s.includes('.settings-folder'),getAttribute:n=>n==='data-component'?'interface':null};
+ r.document.querySelector=s=>s==='.settings__body'?r.root:null;
+ r.root.querySelectorAll=s=>s==='.selector'||s.includes('.settings-folder.selector')?[el]:[];
+ let clicked=false;r.Lampa.Utils={trigger:(e,n)=>{if(e===el&&n==='hover:enter')clicked=true}};
+ const v=r.api.snapshot();assert.equal(v.route,'settings');assert.equal(v.actions.length,1);assert.equal(r.api.activate(v.actions[0].id),true);assert.equal(clicked,true);
+});
+test('sidebar close uses the original menu rather than popping the activity',()=>{
+ const r=runtime({controller:'menu'});let closed=0;r.Lampa.Menu={close:()=>closed++};
+ assert.equal(r.api.command('menuclose',''),true);assert.equal(closed,1);
+});

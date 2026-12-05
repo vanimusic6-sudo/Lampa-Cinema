@@ -4,7 +4,6 @@ export default{
         this.cinemaRevision=0
         this.cinemaEnded=false
         this.cinemaPageError=false
-        this.cinemaPrefetchTimer=null
         this.cinemaPage=(request=false)=>{
             const more=!!(!this.destroyed&&(this.loaded.length||!this.cinemaEnded)&&(this.items.length||this.cinemaPageError))
             if(!request)return {more,loading:!!this.next_wait,error:!!this.cinemaPageError,revision:this.cinemaRevision}
@@ -20,24 +19,17 @@ export default{
         this.scroll.onEnd = window.CinemaNative?null:this.emit.bind(this, 'loadNext')
 
         this.builded_time = Date.now()
-        if(window.CinemaNative)this.emit('cinemaWarmup')
+
     },
 
-    onCinemaWarmup: function(){
-        clearTimeout(this.cinemaPrefetchTimer)
-        if(!window.CinemaNative||this.destroyed||this.cinemaEnded||this.cinemaPageError||this.items.length>=12)return
-        this.cinemaPrefetchTimer=setTimeout(()=>{
-            if(!this.destroyed&&Lampa.Activity.active()?.activity?.component===this&&!this.next_wait)this.cinemaPage(true)
-        },250)
-    },
     onCinemaDrain: function(){
         this.cinemaDrainTimer=null
         if(this.destroyed)return
         if(this.loaded.length){this.emit('pushLoaded');this.cinemaRevision++}
         if(this.loaded.length)this.cinemaDrainTimer=setTimeout(()=>this.emit('cinemaDrain'),32)
-        else this.emit('cinemaWarmup')
+
     },
-    onDestroy: function(){clearTimeout(this.cinemaPrefetchTimer);clearTimeout(this.cinemaDrainTimer)},
+    onDestroy: function(){clearTimeout(this.cinemaDrainTimer)},
 
     onLoadNext: function(){
         if(!this.cinemaEnded && !this.next_wait && (this.items.length||this.cinemaPageError) && (window.CinemaNative||this.builded_time < Date.now() - 1000)){

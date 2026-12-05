@@ -191,7 +191,10 @@ function main(params = {}, oncomplete, onerror){
 
     let start_shuffle = parts_data.length + 1
 
-    if(!Permit.child_small) Arrays.insert(parts_data, 0, Api.partPersons(parts_data, parts_limit, 'movie', start_shuffle))
+    if(!Permit.child_small){
+        if(params.cinemaFeed){if(!params.cinemaSecondary)parts_data.push(Api.partPersons(parts_data,parts_limit,'movie',start_shuffle))}
+        else Arrays.insert(parts_data,0,Api.partPersons(parts_data,parts_limit,'movie',start_shuffle))
+    }
 
     TMDB.genres.movie.filter(a=>!(a.id == 10763 || a.id == 10767)).forEach(genre=>{
         let event = (call)=>{
@@ -239,6 +242,7 @@ function main(params = {}, oncomplete, onerror){
         Api.partNext(parts_data, parts_limit, partLoaded, partEmpty)
     }
 
+    loadPart.cancel=()=>Api.partCancel(parts_data)
     loadPart(oncomplete, onerror)
 
     return loadPart

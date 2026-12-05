@@ -5,7 +5,7 @@ const source=readFileSync('src/core/api/cinema-feed.js','utf8')
 const {default:feed}=await import('data:text/javascript;base64,'+Buffer.from(source).toString('base64'))
 const row=(source,page,id)=>({source,url:source==='tmdb'?'movie/popular':'?sort=latest',title:source,page,total_pages:2,results:[{id,source,title:source+' '+id}]})
 const nextResult=next=>new Promise(resolve=>next(rows=>resolve({rows}),error=>resolve({error})))
-test('mixed providers, first result independent, actual next pages',async()=>{
+test('mixed providers, first result independent, no synthetic category rows',async()=>{
  let delayed
  const p=[{name:'tmdb',main:(params,ok)=>{ok([row('tmdb',1,1)]);return(_,fail)=>fail({end:true})},get:(url,params,ok)=>ok(row('tmdb',params.page,2))},
  {name:'cub',main:(params,ok)=>{delayed=()=>ok([row('cub',1,3)]);return(_,fail)=>fail({end:true})},get:(url,params,ok)=>ok(row('cub',params.page,4))}]
@@ -16,14 +16,14 @@ test('mixed providers, first result independent, actual next pages',async()=>{
   delayed()
   const all=[...first]
   for(let i=0;i<8;i++){const result=await nextResult(next);if(result.error){assert.equal(result.error.end,true);break}all.push(...result.rows)}
-  assert.deepEqual(all.flatMap(r=>r.results.map(c=>c.id)).sort((a,b)=>a-b),[1,2,3,4])
+  assert.deepEqual(all.flatMap(r=>r.results.map(c=>c.id)).sort((a,b)=>a-b),[1,3])
  }finally{next.cancel()}
 })
-test('invalid response bounded',async()=>{
+test('provider exhaustion does not fetch category pages',async()=>{
  const p=[{name:'tmdb',main:(params,ok)=>{ok([row('tmdb',1,1)]);return(_,fail)=>fail({end:true})},get:(url,params,ok)=>ok(null)}]
  let next
  await new Promise((resolve,reject)=>{next=feed(p,{},resolve,reject)})
- try{assert.equal((await nextResult(next)).error.end,false)}finally{next.cancel()}
+ try{assert.equal((await nextResult(next)).error.end,true)}finally{next.cancel()}
 })
 test('cancellation ignores late results',async()=>{
  let late,called=false
@@ -53,9 +53,16 @@ test('rolling partNext publishes the first row and does not report empty after t
  const callbacks=[],rows=[];let ended=0
  const parts=Array.from({length:12},(_,i)=>cb=>callbacks.push({i,cb}))
  const request=()=>partNext(parts,4,r=>rows.push(...r),()=>ended++)
- request();assert.equal(callbacks.length,4)
+ request();assert.equal(callbacks.length,3)
  callbacks[0].cb({results:[1]});drain();assert.equal(rows.length,1)
- request();assert.equal(callbacks.length,5)
+ request();assert.equal(callbacks.length,4)
  for(let i=1;i<12;i++){callbacks[i].cb(i===11?{results:[2]}:undefined);drain();if(i<11)assert.equal(ended,0)}
  assert.equal(rows.length,2);request();assert.equal(ended,1);assert.equal(timers.size,0)
+})
+
+test('named rows and static plugin rows are preserved',()=>{
+ const api=readFileSync('src/core/api/api.js','utf8');const code=api.slice(api.indexOf('const cinemaFeeds='),api.indexOf('function partNext('));const timers=new Map();let id=0;
+ const next=new Function('setTimeout','clearTimeout',code+';return nativePartNext')((fn,ms)=>{timers.set(++id,{fn,ms});return id},i=>timers.delete(i));
+ const piece=cb=>cb({results:[{id:1}]});piece.row_name='original';const parts=[piece,{row_name:'plugin',results:[{id:2}]}];const rows=[];const drain=()=>{for(const [id,t] of [...timers])if(t.ms===0){timers.delete(id);t.fn()}};
+ next(parts,3,r=>rows.push(...r),()=>{});drain();next(parts,3,r=>rows.push(...r),()=>{});drain();assert.deepEqual(rows.map(r=>r.row_name),['original','plugin']);assert.equal(parts.every(p=>p.part_loaded),true)
 })

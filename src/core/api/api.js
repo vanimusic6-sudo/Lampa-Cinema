@@ -66,11 +66,16 @@ function main(params = {}, oncomplete, onerror){
     const name = params.source || 'tmdb'
     if(Offline.active()) return Offline.home(name, oncomplete, onerror)
 
-    const complete=rows=>{Offline.saveHome(name,rows);oncomplete(rows)}
+    const snapshot=[]
+    const remember=rows=>{if(Array.isArray(rows)&&snapshot.length<8){snapshot.push(...rows.slice(0,8-snapshot.length));Offline.saveHome(name,snapshot)}}
+    const complete=rows=>{remember(rows);oncomplete(rows)}
     if(window.CinemaNative&&!Permit.child){
         const providers=[{name:'tmdb',main:TMDB.main,get:TMDB.get},{name:'cub',main:CUB.main,get:CUB.get}]
         if(name==='cub')providers.reverse()
-        return cinemaFeed(providers,params,complete,onerror)
+        const next=cinemaFeed(providers,params,complete,onerror)
+        const load=(ok,fail)=>next(rows=>{remember(rows);ok(rows)},fail)
+        load.cancel=next.cancel
+        return load
     }
     return source(params).main(params,complete,onerror)
 }
@@ -410,48 +415,61 @@ function partPersons(parts, parts_limit, type, shift = 0){
 const cinemaFeeds=new WeakMap()
 function nativePartNext(parts,limit,loaded,empty){
     let feed=cinemaFeeds.get(parts)
-    if(!feed){feed={ready:[],pending:0,waiter:null,scheduled:false,retries:new WeakMap(),failed:new Set()};cinemaFeeds.set(parts,feed)}
-    if(feed.waiter)return
-    if(!feed.pending&&!feed.ready.length&&!parts.some(p=>typeof p==='function')&&feed.failed.size){
-        for(const piece of feed.failed){feed.retries.delete(piece);parts.push(piece)}
+    if(!feed){feed={ready:[],pending:0,waiter:null,scheduled:false,closed:false,timers:new Set(),retries:new WeakMap(),failed:new Set()};cinemaFeeds.set(parts,feed)}
+    if(feed.closed||feed.waiter)return
+    const available=()=>parts.filter(p=>typeof p==='function'&&!p.part_taken || p&&typeof p==='object'&&!p.part_loaded&&Array.isArray(p.results))
+    if(!feed.pending&&!feed.ready.length&&!available().length&&feed.failed.size){
+        for(const piece of feed.failed){feed.retries.delete(piece);piece.part_taken=false;parts.push(piece)}
         feed.failed.clear()
     }
     feed.waiter={loaded,empty}
     const schedule=()=>{
-        if(feed.scheduled)return
+        if(feed.closed||feed.scheduled)return
         feed.scheduled=true
-        setTimeout(()=>{feed.scheduled=false;pump()},0)
+        const timer=setTimeout(()=>{feed.timers.delete(timer);feed.scheduled=false;pump()},0)
+        feed.timers.add(timer)
     }
     const pump=()=>{
         const waiter=feed.waiter
-        if(!waiter)return
-        if(feed.ready.length){
-            // Publish each completed row, not a packet of unrelated rows.
-            const row=feed.ready.shift()
-            feed.waiter=null;waiter.loaded([row]);return
-        }
-        const capacity=Math.max(1,Math.min(Number(limit)||1,4))
-        const pieces=parts.filter(p=>typeof p==='function').slice(0,Math.max(0,capacity-feed.pending))
+        if(feed.closed||!waiter)return
+        if(feed.ready.length){feed.waiter=null;waiter.loaded([feed.ready.shift()]);return}
+        const capacity=Math.max(1,Math.min(Number(limit)||1,3))
+        const pieces=available().slice(0,Math.max(0,capacity-feed.pending))
         if(!pieces.length){
             if(feed.pending)return
             feed.waiter=null;waiter.empty({end:feed.failed.size===0});return
         }
-        pieces.forEach(p=>{const index=parts.indexOf(p);if(index>=0)parts[index]=false})
+        // Preserve named row markers for ContentRows and late plugin inserts.
+        pieces.forEach(p=>{const index=parts.indexOf(p);if(index>=0){if(typeof p==='function')p.part_taken=true;else parts[index]={part_loaded:true,row_name:p.row_name}}})
         feed.pending+=pieces.length
         pieces.forEach(piece=>{
             let called=false,timer
             const finish=row=>{
-                if(called)return
-                called=true;clearTimeout(timer)
-                if(row&&Array.isArray(row.results)&&row.results.length)feed.ready.push(row)
-                else if(row&&row.cinemaFailure){const attempt=feed.retries.get(piece)||0;if(attempt<1){feed.retries.set(piece,attempt+1);parts.push(piece)}else feed.failed.add(piece)}
+                if(called||feed.closed)return
+                called=true;clearTimeout(timer);feed.timers.delete(timer)
+                const index=parts.indexOf(piece)
+                if(index>=0)parts[index]={part_loaded:true,row_name:piece.row_name}
+                if(row&&Array.isArray(row.results)&&row.results.length){
+                    feed.ready.push(piece.row_name?{...row,row_name:piece.row_name}:row)
+                }else if(row&&row.cinemaFailure&&typeof piece==='function'){
+                    const attempt=feed.retries.get(piece)||0
+                    if(attempt<1){feed.retries.set(piece,attempt+1);piece.part_taken=false;parts.push(piece)}
+                    else feed.failed.add(piece)
+                }
                 feed.pending--;schedule()
             }
-            timer=setTimeout(()=>finish({cinemaFailure:true}),24000)
-            try{piece(finish)}catch(e){finish({cinemaFailure:true})}
+            timer=setTimeout(()=>finish({cinemaFailure:true}),24000);feed.timers.add(timer)
+            try{if(typeof piece==='function')piece(finish);else finish(piece)}catch(e){finish({cinemaFailure:true})}
         })
     }
     pump()
+}
+function partCancel(parts){
+    const feed=cinemaFeeds.get(parts)
+    if(!feed)return
+    feed.closed=true;feed.waiter=null;feed.ready.length=0
+    feed.timers.forEach(clearTimeout);feed.timers.clear();feed.failed.clear()
+    cinemaFeeds.delete(parts)
 }
 function partNext(parts, parts_limit, partLoaded, partEmpty){
     if(window.CinemaNative)return nativePartNext(parts,parts_limit,partLoaded,partEmpty)
@@ -522,6 +540,7 @@ export default {
     availableDiscovery,
     partPersons,
     partNext,
+    partCancel,
     partKeyword,
     partKeywords
 }
