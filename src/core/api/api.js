@@ -66,14 +66,15 @@ function main(params = {}, oncomplete, onerror){
     const name = params.source || 'tmdb'
     if(Offline.active()) return Offline.home(name, oncomplete, onerror)
 
-    const snapshot=[]
-    const remember=rows=>{if(Array.isArray(rows)&&snapshot.length<8){snapshot.push(...rows.slice(0,8-snapshot.length));Offline.saveHome(name,snapshot)}}
-    const complete=rows=>{remember(rows);oncomplete(rows)}
+    const context=Offline.profileContext(),snapshot=[]
+    const valid=()=>Offline.contextMatches(context)
+    const remember=rows=>{if(valid()&&Array.isArray(rows)&&snapshot.length<8){snapshot.push(...rows.slice(0,8-snapshot.length));Offline.saveHome(name,snapshot,context)}}
+    const complete=rows=>{if(!valid())return onerror({stale:true});remember(rows);oncomplete(rows)}
     if(window.CinemaNative&&!Permit.child){
         const providers=[{name:'tmdb',main:TMDB.main,get:TMDB.get},{name:'cub',main:CUB.main,get:CUB.get}]
         if(name==='cub')providers.reverse()
         const next=cinemaFeed(providers,params,complete,onerror)
-        const load=(ok,fail)=>next(rows=>{remember(rows);ok(rows)},fail)
+        const load=(ok,fail)=>{if(!valid())return fail({stale:true,end:true});return next(rows=>{if(!valid())return fail({stale:true,end:true});remember(rows);ok(rows)},fail)}
         load.cancel=next.cancel
         return load
     }
@@ -105,8 +106,10 @@ function full(params = {}, oncomplete, onerror){
         return Offline.full(params, oncomplete, onerror)
     }
 
+    const context=Offline.profileContext()
     return provider.full(params, data=>{
-        Offline.saveFull(params, data)
+        if(!Offline.contextMatches(context))return onerror({stale:true})
+        Offline.saveFull(params, data,context)
         oncomplete(data)
     }, onerror)
 }

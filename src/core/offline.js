@@ -92,8 +92,8 @@ function profileContext(){
 function key(type,...parts){return JSON.stringify(['offline',type,...profileContext(),...parts])}
 function contextMatches(context){return JSON.stringify(context)===JSON.stringify(profileContext())}
 
-function saveHome(source, rows){
-    if(!Array.isArray(rows)) return
+function saveHome(source, rows, context=profileContext()){
+    if(!contextMatches(context)||!Array.isArray(rows)) return
 
     const snapshot = rows.filter(row=>Array.isArray(row?.results)).slice(0, 8).map(row=>({
         title: row.title,
@@ -118,7 +118,8 @@ function home(source, complete, error){
     })
 }
 
-function saveFull(params, result){
+function saveFull(params, result, context=profileContext()){
+    if(!contextMatches(context))return
     if(result?.movie && !result.movie.blocked){
         Cache.rewriteData('cards', key('full', params.source || 'tmdb', params.method, params.id), result.movie)
             .catch(()=>{})
@@ -142,4 +143,4 @@ function full(params, complete, error){
     })
 }
 
-export default {active, prepare, ready, home, saveHome, full, saveFull}
+export default {active, prepare, ready, home, saveHome, full, saveFull, profileContext, contextMatches}

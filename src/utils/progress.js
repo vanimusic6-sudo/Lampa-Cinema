@@ -39,7 +39,7 @@ function Progress(){
                 done=true;result[i]=data
                 if(--remaining===0){running=false;complete(result)}
             }
-            try{fun(finish)}catch(e){if(done)throw e;console.warn('Progress','task error:',e.message);finish(undefined)}
+            try{fun(finish)}catch(e){console.warn('Progress','task error:',e.message);if(!done)finish(undefined)}
         })
     }
 }
