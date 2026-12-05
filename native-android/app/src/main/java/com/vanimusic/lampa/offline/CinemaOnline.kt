@@ -134,9 +134,7 @@ import javax.net.ssl.HttpsURLConnection
                     }
                     if(s.loading)item(key="loading"){LinearProgressIndicator(Modifier.fillMaxWidth().padding(vertical=6.dp),color=Accent,trackColor=Hairline)}
                     if(s.notice.isNotBlank())item(key="notice"){Text(s.notice,Modifier.padding(vertical=8.dp),color=Quiet,fontSize=13.sp,maxLines=4,overflow=TextOverflow.Ellipsis)}
-                    if(s.onlineEntries.isNotEmpty())item(key="entry-heading"){
-                        Text(if(library)"Материалы" else if(downloading)"Выбор эпизодов" else "Эпизоды",Modifier.padding(top=7.dp,bottom=3.dp),color=Ivory,fontSize=19.sp,fontWeight=FontWeight.SemiBold)
-                    }
+                    if(s.onlineEntries.isNotEmpty())item(key="entry-heading"){CinemaHeading(if(library)"Материалы" else if(downloading)"Выбор эпизодов" else "Эпизоды",modifier=Modifier.padding(top=8.dp,bottom=4.dp))}
                     items(s.onlineEntries,key={it.id}){item->OnlineEntry(item,wide&&!layout.compact,downloading,library,act)}
                     if(s.onlineEntries.isEmpty()&&!s.loading&&s.notice.isBlank())item(key="empty"){Text("Нет доступных материалов",color=Quiet,modifier=Modifier.padding(20.dp))}
                 }
@@ -165,7 +163,7 @@ import javax.net.ssl.HttpsURLConnection
     LazyRow(state=state,horizontalArrangement=Arrangement.spacedBy(8.dp)){items(entries,key={it.id}){item->OnlineControl(item,act)}}
 }
 @Composable private fun OnlineEntry(item:OnlineItem,wide:Boolean,downloading:Boolean,library:Boolean,act:(String,Boolean)->Unit){
-    FocusTile(Modifier.fillMaxWidth().heightIn(min=if(wide)104.dp else 88.dp),shape=RoundedCornerShape(9.dp),color=if(item.selected)Raised else Color.Transparent,onClick={act(item.id,false)},onLong=if(item.disabled)null else ({act(item.id,true)}),enabled=!item.disabled){
+    FocusTile(Modifier.fillMaxWidth().heightIn(min=if(wide)104.dp else 88.dp),shape=RoundedCornerShape(CinemaGeometry.control),color=if(item.selected)Raised else Color.Transparent,onClick={act(item.id,false)},onLong=if(item.disabled)null else ({act(item.id,true)}),enabled=!item.disabled){
         Row(Modifier.fillMaxWidth().padding(10.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
             Box(Modifier.width(if(wide)160.dp else 108.dp).aspectRatio(16f/9f).clip(RoundedCornerShape(8.dp)),contentAlignment=Alignment.Center){
                 Art(item.art,Modifier.fillMaxSize()){Glyph(if(library)"download" else "trailer",Quiet)}
@@ -178,14 +176,14 @@ import javax.net.ssl.HttpsURLConnection
                 if(item.progress>=0f&&(downloading||library||item.progress>0f))LinearProgressIndicator(progress={item.progress.coerceIn(0f,100f)/100f},modifier=Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(3.dp)),color=if(item.progress>=100f)Color(0xff56c995) else if(item.progress<35f)Color(0xffe35a59) else Accent,trackColor=Hairline)
             }
             if(!item.disabled){
-                if(downloading)Box(Modifier.size(24.dp).clip(RoundedCornerShape(7.dp)).border(1.dp,if(item.selected)Accent else Quiet,RoundedCornerShape(7.dp)).background(if(item.selected)Accent else Color.Transparent),contentAlignment=Alignment.Center){if(item.selected)Glyph("check",Ink,Modifier.size(17.dp))}
+                if(downloading)Box(Modifier.size(24.dp).clip(RoundedCornerShape(7.dp)).border(1.dp,if(item.selected)Ivory else Quiet,RoundedCornerShape(7.dp)).background(if(item.selected)Ivory else Color.Transparent),contentAlignment=Alignment.Center){if(item.selected)Glyph("check",Ink,Modifier.size(17.dp))}
                 else Glyph(if(library)"next" else "play",Ivory,Modifier.size(22.dp))
             }else if(item.progress>=100f)Glyph("download",Color(0xff56c995),Modifier.size(20.dp))
         }
     }
 }
 @Composable internal fun OnlineControl(item:OnlineItem,act:(String,Boolean)->Unit,modifier:Modifier=Modifier){
-    FocusTile(modifier.widthIn(max=240.dp).heightIn(min=48.dp),shape=RoundedCornerShape(11.dp),color=if(item.selected)Accent else Panel,onClick={act(item.id,false)},onLong=if(item.disabled)null else ({act(item.id,true)}),enabled=!item.disabled){
+    FocusTile(modifier.widthIn(max=240.dp).heightIn(min=48.dp),shape=RoundedCornerShape(CinemaGeometry.control),color=if(item.selected)Ivory else Raised,onClick={act(item.id,false)},onLong=if(item.disabled)null else ({act(item.id,true)}),enabled=!item.disabled){
         Column(Modifier.padding(horizontal=14.dp,vertical=9.dp),verticalArrangement=Arrangement.spacedBy(3.dp)){
             Text(item.title,color=if(item.selected)Ink else Ivory,fontSize=14.sp,fontWeight=FontWeight.Medium,maxLines=2,overflow=TextOverflow.Ellipsis)
             if(item.value.isNotBlank())Text(item.value,color=if(item.selected)Ink.copy(alpha=.8f) else Quiet,fontSize=12.sp,maxLines=1,overflow=TextOverflow.Ellipsis)

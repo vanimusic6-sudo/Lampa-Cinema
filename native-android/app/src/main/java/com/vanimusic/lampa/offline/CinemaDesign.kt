@@ -124,8 +124,8 @@ import javax.net.ssl.HttpsURLConnection
     val motion=LocalUiPrefs.current.animation
     val scale by animateFloatAsState(if(tv||!motion||!interactive)1f else if(pressed).965f else 1f,
         spring(dampingRatio=.92f,stiffness=Spring.StiffnessMedium),label="tileMotion")
-    val ring by animateColorAsState(if(focused&&interactive)Accent else Color.Transparent,tween(if(!motion)0 else if(tv)90 else 170),label="focusRing")
-    val fill=if(focused&&interactive&&color!=Ivory&&color!=Accent&&color!=Color.Transparent)androidx.compose.ui.graphics.lerp(color,Raised,.35f) else color
+    val ring by animateColorAsState(if(focused&&interactive)Ivory else Color.Transparent,tween(if(!motion)0 else if(tv)90 else 170),label="focusRing")
+    val fill=when { focused&&interactive&&color==Color.Transparent -> Ivory.copy(alpha=.09f); focused&&interactive&&color!=Ivory&&color!=Accent -> androidx.compose.ui.graphics.lerp(color,Raised,.35f); else -> color }
     Box(modifier.then(if(tv)Modifier else Modifier.graphicsLayer{scaleX=scale;scaleY=scale})
         .clip(shape).background(fill)
         .focusProperties { canFocus=interactive }
@@ -135,6 +135,32 @@ import javax.net.ssl.HttpsURLConnection
         contentAlignment=Alignment.Center) { content() }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable internal fun CinemaSheet(dismiss:()->Unit,content:@Composable ()->Unit){
+    if(LocalCinemaTv.current){
+        androidx.compose.ui.window.Dialog(onDismissRequest=dismiss){
+            Surface(shape=RoundedCornerShape(CinemaGeometry.sheet),color=Panel,contentColor=Ivory){content()}
+        }
+    }else{
+        ModalBottomSheet(onDismissRequest=dismiss,containerColor=Panel,contentColor=Ivory,shape=RoundedCornerShape(topStart=CinemaGeometry.sheet,topEnd=CinemaGeometry.sheet),
+            dragHandle={Box(Modifier.padding(vertical=12.dp).size(36.dp,4.dp).background(Quiet.copy(alpha=.5f),RoundedCornerShape(2.dp)))}){content()}
+    }
+}
+@Composable internal fun CinemaHeading(title:String,subtitle:String="",modifier:Modifier=Modifier){
+    Column(modifier,verticalArrangement=Arrangement.spacedBy(4.dp)){
+        Text(title,color=Ivory,fontSize=24.sp,fontWeight=FontWeight.SemiBold,letterSpacing=(-.5).sp,maxLines=3,overflow=TextOverflow.Ellipsis)
+        if(subtitle.isNotBlank())Text(subtitle,color=Quiet,fontSize=13.sp,lineHeight=18.sp)
+    }
+}
+@Composable internal fun CinemaButton(title:String,glyph:String,modifier:Modifier=Modifier,primary:Boolean=true,enabled:Boolean=true,onClick:()->Unit){
+    val ink=if(primary)Ink else Ivory
+    FocusTile(modifier.heightIn(min=48.dp),shape=RoundedCornerShape(CinemaGeometry.control),color=if(primary)Ivory else Raised,enabled=enabled,onClick=onClick){
+        Row(Modifier.padding(horizontal=14.dp,vertical=12.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.Center){
+            if(glyph.isNotBlank()){Glyph(glyph,ink,Modifier.size(20.dp));Spacer(Modifier.width(8.dp))}
+            Text(title,color=ink,fontSize=14.sp,fontWeight=FontWeight.SemiBold,maxLines=2,overflow=TextOverflow.Ellipsis)
+        }
+    }
+}
 internal fun actionIcon(a:Action):String{
     val value=(a.kind+" "+a.title).lowercase()
     return when{

@@ -149,7 +149,7 @@ class CinemaActivity : MainActivity() {
                 var starting by remember { mutableStateOf(true) }
                 val screenStates=rememberSaveableStateHolder()
                 var lastCatalogue by remember{mutableStateOf<Screen?>(null)}
-                SideEffect{if(screen.route in setOf("home","catalog","search"))lastCatalogue=screen;Artwork.tmdbProxy=screen.tmdbProxy}
+                SideEffect{if(screen.route in setOf("home","catalog","search")||(screen.route=="settings"&&screen.settingsRoot))lastCatalogue=screen;Artwork.tmdbProxy=screen.tmdbProxy}
                 val retained=remember{linkedSetOf<String>()}
                 LaunchedEffect(screen.route,screen.scope){
                     val id=screen.route+":"+screen.scope
@@ -189,7 +189,7 @@ class CinemaActivity : MainActivity() {
                             when {
                                 local -> Surface(Modifier.align(Alignment.TopCenter).fillMaxWidth().height(64.dp),color=Ink,contentColor=Ivory) {
                                     Row(Modifier.padding(horizontal=16.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
-                                        FocusTile(Modifier.size(44.dp).semantics{contentDescription="Назад"},color=Panel,onClick={command("back","")}){
+                                        FocusTile(Modifier.size(44.dp).semantics{contentDescription="Назад"},color=Color.Transparent,onClick={command("back","")}){
                                             Box(Modifier.fillMaxSize(),contentAlignment=Alignment.Center){Glyph("back")}
                                         }
                                         Text(screen.title.ifBlank{"Lampa"},Modifier.weight(1f),fontSize=22.sp,fontWeight=FontWeight.SemiBold,maxLines=2,overflow=TextOverflow.Ellipsis)

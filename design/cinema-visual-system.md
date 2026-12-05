@@ -1,9 +1,7 @@
-# Cinema visual system
+# Lampa Cinema — streaming visual system
 
-Original Kotlin/Compose implementation; existing GPL-2.0 project license retained. No new dependencies or external assets.
+Original GPL-2.0 Kotlin/Compose UI; no third-party logos, artwork assets or dependencies introduced. Netflix-inspired discovery and playback composition, IVI-inspired catalogue density and detail hierarchy, Lampa warm neutral palette.
 
-- Art leads: posters and backdrops, near-black canvas, ivory primary actions, amber for state and emphasis.
-- Phone: four destinations; persistent underlying screen during sections overlay. TV: remote-focusable rail, explicit focus ring, no decorative scrolling motion.
-- Hierarchy: title, metadata, primary action, supporting controls. Settings and episodes are lists, not repeated decorated cards.
-- Motion: brief transitions; respect animation preferences.
-- Verification: compile and unit tests, then manual phone and TV visual review at narrow widths, large font, landscape, focus navigation, drawer scroll preservation, online/offline playback and external Android player handoff. Compilation is not visual approval.
+Native surfaces share typography, primary/secondary actions, focus treatment, bottom sheets on touch devices, modal dialogs on TV, consistent spacing. The catalogue uses mobile portrait and TV landscape hero artwork, stable section navigation, grouped collections, and compact metadata. Film details, search, settings, extensions, episode selection/download management, playback, forms and recovery use the same primitives. Plugin-owned HTML remains a compatibility surface and is not replaced by native mock UI.
+
+Review: original IDs and playback commands retained, secret input masking retained, no permission or network changes. Device acceptance: narrow/mobile, landscape, TV D-pad, catalogue scroll through drawer, modal dismiss, long strings, empty/loading/error, local/online playback, external player return. CI and physical device review are separate gates.

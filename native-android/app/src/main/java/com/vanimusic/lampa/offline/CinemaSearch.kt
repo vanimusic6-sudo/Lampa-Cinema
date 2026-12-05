@@ -142,15 +142,15 @@ import javax.net.ssl.HttpsURLConnection
                 Column(verticalArrangement=Arrangement.spacedBy(10.dp)){
                     Text("Недавние запросы",Modifier.padding(horizontal=gutter),color=Ivory,fontSize=18.sp,fontWeight=FontWeight.SemiBold)
                     LazyRow(contentPadding=PaddingValues(horizontal=gutter),horizontalArrangement=Arrangement.spacedBy(8.dp)){
-                        items(history,key={it.id}){h->FocusTile(Modifier.heightIn(min=42.dp),shape=RoundedCornerShape(16.dp),color=Panel,onClick={query=h.title;lastSent=normalizedQuery(h.title);act(h.id,false)},onLong={act(h.id,true)}){Text(h.title,Modifier.padding(horizontal=14.dp,vertical=10.dp),color=Ivory,maxLines=1,overflow=TextOverflow.Ellipsis,fontSize=14.sp)}}
+                        items(history,key={it.id}){h->FocusTile(Modifier.heightIn(min=42.dp),shape=RoundedCornerShape(CinemaGeometry.control),color=Raised,onClick={query=h.title;lastSent=normalizedQuery(h.title);act(h.id,false)},onLong={act(h.id,true)}){Text(h.title,Modifier.padding(horizontal=14.dp,vertical=10.dp),color=Ivory,maxLines=1,overflow=TextOverflow.Ellipsis,fontSize=14.sp)}}
                     }
                 }
             }
             if((waiting||s.loading)&&!hasFilms)item(key="search-loading"){Row(Modifier.fillMaxWidth().padding(24.dp),horizontalArrangement=Arrangement.Center){CircularProgressIndicator(Modifier.size(24.dp),color=Accent,strokeWidth=2.dp)}}
             if((!hasFilms||pending)&&!s.loading&&!waiting)item(key="search-empty"){
                 Column(Modifier.fillMaxWidth().padding(horizontal=gutter,vertical=20.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
-                    Text(if(query.isBlank())"Найдите что-то для вечера" else if(query.length<3)"Введите ещё немного" else "Результаты поиска",color=Ivory,fontSize=20.sp,fontWeight=FontWeight.SemiBold)
-                    Text(if(query.isBlank())"Название фильма, сериала или имя актёра" else s.notice.ifBlank{"Ничего не найдено"},color=Quiet,fontSize=14.sp,lineHeight=20.sp)
+                    CinemaHeading(if(query.isBlank())"Поиск" else if(query.length<3)"Введите ещё немного" else "Ничего не найдено")
+                    Text(if(query.isBlank())"Название фильма, сериала или имя актёра" else if(query.length<3)"Для поиска нужно не менее трёх символов" else s.notice.ifBlank{"Попробуйте другое название"},color=Quiet,fontSize=14.sp,lineHeight=20.sp)
                 }
             }
             items(if(pending)emptyList() else ordered,key={it.id}){rail->RailView(rail,wide,{id,longPress->keyboard?.hide();act(id,longPress)})}

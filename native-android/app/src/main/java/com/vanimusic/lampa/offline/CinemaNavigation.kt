@@ -116,14 +116,14 @@ import javax.net.ssl.HttpsURLConnection
 
 internal val mobileNavigation=listOf("home" to "Главная","search" to "Поиск","menu" to "Разделы","settings" to "Настройки")
 @Composable internal fun NavigationRailContent(s:Screen,layout:CinemaLayout,cmd:(String,String)->Unit){
-    Column(Modifier.width(layout.railWidth.dp).fillMaxHeight().background(Ink).verticalScroll(rememberScrollState()).padding(horizontal=8.dp,vertical=16.dp),
-        horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(8.dp)){
-        LampMark(Modifier.size(48.dp));Spacer(Modifier.height(8.dp))
-        mobileNavigation.forEach{(id,title)->
-            NavItem(id,title,navSelected(s,id),Modifier.fillMaxWidth(),cmd)
-        }
+    Column(Modifier.width(layout.railWidth.dp).fillMaxHeight().background(Ink).verticalScroll(rememberScrollState()).padding(horizontal=6.dp,vertical=16.dp),
+        horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(4.dp)){
+        LampMark(Modifier.size(48.dp))
+        Spacer(Modifier.height(16.dp))
+        mobileNavigation.forEach{(id,title)->NavItem(id,title,navSelected(s,id),Modifier.fillMaxWidth(),cmd)}
     }
 }
+
 private fun navSelected(s:Screen,id:String)=(s.route=="home"&&id=="home")||(s.route=="search"&&id=="search")||(s.route in setOf("catalog","menu")&&id=="menu")||(s.route=="settings"&&id=="settings")
 @Composable internal fun BottomNavigation(s:Screen,controls:List<Pair<String,String>>,cmd:(String,String)->Unit){
     Column(Modifier.fillMaxWidth().background(Ink.copy(alpha=.98f))){
@@ -143,7 +143,7 @@ private fun navSelected(s:Screen,id:String)=(s.route=="home"&&id=="home")||(s.ro
         Column(Modifier.fillMaxWidth().padding(vertical=4.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(4.dp)){
             Box(Modifier.height(29.dp).fillMaxWidth(),contentAlignment=Alignment.Center){Glyph(id,tint,Modifier.size(24.dp))}
             Text(title,fontSize=11.sp,fontWeight=if(selected)FontWeight.SemiBold else FontWeight.Normal,color=if(selected)Ivory else Quiet,maxLines=1,overflow=TextOverflow.Ellipsis,lineHeight=14.sp)
-            Box(Modifier.width(16.dp).height(2.dp).background(if(selected)Accent else Color.Transparent,RoundedCornerShape(2.dp)))
+            Box(Modifier.width(18.dp).height(2.dp).background(if(selected)Accent else Color.Transparent,RoundedCornerShape(2.dp)))
         }
     }
 }
@@ -154,29 +154,39 @@ private fun navSelected(s:Screen,id:String)=(s.route=="home"&&id=="home")||(s.ro
     val motion=LocalUiPrefs.current.animation
     val currentCmd by rememberUpdatedState(cmd)
     val progress=remember(s.scope,motion){Animatable(if(tv||!motion)1f else 0f)}
-    LaunchedEffect(s.scope,motion){if(tv)runCatching{focus.requestFocus()};if(!tv&&motion)progress.animateTo(1f,tween(200,easing=FastOutSlowInEasing))}
+    val groups=remember(s.actions){s.actions.filterNot{it.kind=="settings"||it.kind=="heading"}.distinctBy{it.id}.groupBy{optionGroup(it,true)}.toSortedMap()}
+    LaunchedEffect(s.scope,motion){if(tv)runCatching{focus.requestFocus()};if(!tv&&motion)progress.animateTo(1f,tween(220,easing=FastOutSlowInEasing))}
     BoxWithConstraints(Modifier.fillMaxSize().semantics{contentDescription="Cinema screen: menu"}){
         val drawerWidth=CinemaLayout.from(maxWidth.value,maxHeight.value,tv).drawerWidth.dp
         background()
-        Box(Modifier.fillMaxSize().drawBehind{drawRect(Color.Black.copy(alpha=.58f*progress.value))}.pointerInput(s.scope){detectTapGestures{currentCmd("menuclose","")}})
-        Column(Modifier.width(drawerWidth).fillMaxHeight().graphicsLayer{translationX=if(tv)0f else -(1f-progress.value)*size.width}.background(Panel).padding(horizontal=14.dp,vertical=18.dp)){
-            Row(Modifier.fillMaxWidth().padding(start=10.dp,bottom=12.dp),verticalAlignment=Alignment.CenterVertically){
-                LampMark(Modifier.size(36.dp));Spacer(Modifier.width(10.dp))
-                Text("Разделы",Modifier.weight(1f),fontSize=26.sp,fontWeight=FontWeight.SemiBold,color=Ivory)
-                FocusTile(Modifier.size(42.dp).focusRequester(focus).semantics{contentDescription="Закрыть разделы"},shape=RoundedCornerShape(10.dp),color=Color.Transparent,onClick={cmd("menuclose","")}){Glyph("close",Quiet)}
+        Box(Modifier.fillMaxSize().drawBehind{drawRect(Color.Black.copy(alpha=.66f*progress.value))}.pointerInput(s.scope){detectTapGestures{currentCmd("menuclose","")}})
+        Column(Modifier.width(drawerWidth).fillMaxHeight().graphicsLayer{translationX=if(tv)0f else -(1f-progress.value)*size.width}.background(Ink).padding(horizontal=12.dp,vertical=16.dp)){
+            Row(Modifier.fillMaxWidth().padding(start=8.dp,bottom=16.dp),verticalAlignment=Alignment.CenterVertically){
+                LampMark(Modifier.size(40.dp));Spacer(Modifier.width(6.dp))
+                Text("Lampa",Modifier.weight(1f),fontSize=25.sp,fontWeight=FontWeight.Bold,color=Ivory,maxLines=1)
+                FocusTile(Modifier.size(44.dp).focusRequester(focus).semantics{contentDescription="Закрыть разделы"},shape=RoundedCornerShape(10.dp),color=Color.Transparent,onClick={cmd("menuclose","")}){Glyph("close",Quiet)}
             }
-            HorizontalDivider(color=Hairline.copy(alpha=.6f))
-            LazyColumn(Modifier.weight(1f).fillMaxWidth(),contentPadding=PaddingValues(vertical=8.dp),verticalArrangement=Arrangement.spacedBy(2.dp)){
-                items(s.actions.filterNot{it.kind=="settings"},key={it.id}){a->
-                    FocusTile(Modifier.fillMaxWidth().heightIn(min=if(tv)52.dp else 48.dp),shape=RoundedCornerShape(12.dp),color=if(a.selected)Raised else Color.Transparent,onClick={act(a.id,false)},onLong={act(a.id,true)}){
-                        Row(Modifier.fillMaxWidth().padding(horizontal=10.dp,vertical=10.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(14.dp)){
-                            ActionGlyph(a,if(a.selected)Accent else Quiet,Modifier.size(23.dp))
-                            Text(a.title,Modifier.weight(1f),color=Ivory,fontSize=if(tv)17.sp else 15.sp,maxLines=2,overflow=TextOverflow.Ellipsis)
+            HorizontalDivider(color=Hairline)
+            LazyColumn(Modifier.weight(1f).fillMaxWidth(),contentPadding=PaddingValues(vertical=12.dp),verticalArrangement=Arrangement.spacedBy(3.dp)){
+                groups.forEach{(group,entries)->
+                    item(key="drawer-heading-$group"){Text(when(group){0->"Моя коллекция";1->"Каталог";else->"Разделы"},Modifier.padding(start=12.dp,top=12.dp,bottom=6.dp),color=Quiet,fontSize=12.sp,fontWeight=FontWeight.Medium)}
+                    items(entries,key={it.id}){a->
+                        FocusTile(Modifier.fillMaxWidth().heightIn(min=if(tv)54.dp else 48.dp),shape=RoundedCornerShape(8.dp),color=if(a.selected)Raised else Color.Transparent,onClick={act(a.id,false)},onLong={act(a.id,true)}){
+                            Row(Modifier.fillMaxWidth().padding(horizontal=10.dp,vertical=10.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
+                                Box(Modifier.width(3.dp).height(24.dp).background(if(a.selected)Accent else Color.Transparent,RoundedCornerShape(2.dp)))
+                                ActionGlyph(a,if(a.selected)Ivory else Quiet,Modifier.size(23.dp))
+                                Text(a.title,Modifier.weight(1f),color=Ivory,fontSize=if(tv)17.sp else 15.sp,maxLines=2,overflow=TextOverflow.Ellipsis)
+                            }
                         }
                     }
                 }
             }
-
+            HorizontalDivider(color=Hairline)
+            FocusTile(Modifier.fillMaxWidth().heightIn(min=52.dp),color=Color.Transparent,onClick={cmd("menu_settings","")}){
+                Row(Modifier.fillMaxWidth().padding(horizontal=14.dp,vertical=12.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
+                    Glyph("settings",Quiet);Text("Настройки",color=Ivory,fontSize=15.sp)
+                }
+            }
         }
     }
 }
@@ -224,15 +234,13 @@ private fun navSelected(s:Screen,id:String)=(s.route=="home"&&id=="home")||(s.ro
             }
         }
     }
-    if(more) androidx.compose.ui.window.Dialog(onDismissRequest={more=false}) {
-        Surface(shape=RoundedCornerShape(25.dp),color=Panel,contentColor=Ivory,border=androidx.compose.foundation.BorderStroke(1.dp,Hairline)){
+    if(more&&interactive) CinemaSheet(dismiss={more=false}) {
             LazyColumn(Modifier.fillMaxWidth().heightIn(max=440.dp).padding(12.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
-                item{Text("Действия",Modifier.padding(12.dp),fontSize=22.sp,fontWeight=FontWeight.SemiBold,color=Ivory)}
+                item{CinemaHeading("Действия",modifier=Modifier.padding(12.dp))}
                 if(s.route=="home"||s.route=="catalog")item{FocusTile(Modifier.fillMaxWidth().heightIn(min=52.dp),shape=RoundedCornerShape(14.dp),color=Raised,onClick={more=false;cmd("refresh","")}){Row(Modifier.fillMaxWidth().padding(12.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){Glyph("sync",Accent);Text("Обновить каталог",color=Ivory,fontSize=16.sp)}}}
                 if(s.route=="home"||s.route=="catalog")item{FocusTile(Modifier.fillMaxWidth().heightIn(min=52.dp),shape=RoundedCornerShape(12.dp),color=Color.Transparent,onClick={more=false;cmd("settings","")}){Row(Modifier.fillMaxWidth().padding(12.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){Glyph("settings",Ivory);Text("Настройки",color=Ivory,fontSize=16.sp)}}}
                 items(overflow,key={it.id}){a->OptionRow(a,{id,longPress->more=false;act(id,longPress)},false)}
             }
-        }
     }
 }
 }

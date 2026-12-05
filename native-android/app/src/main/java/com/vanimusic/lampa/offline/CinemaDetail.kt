@@ -135,9 +135,9 @@ import javax.net.ssl.HttpsURLConnection
                     Row(Modifier.align(Alignment.BottomStart).fillMaxWidth(if(wide).74f else 1f).padding(horizontal=gutter,vertical=18.dp),verticalAlignment=Alignment.Bottom,horizontalArrangement=Arrangement.spacedBy(18.dp)){
                         if(wide&&prefs.poster&&s.poster.isNotBlank())Art(s.poster,Modifier.width(144.dp).aspectRatio(2f/3f).clip(RoundedCornerShape(12.dp)).border(1.dp,Ivory.copy(alpha=.12f),RoundedCornerShape(12.dp)))
                         Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(9.dp)){
-                            Text(s.title,color=Ivory,fontSize=if(wide)46.sp else 34.sp,fontWeight=FontWeight.SemiBold,lineHeight=if(wide)47.sp else 36.sp,maxLines=4,overflow=TextOverflow.Ellipsis,letterSpacing=(-1).sp)
+                            Text(s.title,color=Ivory,fontSize=if(wide)46.sp else 32.sp,fontWeight=FontWeight.Bold,lineHeight=if(wide)47.sp else 36.sp,maxLines=4,overflow=TextOverflow.Ellipsis,letterSpacing=(-1).sp)
                             Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(9.dp)){
-                                if(s.rating.isNotBlank())Surface(shape=RoundedCornerShape(7.dp),color=Accent){Text("★ "+s.rating,Modifier.padding(horizontal=8.dp,vertical=4.dp),color=Ink,fontSize=13.sp,fontWeight=FontWeight.Bold)}
+                                if(s.rating.isNotBlank())Text("★ "+s.rating,color=Accent,fontSize=15.sp,fontWeight=FontWeight.Bold)
                                 if(s.meta.isNotBlank())Text(s.meta,Modifier.weight(1f),color=Ivory.copy(alpha=.83f),fontSize=13.sp,lineHeight=19.sp,maxLines=3,overflow=TextOverflow.Ellipsis)
                             }
                             if(s.tagline.isNotBlank())Text(s.tagline,color=Quiet,fontSize=14.sp,lineHeight=20.sp,maxLines=2,overflow=TextOverflow.Ellipsis)
@@ -146,7 +146,7 @@ import javax.net.ssl.HttpsURLConnection
                 }
                 Column(Modifier.fillMaxWidth().padding(horizontal=gutter),verticalArrangement=Arrangement.spacedBy(10.dp)){
                     Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(10.dp)){
-                        if(primary!=null)FocusTile(Modifier.weight(1f).heightIn(min=54.dp),shape=RoundedCornerShape(9.dp),color=Ivory,onClick={act(primary.id,false)},onLong={act(primary.id,true)}){
+                        if(primary!=null)FocusTile(Modifier.weight(1f).heightIn(min=54.dp),shape=RoundedCornerShape(CinemaGeometry.control),color=Ivory,onClick={act(primary.id,false)},onLong={act(primary.id,true)}){
                             Row(Modifier.fillMaxWidth().padding(horizontal=12.dp,vertical=15.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.Center){
                                 Glyph("play",Ink,Modifier.size(22.dp));Spacer(Modifier.width(8.dp))
                                 Text(primary.title,color=Ink,fontWeight=FontWeight.Bold,fontSize=16.sp,maxLines=2,overflow=TextOverflow.Ellipsis)
@@ -160,19 +160,19 @@ import javax.net.ssl.HttpsURLConnection
                 }
                 if(quick.isNotEmpty()||other.isNotEmpty())Row(Modifier.fillMaxWidth().padding(horizontal=gutter,vertical=12.dp),horizontalArrangement=Arrangement.spacedBy(8.dp)){
                     quick.forEach{a->
-                        FocusTile(Modifier.weight(1f).height(52.dp).semantics{contentDescription=a.title},shape=RoundedCornerShape(15.dp),color=if(a.selected)Raised else Color.Transparent,onClick={act(a.id,false)},onLong={act(a.id,true)}){
+                        FocusTile(Modifier.weight(1f).heightIn(min=58.dp).semantics{contentDescription=a.title},shape=RoundedCornerShape(15.dp),color=if(a.selected)Raised else Color.Transparent,onClick={act(a.id,false)},onLong={act(a.id,true)}){
                             Column(Modifier.fillMaxWidth().padding(horizontal=3.dp,vertical=4.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(4.dp)){
                                 ActionGlyph(a,if(a.selected)Accent else Ivory,Modifier.size(23.dp))
                                 Text(when(a.kind){"bookmark"->"Список";"reaction"->"Оценка";"subscribe"->"Следить";"trailer"->"Трейлер";else->a.title},fontSize=11.sp,color=Quiet,maxLines=1,overflow=TextOverflow.Ellipsis)
                             }
                         }
                     }
-                    if(other.isNotEmpty())FocusTile(Modifier.weight(1f).height(52.dp).semantics{contentDescription="Другие действия"},shape=RoundedCornerShape(15.dp),color=Color.Transparent,onClick={if(other.size==1&&other[0].kind=="more")act(other[0].id,false) else moreActions=true}){
+                    if(other.isNotEmpty())FocusTile(Modifier.weight(1f).heightIn(min=58.dp).semantics{contentDescription="Другие действия"},shape=RoundedCornerShape(15.dp),color=Color.Transparent,onClick={if(other.size==1&&other[0].kind=="more")act(other[0].id,false) else moreActions=true}){
                         Column(Modifier.fillMaxWidth(),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(4.dp)){Glyph("more",Ivory);Text("Ещё",color=Quiet,fontSize=11.sp,maxLines=1)}
                     }
                 }
                 if(s.description.isNotBlank())Column(Modifier.padding(horizontal=gutter).then(if(LocalCinemaTv.current)Modifier else Modifier.animateContentSize(tween(280,easing=FastOutSlowInEasing))),verticalArrangement=Arrangement.spacedBy(7.dp)){
-                    Text("Описание",color=Ivory,fontSize=22.sp,fontWeight=FontWeight.SemiBold,letterSpacing=(-.4).sp)
+                    CinemaHeading("Описание")
                     Text(s.description,color=Quiet,fontSize=15.sp,lineHeight=23.sp,maxLines=if(expanded||wide)Int.MAX_VALUE else 4,overflow=TextOverflow.Ellipsis,onTextLayout={if(!expanded&&!wide)truncated=it.hasVisualOverflow})
                     if(!wide&&(truncated||expanded))FocusTile(Modifier.fillMaxWidth().heightIn(min=42.dp),shape=RoundedCornerShape(12.dp),color=Color.Transparent,onClick={expanded=!expanded}){Row(Modifier.fillMaxWidth().padding(12.dp),horizontalArrangement=Arrangement.Center,verticalAlignment=Alignment.CenterVertically){Text(if(expanded)"Свернуть" else "Подробнее",color=Ivory,fontSize=13.sp);Spacer(Modifier.width(7.dp));Glyph("next",Quiet,Modifier.size(14.dp))}}
                 }
@@ -194,15 +194,8 @@ import javax.net.ssl.HttpsURLConnection
     if(moreActions&&other.isNotEmpty())DetailMoreMenu(s.title,other,wide,{moreActions=false}){id,longPress->moreActions=false;act(id,longPress)}
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable private fun DetailMoreMenu(title:String,actions:List<Action>,wide:Boolean,dismiss:()->Unit,act:(String,Boolean)->Unit){
-    if(wide)androidx.compose.ui.window.Dialog(onDismissRequest=dismiss){
-        Surface(shape=RoundedCornerShape(20.dp),color=Panel,contentColor=Ivory,border=androidx.compose.foundation.BorderStroke(1.dp,Hairline)){
-            DetailMoreContent(title,actions,act,dismiss)
-        }
-    }else ModalBottomSheet(onDismissRequest=dismiss,containerColor=Panel,contentColor=Ivory,shape=RoundedCornerShape(topStart=24.dp,topEnd=24.dp),dragHandle={Box(Modifier.padding(top=12.dp,bottom=8.dp).size(36.dp,4.dp).clip(RoundedCornerShape(2.dp)).background(Quiet.copy(alpha=.4f)))}){
-        DetailMoreContent(title,actions,act,dismiss)
-    }
+    CinemaSheet(dismiss){DetailMoreContent(title,actions,act,dismiss)}
 }
 @Composable private fun DetailMoreContent(title:String,actions:List<Action>,act:(String,Boolean)->Unit,dismiss:()->Unit){
     val playback=actions.filter{it.kind in setOf("play","online","torrent","trailer","download")}

@@ -119,14 +119,9 @@ import javax.net.ssl.HttpsURLConnection
     val gutter=if(wide)36.dp else 20.dp
     LazyVerticalGrid(GridCells.Adaptive(if(wide)300.dp else 500.dp),Modifier.fillMaxSize(),contentPadding=PaddingValues(horizontal=gutter,vertical=12.dp),horizontalArrangement=Arrangement.spacedBy(12.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
         item(span={GridItemSpan(maxLineSpan)}){
-            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(Brush.linearGradient(listOf(Raised,Panel))).padding(20.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
-                Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(14.dp)){
-                    Box(Modifier.size(58.dp).clip(RoundedCornerShape(19.dp)).background(Ink.copy(alpha=.55f)),contentAlignment=Alignment.Center){Glyph("plugin",Accent,Modifier.size(32.dp))}
-                    Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(5.dp)){Text(if(s.customStore)s.title else "Ваши расширения",color=Ivory,fontSize=23.sp,fontWeight=FontWeight.SemiBold);Text(if(s.customStore)"Каталог · установлено: $count" else "Установлено: $count",color=Quiet,fontSize=14.sp)}
-                }
-                if(add!=null)FocusTile(Modifier.fillMaxWidth().heightIn(min=52.dp),shape=RoundedCornerShape(14.dp),color=Accent,onClick={act(add.id,false)}){
-                    Row(Modifier.fillMaxWidth().padding(14.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.Center){Text("+",color=Ink,fontSize=23.sp,fontWeight=FontWeight.Bold);Spacer(Modifier.width(8.dp));Text(add.title,color=Ink,fontSize=15.sp,fontWeight=FontWeight.Bold)}
-                }
+            Column(Modifier.fillMaxWidth().padding(vertical=12.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
+                CinemaHeading(if(s.customStore)s.title else "Расширения", "Установлено: $count")
+                if(add!=null)CinemaButton(add.title,"",Modifier.fillMaxWidth(),onClick={act(add.id,false)})
             }
         }
         item(span={GridItemSpan(maxLineSpan)}){
@@ -134,7 +129,7 @@ import javax.net.ssl.HttpsURLConnection
                 OutlinedTextField(filter,{filter=it.take(120)},Modifier.fillMaxWidth(),singleLine=true,placeholder={Text("Найти расширение",color=Quiet)},leadingIcon={Glyph("search",Quiet)},shape=RoundedCornerShape(15.dp),colors=OutlinedTextFieldDefaults.colors(focusedTextColor=Ivory,unfocusedTextColor=Ivory,focusedBorderColor=Accent,unfocusedBorderColor=Hairline,cursorColor=Accent))
                 Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
                     listOf(false to "Все",true to "Установленные").forEach{(selected,label)->
-                        FocusTile(Modifier.heightIn(min=42.dp),shape=RoundedCornerShape(22.dp),color=if(installedOnly==selected)Accent else Panel,onClick={installedOnly=selected}){Text(label,Modifier.padding(horizontal=15.dp,vertical=11.dp),color=if(installedOnly==selected)Ink else Ivory,fontSize=13.sp,fontWeight=FontWeight.Medium)}
+                        FocusTile(Modifier.heightIn(min=42.dp),shape=RoundedCornerShape(CinemaGeometry.control),color=if(installedOnly==selected)Ivory else Raised,onClick={installedOnly=selected}){Text(label,Modifier.padding(horizontal=15.dp,vertical=11.dp),color=if(installedOnly==selected)Ink else Ivory,fontSize=13.sp,fontWeight=FontWeight.Medium)}
                     }
                 }
             }
@@ -145,9 +140,9 @@ import javax.net.ssl.HttpsURLConnection
         groups.forEach{row->
             item(key="section-"+row.id,span={GridItemSpan(maxLineSpan)}){Text(row.title,Modifier.padding(top=14.dp,bottom=4.dp),color=Ivory,fontSize=21.sp,fontWeight=FontWeight.SemiBold,letterSpacing=(-.3).sp)}
             items(row.actions,key={row.id+"-"+it.id}){a->
-                FocusTile(Modifier.fillMaxWidth().heightIn(min=92.dp),shape=RoundedCornerShape(17.dp),color=Panel,onClick={act(a.id,false)}){
+                FocusTile(Modifier.fillMaxWidth().heightIn(min=92.dp),shape=RoundedCornerShape(CinemaGeometry.control),color=Color.Transparent,onClick={act(a.id,false)}){
                     Row(Modifier.fillMaxWidth().padding(14.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
-                        Box(Modifier.size(49.dp).clip(RoundedCornerShape(15.dp)).background(Raised),contentAlignment=Alignment.Center){ActionGlyph(a,if(a.selected)Accent else Quiet,Modifier.size(28.dp))}
+                        Box(Modifier.size(49.dp).clip(RoundedCornerShape(9.dp)).background(Raised),contentAlignment=Alignment.Center){ActionGlyph(a,if(a.selected)Accent else Quiet,Modifier.size(28.dp))}
                         Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(5.dp)){
                             Text(a.title,color=Ivory,fontSize=16.sp,fontWeight=FontWeight.SemiBold,maxLines=2,overflow=TextOverflow.Ellipsis)
                             if(a.value.isNotBlank())Text(a.value,color=if(a.selected)Accent else Quiet,fontSize=12.sp,lineHeight=17.sp,maxLines=2,overflow=TextOverflow.Ellipsis)
@@ -218,9 +213,10 @@ internal fun optionSubtitle(a:Action):String{
     var expanded by rememberSaveable(s.scope){mutableStateOf(false)}
     LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(horizontal=gutter,vertical=12.dp),verticalArrangement=Arrangement.spacedBy(3.dp)){
         if(s.settingsRoot){
+            item(key="settings-overview"){CinemaHeading("Настройки", "Управление приложением",Modifier.padding(horizontal=12.dp,vertical=10.dp))}
             val titles=listOf("Аккаунт","Интерфейс и воспроизведение","Источники","Прочее")
             groups.forEach{(group,entries)->
-                item(key="group-"+group){Text(titles.getOrElse(group){"Настройки"},Modifier.padding(top=18.dp,bottom=9.dp,start=10.dp),color=Quiet,fontSize=13.sp,fontWeight=FontWeight.Medium)}
+                item(key="group-"+group){Text(titles.getOrElse(group){"Настройки"},Modifier.padding(top=18.dp,bottom=9.dp,start=10.dp),color=Quiet,fontSize=13.sp,fontWeight=FontWeight.SemiBold)}
                 items(entries,key={it.id}){a->
                     SettingsGroupTile(a,wide,act)
                     HorizontalDivider(Modifier.padding(start=52.dp),color=Hairline.copy(alpha=.45f))
@@ -257,11 +253,11 @@ internal fun optionSubtitle(a:Action):String{
             }
             Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(4.dp)){
                 Text(a.title,color=Ivory,fontWeight=FontWeight.Medium,fontSize=15.sp,lineHeight=20.sp,maxLines=3,overflow=TextOverflow.Ellipsis)
-                if(a.value.isNotBlank()&&a.kind!="switch")Text(a.value,color=Quiet,fontSize=13.sp,lineHeight=18.sp)
+                if(a.value.isNotBlank()&&a.kind !in setOf("switch","toggle"))Text(a.value,color=Quiet,fontSize=13.sp,lineHeight=18.sp)
                 if(a.description.isNotBlank())Text(a.description,color=Quiet,fontSize=12.sp,lineHeight=17.sp,maxLines=3,overflow=TextOverflow.Ellipsis)
             }
-            if(a.kind=="switch"){
-                Switch(checked=a.selected,onCheckedChange=null,colors=SwitchDefaults.colors(checkedThumbColor=Ink,checkedTrackColor=Accent,uncheckedThumbColor=Quiet,uncheckedTrackColor=Raised,uncheckedBorderColor=Hairline))
+            if(a.kind=="switch"||a.kind=="toggle"){
+                Switch(checked=a.selected,onCheckedChange=null,colors=SwitchDefaults.colors(checkedThumbColor=Ink,checkedTrackColor=Ivory,uncheckedThumbColor=Quiet,uncheckedTrackColor=Raised,uncheckedBorderColor=Hairline))
             } else if(choice||a.kind=="checkbox"){
                 Box(Modifier.size(22.dp).clip(RoundedCornerShape(if(a.kind=="checkbox")6.dp else 11.dp)).background(if(a.selected)Ivory else Raised).border(1.dp,if(a.selected)Ivory else Hairline,RoundedCornerShape(if(a.kind=="checkbox")6.dp else 11.dp)),contentAlignment=Alignment.Center){
                     if(a.selected)Canvas(Modifier.size(14.dp)){drawLine(Ink,Offset(size.width*.15f,size.height*.52f),Offset(size.width*.42f,size.height*.79f),2.dp.toPx(),cap=StrokeCap.Round);drawLine(Ink,Offset(size.width*.42f,size.height*.79f),Offset(size.width*.86f,size.height*.23f),2.dp.toPx(),cap=StrokeCap.Round)}

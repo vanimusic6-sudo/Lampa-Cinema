@@ -117,7 +117,7 @@ import javax.net.ssl.HttpsURLConnection
     val nearEnd by remember(isGrid,gridState,listState){derivedStateOf{if(isGrid){val l=gridState.layoutInfo;l.totalItemsCount>0&&(l.visibleItemsInfo.maxOfOrNull{it.index}?:-1)>=l.totalItemsCount-12}else{val l=listState.layoutInfo;l.totalItemsCount>0&&(l.visibleItemsInfo.maxOfOrNull{it.index}?:-1)>=l.totalItemsCount-4}}}
     val interactive=LocalCinemaInteractive.current
     val home=s.route=="home"
-    val heroes=remember(s.rows.firstOrNull(),s.route){if(home)s.rows.firstOrNull()?.cards.orEmpty().filter{!it.disabled&&(it.backdrop.isNotBlank()||it.poster.isNotBlank())&&it.shape=="poster"}.distinctBy{it.title}.take(5) else emptyList()}
+    val heroes=remember(s.rows,s.route){if(home)s.rows.asSequence().flatMap{it.cards.asSequence()}.filter{!it.disabled&&(it.backdrop.isNotBlank()||it.poster.isNotBlank())&&it.shape=="poster"}.distinctBy{it.title}.take(5).toList() else emptyList()}
     val headerItems=(if(heroes.isNotEmpty())1 else 0)+(if(s.actions.isNotEmpty()&&s.rows.isNotEmpty())1 else 0)
     // Keep four rows beyond the visible rows. Quantize demand to pairs of rows
     // so a moving viewport does not issue a command for every pixel or frame.
@@ -176,14 +176,14 @@ import javax.net.ssl.HttpsURLConnection
             val f=films.getOrNull(page)?:return@HorizontalPager
             Box(Modifier.then(if(tv||!motion)Modifier else Modifier.graphicsLayer{
                 val distance=kotlin.math.abs((pager.currentPage-page)+pager.currentPageOffsetFraction).coerceIn(0f,1f)
-                scaleX=1f-.025f*distance;scaleY=scaleX;alpha=1f-.10f*distance
+                scaleX=1f-.018f*distance;scaleY=scaleX;alpha=1f-.08f*distance
             })){Featured(f,wide,{act(f.id,false)},{act(f.id,true)})}
         }
         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.Center,verticalAlignment=Alignment.CenterVertically){
             repeat(films.size){i->
                 val current=i==pager.currentPage
                 val width by animateFloatAsState(if(current)22f else 5f,animationSpec=tween(if(motion)150 else 0),label="pageIndicator")
-                Box(Modifier.padding(horizontal=3.dp).size(width.dp,5.dp).clip(RoundedCornerShape(5.dp)).background(if(current)Accent else Hairline))
+                Box(Modifier.padding(horizontal=3.dp).size(width.dp,3.dp).clip(RoundedCornerShape(3.dp)).background(if(current)Ivory else Hairline))
             }
         }
     }
@@ -191,7 +191,7 @@ import javax.net.ssl.HttpsURLConnection
 
 @Composable internal fun Featured(f:Film,wide:Boolean,onClick:()->Unit,onLong:()->Unit){
     BoxWithConstraints(Modifier.fillMaxWidth()){
-        val height=if(wide)360.dp else (maxWidth*1.28f).coerceIn(320.dp,500.dp)
+        val height=if(wide)360.dp else (maxWidth*1.20f).coerceIn(310.dp,460.dp)
         FocusTile(Modifier.fillMaxWidth(),shape=RoundedCornerShape(if(wide)14.dp else 12.dp),color=Panel,onClick=onClick,onLong=onLong){
             Box(Modifier.fillMaxWidth().heightIn(min=height)){
                 Art(if(wide)f.backdrop.ifBlank{f.poster} else f.poster.ifBlank{f.backdrop},Modifier.matchParentSize())
@@ -238,13 +238,13 @@ import javax.net.ssl.HttpsURLConnection
                         Art(f.poster,Modifier.fillMaxSize().padding(horizontal=16.dp,vertical=12.dp),ContentScale.Fit,true){Text(f.title,color=Ivory,fontSize=13.sp,fontWeight=FontWeight.SemiBold,textAlign=androidx.compose.ui.text.style.TextAlign.Center,maxLines=2,overflow=TextOverflow.Ellipsis)}
                     }
                 }else Art(f.poster,Modifier.fillMaxSize())
-                if(f.poster.isBlank()&&f.shape!="logo")Box(Modifier.fillMaxSize(),contentAlignment=Alignment.Center){Glyph(if(f.shape=="person")"account" else "trailer",Quiet.copy(alpha=.55f),Modifier.size(28.dp))}
+                if(f.poster.isBlank()&&f.shape!="logo")Box(Modifier.fillMaxSize().background(Panel),contentAlignment=Alignment.Center){Text(f.title,Modifier.padding(8.dp),fontSize=12.sp,color=Quiet,maxLines=3,overflow=TextOverflow.Ellipsis,textAlign=androidx.compose.ui.text.style.TextAlign.Center)}
                 if(f.disabled)Box(Modifier.fillMaxSize().background(Ink.copy(alpha=.65f)),contentAlignment=Alignment.Center){Text("Скоро",color=Ivory,fontSize=12.sp)}
                 if(f.rating.isNotBlank()&&!f.disabled)Surface(color=Ink.copy(alpha=.86f),shape=RoundedCornerShape(5.dp),modifier=Modifier.align(Alignment.TopStart).padding(5.dp)){
                     Text(f.rating,Modifier.padding(horizontal=7.dp,vertical=4.dp),fontSize=11.sp,fontWeight=FontWeight.SemiBold,color=Accent)
                 }
             }
-            Column(Modifier.padding(horizontal=4.dp)){
+            Column(Modifier.padding(horizontal=2.dp)){
                 Text(f.title,Modifier.heightIn(min=if(f.shape=="logo")20.dp else 32.dp),fontSize=13.sp,fontWeight=FontWeight.Medium,maxLines=2,overflow=TextOverflow.Ellipsis,lineHeight=16.sp)
                 if(f.shape!="logo"&&f.meta.isNotBlank())Text(f.meta,fontSize=11.sp,color=Quiet,maxLines=1,overflow=TextOverflow.Ellipsis,lineHeight=15.sp)
             }

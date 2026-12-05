@@ -127,7 +127,7 @@ import javax.net.ssl.HttpsURLConnection
 @Composable internal fun CinemaScreen(s:Screen,act:(String,Boolean)->Unit,cmd:(String,String)->Unit){
     val interactive=LocalCinemaInteractive.current
     val tv=LocalCinemaTv.current
-    val navigation=s.route in setOf("home","catalog","search")
+    val navigation=s.route in setOf("home","catalog","search")||(s.route=="settings"&&s.settingsRoot)
     BoxWithConstraints(Modifier.fillMaxSize().background(Ink).semantics{contentDescription="Cinema screen: "+s.route}){
         val layout=CinemaLayout.from(maxWidth.value,maxHeight.value,tv)
         val overlay=navigation&&!layout.wide&&s.route=="home"
@@ -143,8 +143,8 @@ import javax.net.ssl.HttpsURLConnection
                 }
                 if(overlay){
                     Box(Modifier.align(Alignment.TopCenter).fillMaxWidth()){
-                        Box(Modifier.fillMaxWidth().height((layout.headerHeight+42).dp).drawBehind{
-                            drawRect(Brush.verticalGradient(0f to Ink,.38f to Ink.copy(alpha=.9f),.72f to Ink.copy(alpha=.3f),1f to Color.Transparent))
+                        Box(Modifier.fillMaxWidth().height((layout.headerHeight+30).dp).drawBehind{
+                            drawRect(Brush.verticalGradient(0f to Ink,.50f to Ink.copy(alpha=.92f),1f to Color.Transparent))
                         })
                         Header(s,false,cmd,act)
                     }

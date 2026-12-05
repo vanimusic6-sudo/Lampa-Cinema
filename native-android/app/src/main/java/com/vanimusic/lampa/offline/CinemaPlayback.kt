@@ -150,6 +150,17 @@ internal fun clockTime(value:Double):String {
         val gutter=if(wide)32.dp else if(narrow)10.dp else 16.dp
         val buttonSize=if(wide&&!compact)56.dp else 44.dp
         val episodeButtons=offline&&s.extraActions.size>1&&maxWidth>=340.dp
+        val transport:@Composable ()->Unit={
+                    Row(Modifier,verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(if(wide&&!compact)18.dp else 6.dp)){
+                        if(episodeButtons)PlayerIcon("previous","Предыдущая серия",buttonSize,{cmd("offline_previous","");touch()},enabled=s.offlinePrevious)
+                        PlayerIcon(if(offline)"skip10back" else "rewind",if(offline)"Назад 10 секунд" else "Назад",buttonSize,{cmd("skipback","");touch()})
+                        FocusTile(Modifier.size(if(compact)52.dp else if(wide)72.dp else 60.dp).focusRequester(playFocus).semantics{contentDescription=if(s.paused)"Воспроизвести" else "Пауза"},shape=RoundedCornerShape(50),color=Ivory,onClick={cmd("playpause","");touch()}){
+                            if(s.paused)Glyph("play",Ink,Modifier.size(29.dp)) else Canvas(Modifier.size(24.dp)){val w=size.width*.25f;drawRoundRect(Ink,Offset(size.width*.13f,0f),Size(w,size.height),androidx.compose.ui.geometry.CornerRadius(2.dp.toPx()));drawRoundRect(Ink,Offset(size.width*.62f,0f),Size(w,size.height),androidx.compose.ui.geometry.CornerRadius(2.dp.toPx()))}
+                        }
+                        PlayerIcon(if(offline)"skip10forward" else "forward",if(offline)"Вперёд 10 секунд" else "Вперёд",buttonSize,{cmd("skipforward","");touch()})
+                        if(episodeButtons)PlayerIcon("episode_next","Следующая серия",buttonSize,{cmd("offline_next","");touch()},enabled=s.offlineNext)
+                    }
+        }
         Box(Modifier.fillMaxSize().clickable(interactionSource=remember{MutableInteractionSource()},indication=null){visible=if(s.paused||s.loading||s.notice.isNotBlank())true else !visible;interaction++})
         if(s.paused&&!s.loading&&s.notice.isBlank()&&s.description.isNotBlank()&&offline)Text(s.description,Modifier.align(Alignment.Center).padding(24.dp),color=Ivory,fontSize=14.sp,textAlign=androidx.compose.ui.text.style.TextAlign.Center)
         if(s.loading&&s.notice.isBlank())CircularProgressIndicator(Modifier.align(Alignment.Center).size(36.dp),color=Accent,strokeWidth=3.dp)
@@ -175,29 +186,22 @@ internal fun clockTime(value:Double):String {
                 PlayerIcon("settings","Настройки",buttonSize,{panel="settings";touch()})
             }
         }
+        if(!compact&&s.notice.isBlank()&&!s.loading)AnimatedVisibility(visible,modifier=Modifier.align(Alignment.Center),enter=fadeIn(tween(fadeDuration)),exit=fadeOut(tween(fadeDuration))){
+            Box(Modifier.background(Color.Black.copy(alpha=.22f),RoundedCornerShape(50)).padding(horizontal=12.dp,vertical=5.dp),contentAlignment=Alignment.Center){transport()}
+        }
+        // The compact layout keeps transport below the timeline to avoid covering the video.
         AnimatedVisibility(visible,modifier=Modifier.align(Alignment.BottomCenter),enter=fadeIn(tween(fadeDuration)),exit=fadeOut(tween(fadeDuration))){
             Column(Modifier.fillMaxWidth().background(Brush.verticalGradient(0f to Color.Transparent,.36f to Color.Black.copy(alpha=.45f),1f to Color.Black.copy(alpha=.94f))).padding(horizontal=gutter,vertical=if(compact)7.dp else if(wide)20.dp else 15.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
                 Slider(value=position.coerceIn(0f,maxDuration),onValueChange={scrub.drag(it.toDouble());position=scrub.position().toFloat();seeking=scrub.dragging();touch()},valueRange=0f..maxDuration,enabled=s.duration>0,onValueChangeFinished={val target=scrub.release(android.os.SystemClock.elapsedRealtime());seeking=false;if(target.isFinite()){cmd("seek",target.toString());seekTicket++};touch()},colors=SliderDefaults.colors(thumbColor=Ivory,activeTrackColor=Accent,inactiveTrackColor=Color.White.copy(alpha=.24f)))
                 Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){Text(clockTime(position.toDouble()),fontSize=12.sp,color=Ivory);Text(clockTime(s.duration),fontSize=12.sp,color=Quiet)}
-                Box(Modifier.fillMaxWidth().padding(top=if(compact)2.dp else if(wide)12.dp else 8.dp)){
-                    Row(Modifier.align(Alignment.Center),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(if(wide&&!compact)18.dp else 6.dp)){
-                        if(episodeButtons)PlayerIcon("previous","Предыдущая серия",buttonSize,{cmd("offline_previous","");touch()},enabled=s.offlinePrevious)
-                        PlayerIcon(if(offline)"skip10back" else "rewind",if(offline)"Назад 10 секунд" else "Назад",buttonSize,{cmd("skipback","");touch()})
-                        FocusTile(Modifier.size(if(compact)52.dp else if(wide)72.dp else 60.dp).focusRequester(playFocus).semantics{contentDescription=if(s.paused)"Воспроизвести" else "Пауза"},shape=RoundedCornerShape(50),color=Ivory,onClick={cmd("playpause","");touch()}){
-                            if(s.paused)Glyph("play",Ink,Modifier.size(29.dp)) else Canvas(Modifier.size(24.dp)){val w=size.width*.25f;drawRoundRect(Ink,Offset(size.width*.13f,0f),Size(w,size.height),androidx.compose.ui.geometry.CornerRadius(2.dp.toPx()));drawRoundRect(Ink,Offset(size.width*.62f,0f),Size(w,size.height),androidx.compose.ui.geometry.CornerRadius(2.dp.toPx()))}
-                        }
-                        PlayerIcon(if(offline)"skip10forward" else "forward",if(offline)"Вперёд 10 секунд" else "Вперёд",buttonSize,{cmd("skipforward","");touch()})
-                        if(episodeButtons)PlayerIcon("episode_next","Следующая серия",buttonSize,{cmd("offline_next","");touch()},enabled=s.offlineNext)
-                    }
-                }
+                if(compact||s.loading||s.notice.isNotBlank())Box(Modifier.fillMaxWidth(),contentAlignment=Alignment.Center){transport()}
                 if(offline&&s.extraActions.size>1)FocusTile(Modifier.align(Alignment.CenterHorizontally).heightIn(min=40.dp).padding(top=if(compact)0.dp else 4.dp),shape=RoundedCornerShape(12.dp),color=Color.Transparent,onClick={panel="queue";touch()}){
                     Row(Modifier.padding(horizontal=14.dp,vertical=8.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(7.dp)){Glyph("menu",Ivory,Modifier.size(18.dp));Text("Эпизоды",color=Ivory,fontSize=13.sp);Text(s.extraActions.size.toString(),color=Quiet,fontSize=12.sp)}
                 }
             }
         }
     }
-    if(panel.isNotEmpty())androidx.compose.ui.window.Dialog(onDismissRequest={panel=""}){
-        Surface(shape=RoundedCornerShape(22.dp),color=Panel,contentColor=Ivory,border=androidx.compose.foundation.BorderStroke(1.dp,Hairline)){
+    if(panel.isNotEmpty())CinemaSheet(dismiss={panel=""}){
             LazyColumn(Modifier.fillMaxWidth().heightIn(max=440.dp).padding(14.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
                 item{Row(Modifier.fillMaxWidth().padding(10.dp),verticalAlignment=Alignment.CenterVertically){Text(when(panel){"queue"->"Эпизоды";"speed"->"Скорость видео";else->"Воспроизведение"},Modifier.weight(1f),fontSize=21.sp,fontWeight=FontWeight.SemiBold);TextButton(onClick={panel=if(panel=="speed")"settings" else ""}){Text(if(panel=="speed")"Назад" else "Готово",color=Accent)}}}
                 when(panel){
@@ -211,7 +215,6 @@ internal fun clockTime(value:Double):String {
                     }
                 }
             }
-        }
     }
 }
 @Composable private fun PlayerIcon(glyph:String,label:String,size:androidx.compose.ui.unit.Dp,onClick:()->Unit,enabled:Boolean=true){
@@ -230,14 +233,14 @@ internal fun clockTime(value:Double):String {
 @Composable internal fun NativeInput(s:Screen,cmd:(String,String)->Unit){
     var value by remember(s.scope){mutableStateOf(s.query)}
     Column(Modifier.fillMaxSize().background(Ink).padding(24.dp),verticalArrangement=Arrangement.spacedBy(18.dp)){
-        Text(s.title.ifBlank{"Изменить значение"},fontSize=26.sp,fontWeight=FontWeight.SemiBold,color=Ivory)
+        CinemaHeading(s.title.ifBlank{"Изменить значение"})
         OutlinedTextField(value,{value=it.take(4096)},Modifier.fillMaxWidth(),singleLine=true,
             visualTransformation=if(s.secret)androidx.compose.ui.text.input.PasswordVisualTransformation() else androidx.compose.ui.text.input.VisualTransformation.None,
             keyboardOptions=androidx.compose.foundation.text.KeyboardOptions(keyboardType=if(s.secret)androidx.compose.ui.text.input.KeyboardType.Password else androidx.compose.ui.text.input.KeyboardType.Text),
             colors=OutlinedTextFieldDefaults.colors(focusedTextColor=Ivory,unfocusedTextColor=Ivory,focusedBorderColor=Accent,cursorColor=Accent),
             shape=RoundedCornerShape(16.dp))
         if(s.secret)Text("Введите новое значение. Текущее не отображается.",fontSize=13.sp,color=Quiet)
-        Button(onClick={cmd("inputSubmit",value)},modifier=Modifier.fillMaxWidth().heightIn(min=50.dp),enabled=!s.secret||value.isNotBlank()){Text("Сохранить",color=Ink)}
+        CinemaButton("Сохранить","check",Modifier.fillMaxWidth(),enabled=!s.secret||value.isNotBlank(),onClick={cmd("inputSubmit",value)})
         if(s.canLoadMore&&!s.secret)OutlinedButton(onClick={cmd("inputLinks","")},modifier=Modifier.fillMaxWidth()){Text("Сохранённые значения",color=Ivory)}
         TextButton(onClick={cmd("inputCancel","")}){Text("Отмена",color=Quiet)}
     }
@@ -248,7 +251,7 @@ internal fun clockTime(value:Double):String {
         LampMark(Modifier.size(90.dp))
         Text(s.notice.ifBlank{"Не удалось открыть раздел"},color=Ivory,fontSize=21.sp,textAlign=androidx.compose.ui.text.style.TextAlign.Center)
         Spacer(Modifier.height(20.dp))
-        Button(onClick={cmd("reload","")}){Text("Перезапустить",color=Ink)}
+        CinemaButton("Перезапустить","sync",onClick={cmd("reload","")})
         TextButton(onClick={cmd("back","")}){Text("Назад",color=Quiet)}
     }
 }

@@ -121,14 +121,17 @@ internal val Hairline = Color(0xff38332e)
 internal val LocalCinemaTv=staticCompositionLocalOf{false}
 internal object CinemaGeometry {
     val poster = 9.dp
-    val control = 12.dp
+    val control = 10.dp
+    val sheet = 20.dp
+    val posterGap = 8.dp
     val focus = 2.dp
 }
 internal val CinemaTypography = androidx.compose.material3.Typography(
     headlineLarge=androidx.compose.ui.text.TextStyle(fontSize=32.sp,lineHeight=36.sp,fontWeight=FontWeight.SemiBold,letterSpacing=(-.9).sp),
     titleLarge=androidx.compose.ui.text.TextStyle(fontSize=24.sp,lineHeight=29.sp,fontWeight=FontWeight.SemiBold,letterSpacing=(-.5).sp),
     titleMedium=androidx.compose.ui.text.TextStyle(fontSize=16.sp,lineHeight=22.sp,fontWeight=FontWeight.Medium),
-    bodyMedium=androidx.compose.ui.text.TextStyle(fontSize=14.sp,lineHeight=20.sp)
+    bodyMedium=androidx.compose.ui.text.TextStyle(fontSize=14.sp,lineHeight=20.sp),
+    labelLarge=androidx.compose.ui.text.TextStyle(fontSize=14.sp,lineHeight=18.sp,fontWeight=FontWeight.SemiBold)
 )
 internal val LocalCinemaInteractive=staticCompositionLocalOf{true}
 internal data class UiPrefs(val animation:Boolean=true,val advanced:Boolean=true,val size:String="normal",val poster:Boolean=true,val cover:Boolean=true,val reactions:Boolean=true)
