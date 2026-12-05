@@ -28,6 +28,8 @@ class Main{
 
     create(){
         this.html = Template.js('extensions')
+        if(this.params.store)this.html.setAttribute('data-cinema-store','true')
+        this.html.setAttribute('data-cinema-title',String(this.params.title|| (this.params.store?'Каталог расширений':Lang.translate('settings_main_plugins'))).slice(0,200))
 
         this.scroll = new Scroll({
             mask: true
@@ -94,53 +96,40 @@ class Main{
     }
 
     loadCustomStore(){
+        if(this.params.with_installed){
+            this.appendLine(Plugins.get().slice().reverse(),{title:Lang.translate('extensions_from_memory'),type:'installs',autocheck:true})
+            this.items[0].display()
+            this.add()
+        }
         this.appendLoader()
-
-        let net = new Reguest()
-
-        net.silent(this.params.store, (data)=>{
-            if(this.destroyed)return
+        this.html.setAttribute('data-cinema-loading','true')
+        const net=new Reguest()
+        this.storeNetwork=net
+        let settled=false
+        const finish=(data,failed)=>{
+            if(settled||this.destroyed)return
+            settled=true
+            clearTimeout(timer)
             this.loader.remove()
-
-            net = null
-
-            if(data.results && data.results.length){
-                if(this.params.with_installed){
-                    this.appendLine(Plugins.get().reverse(), {
-                        title: Lang.translate('extensions_from_memory'),
-                        type: 'installs',
-                        autocheck: true 
-                    })
-                }
-
-                data.results.forEach(a=>{
-                    this.appendLine(a.results, {
-                        title: a.title || Lang.translate('player_unknown'),
-                        type: 'extensions',
-                        hpu: a.hpu,
-                        noedit: true
-                    })
-                })
-
-                if(this.params.with_installed) this.add()
-
-                (window.CinemaNative?this.items:this.items.slice(0,3)).forEach(i=>i.display())
-
-                Layer.visible(this.html)
-
-                this.toggle()
-            }
-            else{
-                this.error()
-            }
-        },()=>{
-            if(this.destroyed)return
-            this.loader.remove()
-
-            net = null
-
-            this.error()
-        })
+            this.html.removeAttribute('data-cinema-loading')
+            const groups=Array.isArray(data&&data.results)?data.results:Array.isArray(data)?[{title:'Каталог',results:data}]:[]
+            let added=0
+            groups.forEach(group=>{
+                if(!group||!Array.isArray(group.results))return
+                const entries=group.results.filter(p=>p&&typeof p==='object'&&typeof(p.link||p.url)==='string'&&/^https?:\/\//i.test(p.link||p.url)).map(p=>({...p,link:p.link||p.url,descr:typeof p.descr==='string'?p.descr:''}))
+                const before=this.items.length
+                this.appendLine(entries,{title:group.title||Lang.translate('player_unknown'),type:'extensions',hpu:group.hpu,noedit:true})
+                if(this.items.length>before){this.items[this.items.length-1].display();added++}
+            })
+            if(!added)this.html.setAttribute('data-cinema-notice',failed?'Не удалось получить каталог магазина':'В магазине нет доступных расширений')
+            Layer.visible(this.html)
+            const name=Controller.enabled().name
+            if(name==='extensions'||name==='extensions_line')this.toggle()
+        }
+        const timer=setTimeout(()=>finish(null,true),12000)
+        this.timers.push(timer)
+        net.timeout(10000)
+        try{net.silent(this.params.store,data=>finish(data,false),()=>finish(null,true))}catch(e){finish(null,true)}
     }
 
     load(){
@@ -316,6 +305,7 @@ class Main{
 
     destroy(){
         this.destroyed=true
+        if(this.storeNetwork)this.storeNetwork.clear()
         this.timers.forEach(clearTimeout)
         this.timers=[]
         Arrays.destroy(this.items)

@@ -112,3 +112,57 @@ test('artwork bridge refuses non-TMDB URLs and disabled proxy',()=>{
  assert.equal(r.api.artStart('https://127.0.0.1/x.jpg'),null);
  assert.equal(r.api.artStart('https://image.tmdb.org/t/p/w342/test.jpg'),null);
 });
+
+test('unknown controller displays its own registered container and restores it on return',()=>{
+ const r=runtime({component:'main',controller:'plugin_panel'});
+ r.Lampa.Controller.cinemaRoot=()=>r.sibling;
+ let view=r.api.snapshot();
+ assert.equal(view.route,'surface');
+ assert.equal(r.sibling.classList.contains('cinema-local-surface'),true);
+ assert.equal(r.root.classList.contains('cinema-scope-hidden'),true);
+ r.Lampa.Controller.enabled=()=>({name:'content'});
+ view=r.api.snapshot();assert.equal(view.route,'home');
+ assert.equal(r.root.classList.contains('cinema-scope-hidden'),false);
+});
+test('invalid HTML lease cannot expose the entire document',()=>{
+ const r=runtime({component:'main'});
+ r.api.requestHtml(r.body);
+ assert.equal(r.api.snapshot().route,'home');
+});
+test('explicit HTML lease is released without replacing the underlying screen',()=>{
+ const r=runtime({component:'main'});
+ const release=r.api.requestHtml(r.sibling);
+ assert.equal(r.api.snapshot().route,'surface');
+ assert.equal(r.sibling.classList.contains('cinema-local-surface'),true);
+ release();assert.equal(r.api.snapshot().route,'home');
+});
+test('third party store has distinct metadata even while the catalog is loading',()=>{
+ const r=runtime({controller:'extensions'});
+ r.root.getAttribute=n=>({'data-cinema-loading':'true','data-cinema-store':'true','data-cinema-title':'My store'})[n]||null;
+ r.Lampa.Extensions={render:()=>r.root};
+ const view=r.api.snapshot();assert.equal(view.route,'extensions');assert.equal(view.customStore,true);assert.equal(view.title,'My store');assert.equal(view.loading,true);
+});
+test('plugin header widget opens only its original subtree and closes back to home',()=>{
+ const r=runtime({component:'main'});
+ r.sibling.textContent='Radio';
+ r.sibling.querySelector=s=>s.includes('__button')?{nodeType:1}:null;
+ r.document.querySelectorAll=s=>s.startsWith('.head__actions')?[r.sibling]:[];
+ const view=r.api.snapshot();assert.equal(view.headerActions.length,1);assert.equal(view.headerActions[0].kind,'plugin_widget');
+ assert.equal(r.api.activate(view.headerActions[0].id),true);
+ const widget=r.api.snapshot();assert.equal(widget.route,'surface');assert.equal(widget.widget,true);
+ assert.equal(r.root.classList.contains('cinema-scope-hidden'),true);
+ assert.equal(r.api.command('back',''),true);
+ assert.equal(r.api.snapshot().route,'home');
+});
+test('unknown catalog with canonical media data uses the native catalogue',()=>{
+ const r=runtime();
+ const film={...r.sibling,card_data:{id:7,title:'Movie',poster_path:'/test.jpg'},textContent:'Movie'};
+ r.root.querySelectorAll=s=>s==='.selector'||s==='.card.selector,.full-person,.full-episode'?[film]:[];
+ const view=r.api.snapshot();assert.equal(view.route,'catalog');assert.equal(view.rows[0].cards[0].title,'Movie');
+});
+test('unknown catalogue with external artwork is not silently flattened',()=>{
+ const r=runtime();
+ const film={...r.sibling,card_data:{id:7,title:'Movie',poster:'https://example.org/movie.jpg'},textContent:'Movie'};
+ r.root.querySelectorAll=s=>s==='.selector'||s==='.card.selector,.full-person,.full-episode'?[film]:[];
+ assert.equal(r.api.snapshot().route,'surface');
+});

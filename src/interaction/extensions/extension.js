@@ -29,7 +29,7 @@ class Extension extends Item {
 
         if(Plugins.loaded().indexOf(this.data.url || this.data.link) >= 0) this.html.querySelector('.extensions__item-included').classList.remove('hide')
 
-        this.html.addEventListener('hover:enter',this.menu.bind(this))
+        if(!this.menuBound){this.menuBound=true;this.html.addEventListener('hover:enter',this.menu.bind(this))}
     }
 
     menu(){

@@ -116,3 +116,6 @@ body .full-start__button.button--play:not(.hide){background:#efb96e!important;co
 body .offline-hero .offline-custom-actions > .full-start__button.offline-action-main:not(.hide) *,
 body .full-start__button.button--play:not(.hide) *{color:#171513!important}
 body .full-start-new__buttons .full-start__button:not(.hide):not(.offline-action-main):not(.button--play){color:#f4eee4}
+
+/* A complex header widget stays in its original DOM; only its own controls are visible. */
+body.cinema-scoped .cinema-local-surface.cinema-header-widget{position:fixed!important;top:1em!important;left:1em!important;right:1em!important;width:auto!important;max-width:calc(100% - 2em)!important;height:auto!important;min-height:3em;z-index:100!important;background:var(--cin-raised);border-radius:1em;padding:.75em;pointer-events:auto!important}

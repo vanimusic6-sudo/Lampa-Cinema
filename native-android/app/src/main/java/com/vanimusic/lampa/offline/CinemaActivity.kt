@@ -272,6 +272,7 @@ class CinemaActivity : MainActivity() {
     @Deprecated("Existing Lampa back-stack integration")
     override fun onBackPressed() {
         if(screen.route=="input"){command("inputCancel","");return}
+        if(screen.route=="surface"&&screen.widget){command("back","");return}
         if(screen.scope=="language")return
         generation++;forceFrame=true;queryPending=null
         super.onBackPressed()
@@ -318,7 +319,7 @@ private data class Screen(
     val ready:Boolean=false,val route:String="pending",val title:String="Lampa",
     val rows:List<Rail> = emptyList(),val actions:List<Action> = emptyList(),
     val description:String="",val poster:String="",val backdrop:String="",val meta:String="",val notice:String="",
-    val position:Double=0.0,val duration:Double=0.0,val paused:Boolean=true,val scope:String="",val query:String="",val headerActions:List<Action> = emptyList(),val canLoadMore:Boolean=false,val secret:Boolean=false,val loading:Boolean=false,val pageError:Boolean=false,val extraActions:List<Action> = emptyList(),val rating:String="",val tagline:String="",val settingsRoot:Boolean=false,val offline:Boolean=false,val pageRevision:Int=0
+    val position:Double=0.0,val duration:Double=0.0,val paused:Boolean=true,val scope:String="",val query:String="",val headerActions:List<Action> = emptyList(),val canLoadMore:Boolean=false,val secret:Boolean=false,val loading:Boolean=false,val pageError:Boolean=false,val extraActions:List<Action> = emptyList(),val rating:String="",val tagline:String="",val settingsRoot:Boolean=false,val offline:Boolean=false,val pageRevision:Int=0,val customStore:Boolean=false,val widget:Boolean=false
 )
 private val token = Regex("[0-9]{1,14}")
 private val artRule = Regex("https://image\\.tmdb\\.org/t/p/w(342|780)/[A-Za-z0-9_-]+\\.(jpg|jpeg|png|webp)", RegexOption.IGNORE_CASE)
@@ -341,7 +342,7 @@ private fun parseScreen(raw:String?):Screen {
             }.distinctBy { it.id },parseActions(r.optJSONArray("actions")))
     }.distinctBy { it.id }
     return Screen(o.optBoolean("ready"),route,o.optString("title").take(400),rows,parseActions(o.optJSONArray("actions")),
-        o.optString("description").take(4000),art(o.optString("poster")),art(o.optString("backdrop")),o.optString("meta").take(300),o.optString("notice").take(300),o.optDouble("position",0.0).takeIf{it.isFinite()}?:0.0,o.optDouble("duration",0.0).takeIf{it.isFinite()}?:0.0,o.optBoolean("paused",true),o.optString("scope").take(128),o.optString("query").take(if(route=="input")4096 else 256),parseActions(o.optJSONArray("headerActions")),o.optBoolean("canLoadMore"),o.optBoolean("secret"),o.optBoolean("loading"),o.optBoolean("pageError"),parseActions(o.optJSONArray("extraActions")),o.optString("rating").take(8),o.optString("tagline").take(250),o.optBoolean("settingsRoot"),o.optBoolean("offline"),o.optInt("pageRevision"))
+        o.optString("description").take(4000),art(o.optString("poster")),art(o.optString("backdrop")),o.optString("meta").take(300),o.optString("notice").take(300),o.optDouble("position",0.0).takeIf{it.isFinite()}?:0.0,o.optDouble("duration",0.0).takeIf{it.isFinite()}?:0.0,o.optBoolean("paused",true),o.optString("scope").take(128),o.optString("query").take(if(route=="input")4096 else 256),parseActions(o.optJSONArray("headerActions")),o.optBoolean("canLoadMore"),o.optBoolean("secret"),o.optBoolean("loading"),o.optBoolean("pageError"),parseActions(o.optJSONArray("extraActions")),o.optString("rating").take(8),o.optString("tagline").take(250),o.optBoolean("settingsRoot"),o.optBoolean("offline"),o.optInt("pageRevision"),o.optBoolean("customStore"),o.optBoolean("widget"))
 }
 
 private object Artwork {
@@ -421,6 +422,7 @@ private fun actionIcon(a:Action):String{
     val value=(a.kind+" "+a.title).lowercase()
     return when{
         a.kind in setOf("play","online")->"play"
+        a.kind in setOf("plugin_header","plugin_widget")->"plugin"
         a.kind in setOf("bookmark","download","trailer","more","reaction","subscribe")->a.kind
         value.contains("sync")||value.contains("синхрон")->"sync"
         value.contains("account")||value.contains("аккаунт")||value.contains("профил")->"account"
@@ -608,6 +610,9 @@ private fun actionIcon(a:Action):String{
 @Composable private fun Header(s:Screen,wide:Boolean,cmd:(String,String)->Unit,act:(String,Boolean)->Unit){
     var more by remember{mutableStateOf(false)}
     val focus=remember{FocusRequester()}
+    val plugins=s.headerActions.filter{it.kind!="notification"}
+    val direct=if(wide)plugins.take(3) else if(plugins.size==1)plugins else emptyList()
+    val overflow=plugins.filter{p->direct.none{it.id==p.id}}
     LaunchedEffect(s.route,wide){if(wide)runCatching{focus.requestFocus()}}
     Row(Modifier.fillMaxWidth().padding(horizontal=if(wide)28.dp else 16.dp,vertical=10.dp),
         verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
@@ -625,7 +630,8 @@ private fun actionIcon(a:Action):String{
             } else Text(s.title.ifBlank{"Lampa"},fontSize=if(wide)27.sp else 23.sp,fontWeight=FontWeight.SemiBold,color=Ivory,maxLines=2,overflow=TextOverflow.Ellipsis,lineHeight=27.sp,letterSpacing=(-.5).sp)
         }
         s.headerActions.firstOrNull{it.kind=="notification"}?.let{a->FocusTile(Modifier.size(44.dp).semantics{contentDescription=a.title},shape=RoundedCornerShape(22.dp),color=Color.Transparent,onClick={act(a.id,false)}){Box(Modifier.fillMaxSize(),contentAlignment=Alignment.Center){Glyph("subscribe",Quiet)}}}
-        if(s.headerActions.any{it.kind!="notification"})FocusTile(Modifier.size(44.dp).semantics{contentDescription="Дополнительно"},shape=RoundedCornerShape(22.dp),color=Panel.copy(alpha=.72f),onClick={more=true}){
+        direct.forEach{a->FocusTile(Modifier.size(if(wide)48.dp else 38.dp).semantics{contentDescription=a.title},shape=RoundedCornerShape(20.dp),color=Panel.copy(alpha=.72f),onClick={act(a.id,false)},onLong={act(a.id,true)}){Box(Modifier.fillMaxSize(),contentAlignment=Alignment.Center){Glyph(actionIcon(a),Ivory,Modifier.size(22.dp))}}}
+        if(overflow.isNotEmpty())FocusTile(Modifier.size(44.dp).semantics{contentDescription="Дополнительно"},shape=RoundedCornerShape(22.dp),color=Panel.copy(alpha=.72f),onClick={more=true}){
             Box(Modifier.fillMaxSize(),contentAlignment=Alignment.Center){Glyph("more",Accent)}
         }
         if(s.route=="home"){
@@ -638,7 +644,7 @@ private fun actionIcon(a:Action):String{
         Surface(shape=RoundedCornerShape(25.dp),color=Panel,contentColor=Ivory,border=androidx.compose.foundation.BorderStroke(1.dp,Hairline)){
             LazyColumn(Modifier.fillMaxWidth().heightIn(max=440.dp).padding(12.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
                 item{Text("Действия",Modifier.padding(12.dp),fontSize=22.sp,fontWeight=FontWeight.SemiBold,color=Ivory)}
-                items(s.headerActions.filter{it.kind!="notification"},key={it.id}){a->OptionRow(a,{id,longPress->more=false;act(id,longPress)},false)}
+                items(overflow,key={it.id}){a->OptionRow(a,{id,longPress->more=false;act(id,longPress)},false)}
             }
         }
     }
@@ -857,7 +863,7 @@ private fun actionIcon(a:Action):String{
             Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(Brush.linearGradient(listOf(Raised,Panel))).padding(20.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
                 Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(14.dp)){
                     Box(Modifier.size(58.dp).clip(RoundedCornerShape(19.dp)).background(Ink.copy(alpha=.55f)),contentAlignment=Alignment.Center){Glyph("plugin",Accent,Modifier.size(32.dp))}
-                    Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(5.dp)){Text("Ваши расширения",color=Ivory,fontSize=23.sp,fontWeight=FontWeight.SemiBold);Text("Установлено: $count",color=Quiet,fontSize=14.sp)}
+                    Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(5.dp)){Text(if(s.customStore)s.title else "Ваши расширения",color=Ivory,fontSize=23.sp,fontWeight=FontWeight.SemiBold);Text(if(s.customStore)"Каталог · установлено: $count" else "Установлено: $count",color=Quiet,fontSize=14.sp)}
                 }
                 if(add!=null)FocusTile(Modifier.fillMaxWidth().heightIn(min=52.dp),shape=RoundedCornerShape(14.dp),color=Accent,onClick={act(add.id,false)}){
                     Row(Modifier.fillMaxWidth().padding(14.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.Center){Text("+",color=Ink,fontSize=23.sp,fontWeight=FontWeight.Bold);Spacer(Modifier.width(8.dp));Text(add.title,color=Ink,fontSize=15.sp,fontWeight=FontWeight.Bold)}

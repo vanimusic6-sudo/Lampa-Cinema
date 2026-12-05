@@ -405,6 +405,8 @@ function focus(target){
     select_active = target
 }
 
+const cinemaRoots=new WeakMap()
+function cinemaRoot(){return active&&cinemaRoots.get(active)||null}
 function collectionSet(html, append = false, visible_only = false){
     html   = html instanceof jQuery ? html[0] : html
     append = append instanceof jQuery ? append[0] : append
@@ -418,6 +420,7 @@ function collectionSet(html, append = false, visible_only = false){
     }
 
     if(collection.length || active.invisible){
+        if(active&&html&&html.nodeType===1)cinemaRoots.set(active,html)
         clearSelects()
 
         Navigator.setCollection(collection)
@@ -538,6 +541,7 @@ export default {
     back,
     focus,
     collectionSet,
+    cinemaRoot,
     collectionFocus,
     collectionAppend,
     enable,

@@ -13,6 +13,7 @@ function Main(){
      */
     this.create = ()=>{
         comp = Template.get('settings_main')
+        comp.find('.settings-folder').attr('data-cin-builtin','true')
 
         if(!window.lampa_settings.account_use) comp.find('[data-component="account"]').remove()
         if(!window.lampa_settings.plugins_use) comp.find('[data-component="plugins"]').remove()
@@ -61,7 +62,10 @@ function Main(){
             last = event.currentTarget
 
             Navigator.focused(event.currentTarget)
-        }).not('[data-static]').unbind('hover:enter').on('hover:enter',(event)=>{
+        }).filter(function(){
+            const id=$(this).attr('data-component')
+            return !$(this).is('[data-static]')&&(Object.prototype.hasOwnProperty.call(components,id)||$(this).is('[data-cin-builtin]'))
+        }).unbind('hover:enter').on('hover:enter',(event)=>{
             this.render().detach()
 
             this.onCreate($(event.currentTarget).attr('data-component'))

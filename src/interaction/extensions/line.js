@@ -81,7 +81,7 @@ class Line{
 
         item.create()
         if(window.CinemaNative){
-            item.update()
+            if(typeof item.update==='function')try{item.update()}catch(e){}
             item.render().cinemaExtension=item
         }
 
