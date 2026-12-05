@@ -261,3 +261,10 @@ test('built-in settings icons are local and toggle state is read from the canoni
  row.getAttribute=n=>({'data-cin-builtin':'true','data-component':'interface'})[n]||null;row.matches=s=>s.includes('.settings-folder');
  frame=r.api.snapshot();assert.equal(frame.actions[0].glyph,'display');assert.equal(frame.actions[0].icon,'');
 });
+
+
+test('look-ahead is limited to the main catalogue and valid row targets',()=>{
+ const r=runtime({component:'main'});const calls=[];r.current.activity.component={cinemaPage:(...args)=>{calls.push(args);return true}};
+ assert.equal(r.api.command('nextpage','8'),true);assert.equal(calls[0][1],8);
+ assert.equal(r.api.command('nextpage','401'),false);assert.equal(r.api.command('nextpage','1e2'),false);r.current.component='category';assert.equal(r.api.command('nextpage','8'),false);assert.equal(r.api.command('nextpage',''),true);assert.equal(calls.length,2);
+});

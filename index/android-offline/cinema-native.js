@@ -522,7 +522,9 @@ function command(name,value){
  if(normal.indexOf(c.ctl)<0)return false;
  if(name==='nextpage'){
   if(!c.a||!c.root)return false;
-  var comp=paging(c);return !!(comp&&comp.cinemaPage(true));
+  var comp=paging(c);if(!comp)return false;
+  if(value){if(c.a.component!=='main'||!/^[1-9][0-9]{0,2}$/.test(value)||Number(value)>400)return false;return !!comp.cinemaPage(true,Number(value));}
+  return !!comp.cinemaPage(true);
  }
  if(name==='refresh'){if(c.a&&c.a.activity&&typeof c.a.activity.refresh==='function'){c.a.activity.refresh();return true;}return false;}
  if(name==='menu'){Lampa.Menu.toggle();return true;}

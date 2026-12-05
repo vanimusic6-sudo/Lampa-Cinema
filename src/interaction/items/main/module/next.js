@@ -4,9 +4,16 @@ export default{
         this.cinemaRevision=0
         this.cinemaEnded=false
         this.cinemaPageError=false
-        this.cinemaPage=(request=false)=>{
+        this.cinemaPage=(request=false,target=0)=>{
             const more=!!(!this.destroyed&&(this.loaded.length||!this.cinemaEnded)&&(this.items.length||this.cinemaPageError))
             if(!request)return {more,loading:!!this.next_wait,error:!!this.cinemaPageError,revision:this.cinemaRevision}
+            if(target>0){
+                if(!more||!this.cinemaInitialRows||this.cinemaPageError||!this.activity.is_started||!Number.isInteger(target))return false
+                // A viewport can demand only a small look-ahead, never an entire catalogue.
+                this.cinemaInitialRows=Math.min(400,Math.max(this.cinemaInitialRows,Math.min(target,this.items.length+8)))
+                this.emit('cinemaFill')
+                return true
+            }
             if(!more||this.next_wait||this.loaded.length&&this.cinemaDrainTimer||(!window.CinemaNative&&Date.now()-this.builded_time<1000))return false
             if(this.loaded.length){this.emit('pushLoaded');this.cinemaRevision++;return true}
             this.emit('loadNext');return true
@@ -22,10 +29,10 @@ export default{
 
     },
 
-    // Warm the first viewport with actual rows as soon as the provider returns.
-    // The same next_wait gate handles both startup and later scroll demand.
+    // Fill the current viewport's moving look-ahead window one real row at a time.
+    // No request loop or timer: each completed row advances the same bounded pipeline.
     onCinemaFill: function(){
-        if(this.cinemaInitialRows&&!this.destroyed&&this.activity.is_started&&!this.next_wait&&!this.loaded.length&&!this.cinemaEnded&&!this.cinemaPageError&&this.items.length>0&&this.items.length<this.cinemaInitialRows)this.emit('loadNext')
+        if(this.cinemaInitialRows&&!this.destroyed&&this.activity.is_started&&!document.hidden&&!this.next_wait&&!this.loaded.length&&!this.cinemaEnded&&!this.cinemaPageError&&this.items.length>0&&this.items.length<this.cinemaInitialRows)this.emit('loadNext')
     },
     onStart: function(){
         if(this.cinemaInitialRows)Promise.resolve().then(()=>{if(!this.destroyed)this.emit('cinemaFill')})

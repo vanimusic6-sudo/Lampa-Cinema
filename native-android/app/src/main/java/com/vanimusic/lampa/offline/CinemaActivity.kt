@@ -124,7 +124,8 @@ class CinemaActivity : MainActivity() {
     private var forceFrame = true
     private var queryPending: Pair<String,String>? = null
     private var pageInFlight=false
-    private var pagePending: Pair<String,Int>? = null
+    private data class PageDemand(val scope:String,val revision:Int,val target:Int=0)
+    private var pagePending: PageDemand? = null
     private var lastGoodFrame = android.os.SystemClock.elapsedRealtime()
 
     override fun installContent(root: FrameLayout, view: WebView) {
@@ -286,9 +287,12 @@ class CinemaActivity : MainActivity() {
         val view=web?:return
         if(!trustedOrigin()||busy||inFlight||pageInFlight)return
         pagePending=null
-        if(screen.route !in setOf("home","catalog")||request.first!=screen.scope||request.second!=screen.pageRevision||!screen.canLoadMore||screen.loading)return
+        if(screen.route !in setOf("home","catalog")||request.scope!=screen.scope||!screen.canLoadMore)return
+        if(request.target==0&&(request.revision!=screen.pageRevision||screen.loading))return
+        if(request.target>0&&(screen.route!="home"||screen.pageError||screen.rows.size>=request.target))return
         pageInFlight=true
-        view.evaluateJavascript("window.CinemaNative && window.CinemaNative.command(\"nextpage\",\"\")"){
+        val value=if(request.target>0)request.target.toString() else ""
+        view.evaluateJavascript("window.CinemaNative && window.CinemaNative.command(\"nextpage\","+JSONObject.quote(value)+")"){
             pageInFlight=false
             if(view===web&&!isFinishing){forceFrame=true;poll()}
         }
@@ -298,7 +302,14 @@ class CinemaActivity : MainActivity() {
         if (name !in setOf("home","menu","search","settings","query","back","playpause","skipback","skipforward","seek","playeroptions","nextpage","inputSubmit","inputCancel","inputLinks","reload","refresh","menuclose","menu_settings") || value.length > (if(name=="inputSubmit")4096 else 256)) return
         if(name=="reload"){if(trustedOrigin()){generation++;forceFrame=true;queryPending=null;lastGoodFrame=android.os.SystemClock.elapsedRealtime();screen=Screen();Artwork.clearSession();web?.reload()};return}
         if(name=="nextpage"){
-            if(screen.route in setOf("home","catalog")&&screen.canLoadMore&&!screen.loading&&!pageInFlight){pagePending=screen.scope to screen.pageRevision;flushPage()}
+            val target=value.toIntOrNull()?.takeIf{it in 1..400}?:0
+            if(value.isNotEmpty()&&target==0)return
+            if(screen.route in setOf("home","catalog")&&screen.canLoadMore){
+                if(target>0&&screen.route=="home"&&!screen.pageError){
+                    val previous=pagePending?.takeIf{it.scope==screen.scope}?.target?:0
+                    pagePending=PageDemand(screen.scope,screen.pageRevision,maxOf(previous,target));flushPage()
+                }else if(target==0&&!screen.loading&&!pageInFlight){pagePending=PageDemand(screen.scope,screen.pageRevision);flushPage()}
+            }
             return
         }
         pagePending=null
@@ -686,7 +697,7 @@ private fun actionIcon(a:Action):String{
                             "search"->SearchPage(s,wide,act,cmd)
                             "detail"->DetailPage(s,wide,act,{cmd("back","")})
                             "pending"->PendingPage(s,cmd)
-                            else->Catalogue(s,wide,act,{cmd("nextpage","")},openMenu={cmd("menu","")},reload={cmd("refresh","")})
+                            else->Catalogue(s,wide,act,{cmd("nextpage","")},prefetch={cmd("nextpage",it.toString())},openMenu={cmd("menu","")},reload={cmd("refresh","")})
                         }
                     }
                     if(!wide&&nav)BottomNavigation(s,controls,cmd)
@@ -694,7 +705,7 @@ private fun actionIcon(a:Action):String{
             }else{
                 // Native mobile catalogue scrolls behind the translucent chrome.
                 Box(Modifier.weight(1f).fillMaxHeight()){
-                    Catalogue(s,false,act,{cmd("nextpage","")},topInset=72.dp,bottomInset=86.dp,openMenu={cmd("menu","")},reload={cmd("refresh","")})
+                    Catalogue(s,false,act,{cmd("nextpage","")},prefetch={cmd("nextpage",it.toString())},topInset=72.dp,bottomInset=86.dp,openMenu={cmd("menu","")},reload={cmd("refresh","")})
                     Box(Modifier.align(Alignment.TopCenter).fillMaxWidth()){
                         Box(Modifier.fillMaxWidth().height(116.dp).drawBehind{drawRect(Brush.verticalGradient(0f to Ink,.28f to Ink.copy(alpha=.91f),.55f to Ink.copy(alpha=.48f),.80f to Ink.copy(alpha=.10f),1f to Color.Transparent))})
                         Header(s,false,cmd,act)
@@ -805,17 +816,28 @@ private fun actionIcon(a:Action):String{
     }
 }
 
-@Composable private fun Catalogue(s:Screen,wide:Boolean,act:(String,Boolean)->Unit,nextPage:()->Unit,topInset:androidx.compose.ui.unit.Dp=0.dp,bottomInset:androidx.compose.ui.unit.Dp=22.dp,openMenu:()->Unit,reload:()->Unit){
+@Composable private fun Catalogue(s:Screen,wide:Boolean,act:(String,Boolean)->Unit,nextPage:()->Unit,prefetch:(Int)->Unit,topInset:androidx.compose.ui.unit.Dp=0.dp,bottomInset:androidx.compose.ui.unit.Dp=22.dp,openMenu:()->Unit,reload:()->Unit){
     val gridState=rememberLazyGridState()
     val listState=rememberLazyListState()
     val isGrid=s.route=="catalog"&&s.rows.size==1&&s.rows.first().cards.isNotEmpty()&&s.rows.first().title.isBlank()
     val nearEnd by remember(isGrid,gridState,listState){derivedStateOf{if(isGrid){val l=gridState.layoutInfo;l.totalItemsCount>0&&(l.visibleItemsInfo.maxOfOrNull{it.index}?:-1)>=l.totalItemsCount-12}else{val l=listState.layoutInfo;l.totalItemsCount>0&&(l.visibleItemsInfo.maxOfOrNull{it.index}?:-1)>=l.totalItemsCount-4}}}
-    // Demand comes from the visible viewport; the activity serializes it with bridge frames.
     val interactive=LocalCinemaInteractive.current
-    LaunchedEffect(interactive,nearEnd,s.pageRevision,s.canLoadMore,s.loading,s.pageError){
-        if(interactive&&nearEnd&&s.canLoadMore&&!s.loading&&!s.pageError)nextPage()
+    val home=s.route=="home"
+    val heroes=remember(s.rows.firstOrNull(),s.route){if(home)s.rows.firstOrNull()?.cards.orEmpty().filter{it.backdrop.isNotEmpty()&&it.shape=="poster"}.distinctBy{it.title}.take(5) else emptyList()}
+    val headerItems=(if(heroes.isNotEmpty())1 else 0)+(if(s.actions.isNotEmpty()&&s.rows.isNotEmpty())1 else 0)
+    // Keep four rows beyond the visible rows. Quantize demand to pairs of rows
+    // so a moving viewport does not issue a command for every pixel or frame.
+    val target by remember(listState,headerItems,s.rows.size){derivedStateOf{
+        val lastVisible=(listState.layoutInfo.visibleItemsInfo.maxOfOrNull{it.index}?:-1)-headerItems
+        val visibleRows=(lastVisible+1).coerceIn(0,s.rows.size)
+        ((visibleRows+5)/2*2).coerceIn(4,400)
+    }}
+    LaunchedEffect(interactive,home,target,s.canLoadMore,s.pageError,s.scope){
+        if(interactive&&home&&s.canLoadMore&&!s.pageError&&target>s.rows.size)prefetch(target)
     }
-    val heroes=remember(s.rows.firstOrNull(),s.route){if(s.route=="home")s.rows.firstOrNull()?.cards.orEmpty().filter{it.backdrop.isNotEmpty()&&it.shape=="poster"}.distinctBy{it.title}.take(5) else emptyList()}
+    LaunchedEffect(interactive,home,nearEnd,s.pageRevision,s.canLoadMore,s.loading,s.pageError){
+        if(interactive&&!home&&nearEnd&&s.canLoadMore&&!s.loading&&!s.pageError)nextPage()
+    }
     if(isGrid){
         val rail=s.rows.first()
         LazyVerticalGrid(columns=GridCells.Adaptive(if(wide)150.dp else 103.dp),state=gridState,modifier=Modifier.fillMaxSize(),contentPadding=PaddingValues(start=if(wide)26.dp else 16.dp,end=if(wide)26.dp else 16.dp,top=topInset+12.dp,bottom=bottomInset),horizontalArrangement=Arrangement.spacedBy(12.dp),verticalArrangement=Arrangement.spacedBy(16.dp)){

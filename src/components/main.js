@@ -18,6 +18,10 @@ function component(object){
     let comp = Utils.createInstance(Main, object)
     let next = null
 
+    function resumePrefetch(){
+        if(!document.hidden&&!comp.destroyed&&comp.cinemaInitialRows)comp.emit('cinemaFill')
+    }
+
     function reconnect(){
         const controller = Controller.enabled().name
         if(!Offline.active() && Activity.active() === object && ['content', 'items_line'].indexOf(controller) >= 0){
@@ -38,7 +42,10 @@ function component(object){
 
             if(typeof nextCall == 'function'){
                 next = nextCall
-                if(window.CinemaNative&&!Offline.active())this.cinemaInitialRows=6
+                if(window.CinemaNative&&!Offline.active()){
+                    this.cinemaInitialRows=4
+                    document.addEventListener('visibilitychange',resumePrefetch)
+                }
             }else this.cinemaEnded=true
         },
         onNext: function(resolve, reject){
@@ -49,6 +56,7 @@ function component(object){
         },
         onDestroy: function(){
             window.removeEventListener('online', reconnect)
+            document.removeEventListener('visibilitychange',resumePrefetch)
             if(next&&typeof next.cancel==='function')next.cancel()
         },
         onInstance: function(item, data){

@@ -87,7 +87,7 @@ test('three failed row requests stop a provider instead of scanning the whole ca
 
 
 test('native startup fills the viewport from completed rows without polling',async()=>{
- const src=readFileSync('src/interaction/items/main/module/next.js','utf8');const module= new Function('window',src.replace('export default','return'))({CinemaNative:{}});
+ const src=readFileSync('src/interaction/items/main/module/next.js','utf8');const module= new Function('window','document',src.replace('export default','return'))({CinemaNative:{}},{hidden:false});
  const comp={activity:{is_started:true},items:[{}],loaded:[],cinemaInitialRows:6,limit_view:6,scroll:{},emit(name,...args){if(name==='next'){this.requests++;args[0]([{results:[1]}])}else if(name==='pushLoaded'){this.items.push(this.loaded.shift())}else {const handler='on'+name[0].toUpperCase()+name.slice(1);if(module[handler])module[handler].apply(this,args)}},requests:0};
  module.onInit.call(comp);module.onCinemaFill.call(comp);for(let i=0;i<12;i++)await Promise.resolve();assert.equal(comp.items.length,6);assert.equal(comp.requests,5);assert.equal(comp.next_wait,false);module.onCinemaFill.call(comp);assert.equal(comp.requests,5);
 });
@@ -98,4 +98,17 @@ test('settings registrations are idempotent and preserve built-in templates',()=
  api.addComponent({component:'interface',name:'Interface'});assert.equal(templates.settings_interface,'<div>stock</div>');
  const first={component:'interface',param:{name:'animation',type:'trigger',default:true},field:{name:'First'}};const second={...first,field:{name:'Updated'}};
  api.addParam(first);api.addParam(second);assert.equal(api.getParam('interface').length,1);assert.equal(api.getParam('interface')[0].field.name,'Updated');
+});
+
+
+test('viewport look-ahead advances in bounded rows, not per-page gestures',async()=>{
+ const src=readFileSync('src/interaction/items/main/module/next.js','utf8');const doc={hidden:false};const mod=new Function('window','document',src.replace('export default','return'))({CinemaNative:{}},doc);
+ const comp={activity:{is_started:true},items:[{}],loaded:[],cinemaInitialRows:4,limit_view:6,scroll:{},requests:0,callbacks:[],emit(name,...args){if(name==='next'){this.requests++;this.callbacks.push(args)}else if(name==='pushLoaded')this.items.push(this.loaded.shift());else{const handler='on'+name[0].toUpperCase()+name.slice(1);if(mod[handler])mod[handler].apply(this,args)}}};
+ mod.onInit.call(comp);mod.onCinemaFill.call(comp);assert.equal(comp.requests,1);
+ const complete=async()=>{comp.callbacks.shift()[0]([{results:[1]}]);await Promise.resolve();await Promise.resolve()};
+ for(let i=0;i<3;i++)await complete();assert.equal(comp.items.length,4);assert.equal(comp.requests,3);
+ assert.equal(comp.cinemaPage(true,8),true);assert.equal(comp.requests,4);assert.equal(comp.cinemaPage(true,8),true);assert.equal(comp.requests,4);
+ for(let i=0;i<4;i++)await complete();assert.equal(comp.items.length,8);assert.equal(comp.requests,7);
+ comp.cinemaPage(true,400);assert.equal(comp.cinemaInitialRows,16);assert.equal(comp.requests,8);doc.hidden=true;await complete();assert.equal(comp.requests,8);assert.equal(comp.items.length,9);
+ doc.hidden=false;mod.onCinemaFill.call(comp);assert.equal(comp.requests,9);comp.callbacks.shift()[1]({end:false});mod.onCinemaFill.call(comp);assert.equal(comp.requests,9);
 });
