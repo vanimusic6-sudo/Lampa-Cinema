@@ -151,7 +151,7 @@ internal fun parseOnline(a:JSONArray?,limit:Int):List<OnlineItem> = a.objects(li
 internal fun parseScreen(raw:String?):Screen {
     require(!raw.isNullOrBlank() && raw != "null" && raw.length <= 8_000_000) { "Invalid snapshot" }
     val o=JSONObject(raw)
-    val route=o.optString("route").takeIf { it in setOf("home","catalog","detail","search","settings","menu","player","choice","dialog","surface","pending","input","error","extensions","online") } ?: "pending"
+    val route=o.optString("route").takeIf { it in setOf("home","catalog","detail","search","settings","menu","player","choice","dialog","surface","pending","input","error","extensions","online","offline_player") } ?: "pending"
     val rows=o.optJSONArray("rows").objects(400).mapNotNull { r ->
         val id=r.optString("id")
         if(!token.matches(id)) null else Rail(id,r.optString("title").take(250),

@@ -143,7 +143,7 @@ import javax.net.ssl.HttpsURLConnection
             }
             LazyColumn(Modifier.weight(1f).fillMaxHeight(),contentPadding=PaddingValues(start=if(wide&&s.onlineSeasons.isNotEmpty())12.dp else gutter,end=gutter,top=10.dp,bottom=24.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
                 items(s.onlineEntries,key={it.id}){item->
-                    FocusTile(Modifier.fillMaxWidth().heightIn(min=if(wide)104.dp else 84.dp),shape=RoundedCornerShape(13.dp),color=if(item.selected)Raised else if(item.disabled)Ink else Panel,onClick={if(!item.disabled)act(item.id,false)},onLong=if(item.disabled)null else ({act(item.id,true)}),enabled=!item.disabled){
+                    FocusTile(Modifier.fillMaxWidth().heightIn(min=if(wide)104.dp else 86.dp),shape=RoundedCornerShape(12.dp),color=if(item.selected)Raised else if(item.disabled)Ink else Panel.copy(alpha=.65f),onClick={if(!item.disabled)act(item.id,false)},onLong=if(item.disabled)null else ({act(item.id,true)}),enabled=!item.disabled){
                         Row(Modifier.fillMaxWidth().padding(10.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
                             Box(Modifier.width(if(wide)150.dp else 108.dp).aspectRatio(16f/9f).clip(RoundedCornerShape(9.dp)),contentAlignment=Alignment.Center){
                                 Art(item.art,Modifier.fillMaxSize()){Glyph(if(library)"download" else "trailer",Quiet)}
@@ -171,8 +171,8 @@ import javax.net.ssl.HttpsURLConnection
 @Composable internal fun OnlineControl(item:OnlineItem,act:(String,Boolean)->Unit,modifier:Modifier=Modifier){
     FocusTile(modifier.widthIn(max=280.dp).heightIn(min=46.dp),shape=RoundedCornerShape(12.dp),color=if(item.selected)Accent else Panel,onClick={if(!item.disabled)act(item.id,false)},onLong=if(item.disabled)null else ({act(item.id,true)}),enabled=!item.disabled){
         Column(Modifier.padding(horizontal=14.dp,vertical=10.dp),horizontalAlignment=Alignment.Start){
-            Text(item.title,color=if(item.selected)Ink else Ivory,fontSize=14.sp,fontWeight=FontWeight.SemiBold,maxLines=2,overflow=TextOverflow.Ellipsis)
-            if(item.value.isNotBlank())Text(item.value,color=if(item.selected)Ink.copy(alpha=.8f) else Quiet,fontSize=11.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
+            Text(item.title,color=if(item.selected)Ink else Ivory,fontSize=14.sp,fontWeight=FontWeight.SemiBold,maxLines=1,overflow=TextOverflow.Ellipsis)
+            if(item.value.isNotBlank())Text(item.value,color=if(item.selected)Ink.copy(alpha=.8f) else Quiet,fontSize=12.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
         }
     }
 }

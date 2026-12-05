@@ -281,3 +281,6 @@ test('film cancel is scoped to its original activity',()=>{const r=runtime({comp
 
 
 test('explicit native player close cannot navigate out of the activity while playing',()=>{const r=runtime({component:'full',controller:'content'});let closed=0,backs=0;r.Lampa.Player={opened:()=>true,close:()=>closed++};r.Lampa.Controller.back=()=>backs++;assert.equal(r.api.command('close_player',''),true);assert.equal(r.api.command('back',''),true);assert.equal(closed,2);assert.equal(backs,0);r.Lampa.Player.opened=()=>false;assert.equal(r.api.command('close_player',''),false);});
+
+
+test('offline playback exposes the video surface outside the activity anchor and restores scope',()=>{const r=runtime({component:'capsuleoffline'});const v={...r.sibling,querySelector:s=>s==='video.cso-op-video'?{}:null};r.body.children=[r.root,v];r.document.querySelectorAll=s=>s==='.cso-op'?[v]:[];assert.equal(r.api.snapshot().route,'offline_player');assert.equal(v.classList.contains('cinema-local-surface'),true);assert.equal(r.root.classList.contains('cinema-scope-hidden'),true);r.current.component='main';assert.equal(r.api.snapshot().route,'home');assert.equal(v.classList.contains('cinema-local-surface'),false);assert.equal(r.root.classList.contains('cinema-scope-hidden'),false);});

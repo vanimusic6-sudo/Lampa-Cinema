@@ -171,7 +171,8 @@ internal fun actionIcon(a:Action):String{
 
 @Composable internal fun ActionGlyph(a:Action,tint:Color,modifier:Modifier=Modifier.size(23.dp)){
     val builtin=a.glyph.takeIf{it in setOf("account","display","player","parser","server","database","plugin","shield","settings","channels","home","feed","movie","cartoon","collection","calendar","history","bookmark","download","info","terminal","sort","search")}
-    if(builtin!=null)Glyph(builtin,tint,modifier)
+    if(a.kind in setOf("play","online","download","trailer","torrent","bookmark","reaction","subscribe","more"))Glyph(if(a.kind=="torrent")"download" else actionIcon(a),tint,modifier)
+    else if(builtin!=null)Glyph(builtin,tint,modifier)
     else if(a.icon.isNotBlank())Art(a.icon,modifier,ContentScale.Fit,true,deferPlaceholder=true){Glyph(actionIcon(a),tint,Modifier.fillMaxSize())}
     else Glyph(actionIcon(a),tint,modifier)
 }

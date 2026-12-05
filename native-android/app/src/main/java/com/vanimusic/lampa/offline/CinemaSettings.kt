@@ -249,7 +249,7 @@ internal fun optionSubtitle(a:Action):String{
                 ActionGlyph(a,Accent,Modifier.size(22.dp))
             }
             Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(4.dp)){
-                Text(a.title,color=Ivory,fontWeight=FontWeight.Medium,fontSize=16.sp,lineHeight=21.sp)
+                Text(a.title,color=Ivory,fontWeight=FontWeight.Medium,fontSize=15.sp,lineHeight=20.sp)
                 if(a.value.isNotBlank()&&a.kind!="switch")Text(a.value,color=Quiet,fontSize=13.sp,lineHeight=18.sp)
                 if(a.description.isNotBlank())Text(a.description,color=Quiet,fontSize=12.sp,lineHeight=17.sp,maxLines=3,overflow=TextOverflow.Ellipsis)
             }

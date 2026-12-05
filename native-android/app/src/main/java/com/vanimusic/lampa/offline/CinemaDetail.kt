@@ -115,9 +115,10 @@ import javax.net.ssl.HttpsURLConnection
     val download=s.actions.firstOrNull{it.kind=="download"}
     val prefs=LocalUiPrefs.current
     val remaining=s.actions.filter{it.id!=primary?.id&&it.id!=download?.id&&(prefs.reactions||it.kind!="reaction")}
-    val quick=remaining.filter{it.kind in setOf("bookmark","reaction","subscribe","more")}.distinctBy{it.kind}.take(4)
-    val other=remaining.filter{a->quick.none{it.id==a.id}}
-    val gutter=if(wide)40.dp else 20.dp
+    val quick=remaining.filter{it.kind in setOf("bookmark","reaction","subscribe")}.distinctBy{it.kind}.take(3)
+    val other=(remaining.filter{a->quick.none{it.id==a.id}}+s.extraActions).distinctBy{it.id}
+    var moreActions by remember(s.scope){mutableStateOf(false)}
+    val gutter=if(wide)36.dp else 18.dp
     val scroll=rememberLazyListState()
     var expanded by rememberSaveable(s.scope){mutableStateOf(false)}
     val tv=LocalCinemaTv.current
@@ -126,7 +127,7 @@ import javax.net.ssl.HttpsURLConnection
     val collapsed by remember(scroll,collapseOffset){derivedStateOf{scroll.firstVisibleItemIndex>0||scroll.firstVisibleItemScrollOffset>collapseOffset}}
     val toolbarAlpha by animateFloatAsState(if(collapsed).98f else .65f,tween(if(!prefs.animation)0 else if(tv)100 else 240),label="detailToolbar")
     Box(Modifier.fillMaxSize()){
-    LazyColumn(Modifier.fillMaxSize(),state=scroll,contentPadding=PaddingValues(bottom=40.dp),verticalArrangement=Arrangement.spacedBy(if(wide)28.dp else 24.dp)){
+    LazyColumn(Modifier.fillMaxSize(),state=scroll,contentPadding=PaddingValues(bottom=40.dp),verticalArrangement=Arrangement.spacedBy(if(wide)24.dp else 18.dp)){
         item(key="film"){
             Column{
                 Box(Modifier.fillMaxWidth().height(if(wide)410.dp else 365.dp).clip(RoundedCornerShape(0.dp)).background(Ink)){
@@ -159,29 +160,32 @@ import javax.net.ssl.HttpsURLConnection
                     }
                     if(primary==null&&s.notice.isNotBlank())Text(s.notice,color=Quiet,fontSize=14.sp)
                 }
-                if(quick.isNotEmpty())Row(Modifier.fillMaxWidth().padding(horizontal=gutter,vertical=15.dp),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                if(quick.isNotEmpty()||other.isNotEmpty())Row(Modifier.fillMaxWidth().padding(horizontal=gutter,vertical=12.dp),horizontalArrangement=Arrangement.spacedBy(8.dp)){
                     quick.forEach{a->
                         FocusTile(Modifier.weight(1f).height(48.dp).semantics{contentDescription=a.title},shape=RoundedCornerShape(15.dp),color=if(a.selected)Raised else Panel,onClick={act(a.id,false)},onLong={act(a.id,true)}){
                             Row(Modifier.fillMaxWidth().padding(vertical=10.dp,horizontal=6.dp),horizontalArrangement=Arrangement.Center,verticalAlignment=Alignment.CenterVertically){
                                 ActionGlyph(a,if(a.selected)Accent else Ivory,Modifier.size(23.dp))
                                 if(wide){Spacer(Modifier.width(6.dp));Text(a.title,Modifier.weight(1f,fill=false),fontSize=12.sp,color=Ivory,maxLines=1,overflow=TextOverflow.Ellipsis)}
+                                else if(quick.size<=2){Spacer(Modifier.width(6.dp));Text(when(a.kind){"bookmark"->"Список";"reaction"->"Оценка";"subscribe"->"Следить";else->"Ещё"},fontSize=11.sp,color=Ivory,maxLines=1,overflow=TextOverflow.Ellipsis)}
                             }
                         }
                     }
+                    if(other.isNotEmpty())FocusTile(Modifier.weight(1f).height(48.dp).semantics{contentDescription="Другие действия"},shape=RoundedCornerShape(15.dp),color=Panel,onClick={moreActions=true}){
+                        Row(Modifier.padding(horizontal=8.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)){Glyph("more",Ivory);if(quick.size<=2||wide)Text("Ещё",color=Ivory,fontSize=12.sp,maxLines=1)}
+                    }
                 }
-                if(other.isNotEmpty())DetailActionGrid(other,act,wide,gutter)
                 if(s.description.isNotBlank())Column(Modifier.padding(horizontal=gutter).then(if(LocalCinemaTv.current)Modifier else Modifier.animateContentSize(tween(280,easing=FastOutSlowInEasing))),verticalArrangement=Arrangement.spacedBy(7.dp)){
                     Text("Описание",color=Ivory,fontSize=22.sp,fontWeight=FontWeight.SemiBold,letterSpacing=(-.4).sp)
                     Text(s.description,color=Quiet,fontSize=15.sp,lineHeight=23.sp,maxLines=if(expanded||wide)Int.MAX_VALUE else 4,overflow=TextOverflow.Ellipsis)
-                    if(!wide&&s.description.length>175)FocusTile(Modifier.fillMaxWidth().heightIn(min=42.dp),shape=RoundedCornerShape(12.dp),color=Panel,onClick={expanded=!expanded}){Row(Modifier.fillMaxWidth().padding(12.dp),horizontalArrangement=Arrangement.Center,verticalAlignment=Alignment.CenterVertically){Text(if(expanded)"Свернуть" else "Подробнее",color=Ivory,fontSize=13.sp);Spacer(Modifier.width(7.dp));Glyph("next",Quiet,Modifier.size(14.dp))}}
+                    if(!wide&&s.description.length>175)FocusTile(Modifier.fillMaxWidth().heightIn(min=42.dp),shape=RoundedCornerShape(12.dp),color=Color.Transparent,onClick={expanded=!expanded}){Row(Modifier.fillMaxWidth().padding(12.dp),horizontalArrangement=Arrangement.Center,verticalAlignment=Alignment.CenterVertically){Text(if(expanded)"Свернуть" else "Подробнее",color=Ivory,fontSize=13.sp);Spacer(Modifier.width(7.dp));Glyph("next",Quiet,Modifier.size(14.dp))}}
                 }
             }
         }
         items(s.rows,key={it.id}){rail->RailView(rail,wide,act,detail=true)}
-        if(s.extraActions.isNotEmpty()||s.headerActions.isNotEmpty())item(key="additional-actions"){
+        if(s.headerActions.isNotEmpty())item(key="additional-actions"){
             Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
                 Text("Подробнее",Modifier.padding(horizontal=gutter),color=Ivory,fontSize=21.sp,fontWeight=FontWeight.SemiBold)
-                ActionStrip((s.extraActions+s.headerActions).distinctBy{it.id},act,wide)
+                ActionStrip(s.headerActions.distinctBy{it.id},act,wide)
             }
         }
     }
@@ -195,15 +199,11 @@ import javax.net.ssl.HttpsURLConnection
         }
     }
     }
-}
-
-@Composable private fun DetailActionGrid(actions:List<Action>,act:(String,Boolean)->Unit,wide:Boolean,gutter:androidx.compose.ui.unit.Dp){
-    Column(Modifier.fillMaxWidth().padding(horizontal=gutter,vertical=8.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
-        val count=if(wide)3 else 2
-        actions.chunked(count).forEach{group->
-            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
-                group.forEach{a->FocusTile(Modifier.weight(1f).height(58.dp),shape=RoundedCornerShape(12.dp),color=Panel,onClick={act(a.id,false)},onLong={act(a.id,true)}){Row(Modifier.fillMaxWidth().padding(horizontal=10.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){ActionGlyph(a,Quiet,Modifier.size(21.dp));Text(a.title,Modifier.weight(1f),fontSize=13.sp,color=Ivory,maxLines=2,overflow=TextOverflow.Ellipsis)}}}
-                repeat(count-group.size){Spacer(Modifier.weight(1f))}
+    if(moreActions)androidx.compose.ui.window.Dialog(onDismissRequest={moreActions=false}){
+        Surface(shape=RoundedCornerShape(24.dp),color=Panel,contentColor=Ivory){
+            LazyColumn(Modifier.fillMaxWidth().heightIn(max=480.dp).padding(12.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
+                item{Text("Другие действия",Modifier.padding(14.dp),fontSize=21.sp,fontWeight=FontWeight.SemiBold)}
+                items(other,key={it.id}){a->OptionRow(a,{id,longPress->moreActions=false;act(id,longPress)},false)}
             }
         }
     }

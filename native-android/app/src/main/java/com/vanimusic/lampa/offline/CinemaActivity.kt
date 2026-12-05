@@ -167,12 +167,13 @@ class CinemaActivity : MainActivity() {
                 }
                 val local = !starting && screen.route == "surface"
                 val player = !starting && screen.route == "player"
-                val covered = !local && !player
+                val offlinePlayer = !starting && screen.route == "offline_player"
+                val covered = !local && !player && !offlinePlayer
                 Box(Modifier.fillMaxSize().background(Ink).windowInsetsPadding(WindowInsets.safeDrawing)) {
                     AndroidView(factory = { root }, modifier = Modifier.fillMaxSize().then(
                         if(local) Modifier.padding(top=70.dp,bottom=8.dp,start=8.dp,end=8.dp).clip(RoundedCornerShape(20.dp)) else Modifier
                     ), update = {
-                        val blocked = !local
+                        val blocked = !local && !offlinePlayer
                         val wasBlocked = it.descendantFocusability == ViewGroup.FOCUS_BLOCK_DESCENDANTS
                         it.alpha = if (covered) 0f else 1f
                         it.descendantFocusability = if (blocked) ViewGroup.FOCUS_BLOCK_DESCENDANTS else ViewGroup.FOCUS_AFTER_DESCENDANTS
@@ -192,6 +193,7 @@ class CinemaActivity : MainActivity() {
                                         LampMark(Modifier.size(40.dp))
                                     }
                                 }
+                                offlinePlayer -> Unit // The actual fullscreen local player owns video and controls.
                                 player -> NativePlayer(screen,::command,::activate)
                                 screen.route=="input" -> NativeInput(screen,::command)
                                 screen.route=="error" -> RecoveryPage(screen,::command)
@@ -320,6 +322,7 @@ class CinemaActivity : MainActivity() {
 
     @Deprecated("Existing Lampa back-stack integration")
     override fun onBackPressed() {
+        if(screen.route=="offline_player"){send("window.CinemaNative && window.CinemaNative.command(\"back\",\"\")");return}
         if(screen.route=="player"){command("close_player");return}
         if(screen.route=="detail"&&screen.onlineMode=="film"){command("cancel_online");return}
         if(screen.route=="input"){command("inputCancel","");return}
