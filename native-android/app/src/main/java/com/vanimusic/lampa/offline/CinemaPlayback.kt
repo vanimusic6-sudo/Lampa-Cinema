@@ -138,7 +138,8 @@ internal fun clockTime(value:Double):String {
     LaunchedEffect(s.paused,interaction,seeking,panel,s.loading,visible){
         if(!tv&&visible&&!s.paused&&!seeking&&panel.isEmpty()&&!s.loading&&s.notice.isBlank()){delay(5000);visible=false}
     }
-    LaunchedEffect(s.paused,s.notice,s.loading,s.offlineRevision){if(s.paused||s.loading||s.notice.isNotBlank()||offline)visible=true}
+    LaunchedEffect(s.paused,s.notice,s.loading){if(s.paused||s.loading||s.notice.isNotBlank())visible=true}
+    LaunchedEffect(s.offlineRevision){visible=true;panel=""}
     LaunchedEffect(s.scope,visible,panel){if(tv&&visible&&panel.isEmpty())runCatching{playFocus.requestFocus()}}
     val fadeDuration=if(motion&&!tv)180 else 0
     fun touch(){visible=true;interaction++}
@@ -148,8 +149,9 @@ internal fun clockTime(value:Double):String {
         val narrow=maxWidth<340.dp
         val gutter=if(wide)32.dp else if(narrow)10.dp else 16.dp
         val buttonSize=if(wide&&!compact)56.dp else 44.dp
-        val episodeButtons=offline&&s.extraActions.size>1&&!narrow
+        val episodeButtons=offline&&s.extraActions.size>1&&maxWidth>=340.dp
         Box(Modifier.fillMaxSize().clickable(interactionSource=remember{MutableInteractionSource()},indication=null){visible=if(s.paused||s.loading||s.notice.isNotBlank())true else !visible;interaction++})
+        if(s.paused&&!s.loading&&s.notice.isBlank()&&s.description.isNotBlank()&&offline)Text(s.description,Modifier.align(Alignment.Center).padding(24.dp),color=Ivory,fontSize=14.sp,textAlign=androidx.compose.ui.text.style.TextAlign.Center)
         if(s.loading&&s.notice.isBlank())CircularProgressIndicator(Modifier.align(Alignment.Center).size(36.dp),color=Accent,strokeWidth=3.dp)
         if(s.notice.isNotBlank())Surface(Modifier.align(Alignment.Center).padding(24.dp),shape=RoundedCornerShape(20.dp),color=Ink.copy(alpha=.94f),contentColor=Ivory,border=androidx.compose.foundation.BorderStroke(1.dp,Hairline)){
             Column(Modifier.padding(20.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(12.dp)){

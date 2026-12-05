@@ -54,8 +54,9 @@ jobs:
       - name: Compile web sources
         run: |
           mkdir -p "$RUNNER_TEMP/cinema-dispatch-tests"
-          javac -d "$RUNNER_TEMP/cinema-dispatch-tests" native-android/app/src/main/java/com/vanimusic/lampa/offline/CinemaDispatch.java design/tests/CinemaDispatchTest.java
+          javac -d "$RUNNER_TEMP/cinema-dispatch-tests" native-android/app/src/main/java/com/vanimusic/lampa/offline/CinemaDispatch.java native-android/app/src/main/java/com/vanimusic/lampa/offline/CinemaPlaybackState.java design/tests/CinemaDispatchTest.java design/tests/CinemaPlaybackStateTest.java
           java -cp "$RUNNER_TEMP/cinema-dispatch-tests" com.vanimusic.lampa.offline.CinemaDispatchTest
+          java -cp "$RUNNER_TEMP/cinema-dispatch-tests" com.vanimusic.lampa.offline.CinemaPlaybackStateTest
           node --test design/tests/feature-production.test.mjs design/tests/warm-bridge.test.cjs design/tests/cinema-feed.test.mjs
           npm install --ignore-scripts --no-audit --no-fund
           npm run build:offline
