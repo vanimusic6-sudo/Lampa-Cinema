@@ -579,14 +579,15 @@ private fun actionIcon(a:Action):String{
     var slow by remember(s.scope){mutableStateOf(false)}
     LaunchedEffect(s.scope){delay(9000);slow=true}
     BoxWithConstraints(Modifier.fillMaxSize().background(Ink)){
+        val wide=LocalCinemaTv.current||maxWidth>=720.dp
         if(s.detailPending){
             Column(Modifier.fillMaxWidth().padding(top=72.dp,start=20.dp,end=20.dp),verticalArrangement=Arrangement.spacedBy(16.dp)){
-                Box(Modifier.fillMaxWidth().height(if(maxWidth>=720.dp)260.dp else 330.dp).clip(RoundedCornerShape(14.dp)).background(Panel))
+                Box(Modifier.fillMaxWidth().height(if(wide)260.dp else 330.dp).clip(RoundedCornerShape(14.dp)).background(Panel))
                 Box(Modifier.fillMaxWidth(.72f).height(24.dp).clip(RoundedCornerShape(6.dp)).background(Raised))
                 Box(Modifier.fillMaxWidth(.48f).height(14.dp).clip(RoundedCornerShape(5.dp)).background(Panel))
                 Row(Modifier.fillMaxWidth().padding(top=12.dp),horizontalArrangement=Arrangement.Center,verticalAlignment=Alignment.CenterVertically){CircularProgressIndicator(Modifier.size(23.dp),color=Accent,strokeWidth=2.dp);Spacer(Modifier.width(12.dp));Text("Открываем карточку",color=Quiet,fontSize=14.sp)}
             }
-        }else LoadingSkeleton(maxWidth>=720.dp)
+        }else LoadingSkeleton(wide)
         FocusTile(Modifier.align(Alignment.TopStart).padding(16.dp).size(44.dp).semantics{contentDescription="Назад"},color=Panel,onClick={cmd("back","")}){Box(Modifier.fillMaxSize(),contentAlignment=Alignment.Center){Glyph("back")}}
         AnimatedVisibility(slow,modifier=Modifier.align(Alignment.BottomCenter).padding(24.dp),enter=fadeIn()){
             Surface(shape=RoundedCornerShape(20.dp),color=Raised){Column(Modifier.padding(18.dp),horizontalAlignment=Alignment.CenterHorizontally){Text(s.notice.ifBlank{"Подключаемся к источнику"},color=Ivory,fontSize=16.sp);TextButton(onClick={cmd("reload","")}){Text("Повторить",color=Accent)}}}
