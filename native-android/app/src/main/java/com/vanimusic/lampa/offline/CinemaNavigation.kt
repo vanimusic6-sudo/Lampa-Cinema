@@ -126,7 +126,7 @@ internal val mobileNavigation=listOf("home" to "Главная","search" to "П�
 
 private fun navSelected(s:Screen,id:String)=(s.route=="home"&&id=="home")||(s.route=="search"&&id=="search")||(s.route in setOf("catalog","menu")&&id=="menu")||(s.route=="settings"&&id=="settings")
 @Composable internal fun BottomNavigation(s:Screen,controls:List<Pair<String,String>>,cmd:(String,String)->Unit){
-    Column(Modifier.fillMaxWidth().background(Ink.copy(alpha=.98f))){
+    Column(Modifier.fillMaxWidth().background(Ink)){
         HorizontalDivider(color=Hairline.copy(alpha=.65f))
         Row(Modifier.fillMaxWidth().padding(horizontal=8.dp,vertical=2.dp),horizontalArrangement=Arrangement.spacedBy(2.dp)){
             controls.forEach{(id,title)->NavItem(id,title,navSelected(s,id),Modifier.weight(1f),cmd)}
@@ -196,10 +196,10 @@ private fun navSelected(s:Screen,id:String)=(s.route=="home"&&id=="home")||(s.ro
     val focus=remember{FocusRequester()}
     val plugins=s.headerActions.filter{it.kind!="notification"}
     val notification=s.headerActions.firstOrNull{it.kind=="notification"}
-    val back=s.route!="home"&&s.scope!="language"
+    val back=s.route !in setOf("home","search")&&s.scope!="language"
     val menu=wide&&s.route in setOf("home","catalog","search")
     val interactive=LocalCinemaInteractive.current
-    LaunchedEffect(s.route,wide,interactive){if(wide&&interactive&&s.route!="home"&&s.route!="catalog")runCatching{focus.requestFocus()}}
+    LaunchedEffect(s.route,wide,interactive){if(wide&&interactive&&back)runCatching{focus.requestFocus()}}
     val onCommand by rememberUpdatedState(cmd)
     val swipe=if(!wide&&interactive&&s.route in setOf("home","catalog","search"))Modifier.pointerInput(s.scope){var travel=0f;detectHorizontalDragGestures(onDragStart={travel=0f},onDragEnd={if(travel < -48.dp.toPx())onCommand("menu","")},onDragCancel={travel=0f}){change,amount->travel+=amount;change.consume()}}else Modifier
     BoxWithConstraints(Modifier.fillMaxWidth()){

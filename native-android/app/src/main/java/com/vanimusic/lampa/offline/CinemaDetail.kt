@@ -128,8 +128,8 @@ import javax.net.ssl.HttpsURLConnection
     LazyColumn(Modifier.fillMaxSize(),state=scroll,contentPadding=PaddingValues(bottom=40.dp),verticalArrangement=Arrangement.spacedBy(if(wide)24.dp else 18.dp)){
         item(key="film"){
             Column{
-                Box(Modifier.fillMaxWidth().heightIn(min=if(wide)410.dp else 320.dp).clip(RoundedCornerShape(0.dp)).background(Ink)){
-                    if(prefs.cover)Art((if(wide)s.backdrop.ifBlank{s.poster} else s.poster.ifBlank{s.backdrop}),Modifier.matchParentSize().graphicsLayer{translationY=drift;scaleX=if(tv||!prefs.animation||!prefs.advanced)1f else 1.025f;scaleY=scaleX})
+                Box(Modifier.fillMaxWidth().heightIn(min=if(wide)380.dp else 270.dp).clip(RoundedCornerShape(0.dp)).background(Ink)){
+                    if(prefs.cover)Art(s.backdrop.ifBlank{s.poster},Modifier.matchParentSize().graphicsLayer{translationY=drift;scaleX=if(tv||!prefs.animation||!prefs.advanced)1f else 1.025f;scaleY=scaleX})
                     Box(Modifier.matchParentSize().background(Brush.verticalGradient(0f to Color.Transparent,.33f to Color.Transparent,.49f to Ink.copy(alpha=.09f),.64f to Ink.copy(alpha=.34f),.80f to Ink.copy(alpha=.72f),.94f to Ink.copy(alpha=.96f),1f to Ink)))
                     if(wide)Box(Modifier.matchParentSize().background(Brush.horizontalGradient(listOf(Ink.copy(alpha=.98f),Ink.copy(alpha=.61f),Color.Transparent))))
                     Row(Modifier.align(Alignment.BottomStart).fillMaxWidth(if(wide).74f else 1f).padding(horizontal=gutter,vertical=18.dp),verticalAlignment=Alignment.Bottom,horizontalArrangement=Arrangement.spacedBy(18.dp)){
@@ -160,7 +160,7 @@ import javax.net.ssl.HttpsURLConnection
                 }
                 if(quick.isNotEmpty()||other.isNotEmpty())Row(Modifier.fillMaxWidth().padding(horizontal=gutter,vertical=12.dp),horizontalArrangement=Arrangement.spacedBy(8.dp)){
                     quick.forEach{a->
-                        FocusTile(Modifier.weight(1f).heightIn(min=58.dp).semantics{contentDescription=a.title},shape=RoundedCornerShape(15.dp),color=if(a.selected)Raised else Color.Transparent,onClick={act(a.id,false)},onLong={act(a.id,true)}){
+                        FocusTile(Modifier.weight(1f).heightIn(min=64.dp).semantics{contentDescription=a.title},shape=RoundedCornerShape(15.dp),color=if(a.selected)Raised else Color.Transparent,onClick={act(a.id,false)},onLong={act(a.id,true)}){
                             Column(Modifier.fillMaxWidth().padding(horizontal=3.dp,vertical=4.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(4.dp)){
                                 ActionGlyph(a,if(a.selected)Accent else Ivory,Modifier.size(23.dp))
                                 Text(when(a.kind){"bookmark"->"Список";"reaction"->"Оценка";"subscribe"->"Следить";"trailer"->"Трейлер";else->a.title},fontSize=11.sp,color=Quiet,maxLines=1,overflow=TextOverflow.Ellipsis)

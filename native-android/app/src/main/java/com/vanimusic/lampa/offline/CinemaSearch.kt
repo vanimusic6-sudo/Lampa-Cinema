@@ -120,7 +120,7 @@ import javax.net.ssl.HttpsURLConnection
     val waiting=pending&&normalized.length>=3
     val keyboard=LocalSoftwareKeyboardController.current
     val focus=remember{FocusRequester()}
-    LaunchedEffect(s.scope){if(!wide&&interactive){delay(100);runCatching{focus.requestFocus()};keyboard?.show()}}
+    LaunchedEffect(s.scope){if(wide&&interactive)runCatching{focus.requestFocus()}}
     LaunchedEffect(normalized,s.scope,interactive){if(!interactive)return@LaunchedEffect;delay(250);if(normalized!=lastSent){lastSent=normalized;currentCmd("query",normalized)}}
     val sources=s.actions.filter{it.kind=="source"}
     val history=s.actions.filter{it.kind=="history"}
@@ -137,25 +137,35 @@ import javax.net.ssl.HttpsURLConnection
         if(sources.isNotEmpty())LazyRow(contentPadding=PaddingValues(horizontal=gutter,vertical=6.dp),horizontalArrangement=Arrangement.spacedBy(8.dp)){
             items(sources,key={it.id}){a->FocusTile(Modifier.heightIn(min=42.dp),shape=RoundedCornerShape(9.dp),color=if(a.selected)Ivory else Raised,onClick={act(a.id,false)}){Text(listOf(a.title,a.value.takeIf{query.length>=3&&it!="0"}.orEmpty()).filter{it.isNotBlank()}.joinToString(" · "),Modifier.padding(horizontal=14.dp,vertical=10.dp),color=if(a.selected)Ink else Ivory,fontSize=13.sp,fontWeight=FontWeight.Medium)}}
         }
-        LazyColumn(Modifier.weight(1f).fillMaxWidth(),contentPadding=PaddingValues(top=12.dp,bottom=28.dp),verticalArrangement=Arrangement.spacedBy(22.dp)){
-            if(query.isBlank()&&history.isNotEmpty())item(key="history"){
+        LazyVerticalGrid(columns=if(wide)GridCells.Adaptive(154.dp) else GridCells.Fixed(3),modifier=Modifier.weight(1f).fillMaxWidth(),contentPadding=PaddingValues(horizontal=gutter,vertical=12.dp),horizontalArrangement=Arrangement.spacedBy(8.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
+            if(query.isBlank()&&history.isNotEmpty())item(key="history",span={GridItemSpan(maxLineSpan)}){
                 Column(verticalArrangement=Arrangement.spacedBy(10.dp)){
-                    Text("Недавние запросы",Modifier.padding(horizontal=gutter),color=Ivory,fontSize=18.sp,fontWeight=FontWeight.SemiBold)
-                    LazyRow(contentPadding=PaddingValues(horizontal=gutter),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                    Text("Недавние запросы",Modifier,color=Ivory,fontSize=18.sp,fontWeight=FontWeight.SemiBold)
+                    LazyRow(horizontalArrangement=Arrangement.spacedBy(8.dp)){
                         items(history,key={it.id}){h->FocusTile(Modifier.heightIn(min=42.dp),shape=RoundedCornerShape(CinemaGeometry.control),color=Raised,onClick={query=h.title;lastSent=normalizedQuery(h.title);act(h.id,false)},onLong={act(h.id,true)}){Text(h.title,Modifier.padding(horizontal=14.dp,vertical=10.dp),color=Ivory,maxLines=1,overflow=TextOverflow.Ellipsis,fontSize=14.sp)}}
                     }
                 }
             }
-            if((waiting||s.loading)&&!hasFilms)item(key="search-loading"){Row(Modifier.fillMaxWidth().padding(24.dp),horizontalArrangement=Arrangement.Center){CircularProgressIndicator(Modifier.size(24.dp),color=Accent,strokeWidth=2.dp)}}
-            if((!hasFilms||pending)&&!s.loading&&!waiting)item(key="search-empty"){
-                Column(Modifier.fillMaxWidth().padding(horizontal=gutter,vertical=20.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
+            if((waiting||s.loading)&&!hasFilms)item(key="search-loading",span={GridItemSpan(maxLineSpan)}){Row(Modifier.fillMaxWidth().padding(24.dp),horizontalArrangement=Arrangement.Center){CircularProgressIndicator(Modifier.size(24.dp),color=Accent,strokeWidth=2.dp)}}
+            if((!hasFilms||pending)&&!s.loading&&!waiting)item(key="search-empty",span={GridItemSpan(maxLineSpan)}){
+                Column(Modifier.fillMaxWidth().padding(vertical=20.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
                     CinemaHeading(if(query.isBlank())"Поиск" else if(query.length<3)"Введите ещё немного" else "Ничего не найдено")
                     Text(if(query.isBlank())"Название фильма, сериала или имя актёра" else if(query.length<3)"Для поиска нужно не менее трёх символов" else s.notice.ifBlank{"Попробуйте другое название"},color=Quiet,fontSize=14.sp,lineHeight=20.sp)
                 }
             }
-            items(if(pending)emptyList() else ordered,key={it.id}){rail->RailView(rail,wide,{id,longPress->keyboard?.hide();act(id,longPress)})}
-            if((waiting||s.loading)&&hasFilms)item(key="search-progress"){Row(Modifier.fillMaxWidth().padding(16.dp),horizontalArrangement=Arrangement.Center){CircularProgressIndicator(Modifier.size(24.dp),color=Accent,strokeWidth=2.dp)}}
-            if(other.isNotEmpty())item(key="search-actions"){ActionStrip(other,act,wide)}
+            if(!pending)ordered.forEach{rail->
+                if(rail.cards.isNotEmpty()){
+                    item(key="heading:"+rail.id,span={GridItemSpan(maxLineSpan)}){
+                        Text(rail.title.ifBlank{"Результаты"},Modifier.padding(top=10.dp,bottom=2.dp),color=Ivory,fontSize=19.sp,fontWeight=FontWeight.SemiBold,maxLines=2,overflow=TextOverflow.Ellipsis)
+                    }
+                    if(rail.cards.all{it.shape=="poster"}){
+                        items(rail.cards,key={rail.id+":film:"+it.id}){f->FilmTile(f,wide,{id,longPress->keyboard?.hide();act(id,longPress)},Modifier.fillMaxWidth())}
+                    }else item(key="rail:"+rail.id,span={GridItemSpan(maxLineSpan)}){RailView(rail.copy(title=""),wide,{id,longPress->keyboard?.hide();act(id,longPress)})}
+                }
+                if(rail.actions.isNotEmpty()&&rail.cards.all{it.shape=="poster"})item(key="actions:"+rail.id,span={GridItemSpan(maxLineSpan)}){ActionStrip(rail.actions,act,wide,innerPadding=false)}
+            }
+            if((waiting||s.loading)&&hasFilms)item(key="search-progress",span={GridItemSpan(maxLineSpan)}){Row(Modifier.fillMaxWidth().padding(16.dp),horizontalArrangement=Arrangement.Center){CircularProgressIndicator(Modifier.size(24.dp),color=Accent,strokeWidth=2.dp)}}
+            if(other.isNotEmpty())item(key="search-actions",span={GridItemSpan(maxLineSpan)}){ActionStrip(other,act,wide,innerPadding=false)}
         }
     }
 }

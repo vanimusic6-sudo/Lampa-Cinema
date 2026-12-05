@@ -130,7 +130,7 @@ import javax.net.ssl.HttpsURLConnection
     val navigation=s.route in setOf("home","catalog","search")||(s.route=="settings"&&s.settingsRoot)
     BoxWithConstraints(Modifier.fillMaxSize().background(Ink).semantics{contentDescription="Cinema screen: "+s.route}){
         val layout=CinemaLayout.from(maxWidth.value,maxHeight.value,tv)
-        val overlay=navigation&&!layout.wide&&s.route=="home"
+        val overlay=false
         Row(Modifier.fillMaxSize()){
             if(layout.wide&&navigation)NavigationRailContent(s,layout,cmd)
             Box(Modifier.weight(1f).fillMaxHeight()){

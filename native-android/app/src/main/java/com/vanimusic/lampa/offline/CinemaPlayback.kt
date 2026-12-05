@@ -162,7 +162,7 @@ internal fun clockTime(value:Double):String {
                     }
         }
         Box(Modifier.fillMaxSize().clickable(interactionSource=remember{MutableInteractionSource()},indication=null){visible=if(s.paused||s.loading||s.notice.isNotBlank())true else !visible;interaction++})
-        if(s.paused&&!s.loading&&s.notice.isBlank()&&s.description.isNotBlank()&&offline)Text(s.description,Modifier.align(Alignment.Center).padding(24.dp),color=Ivory,fontSize=14.sp,textAlign=androidx.compose.ui.text.style.TextAlign.Center)
+        if(s.paused&&!visible&&!s.loading&&s.notice.isBlank()&&s.description.isNotBlank()&&offline)Text(s.description,Modifier.align(Alignment.Center).padding(24.dp),color=Ivory,fontSize=14.sp,textAlign=androidx.compose.ui.text.style.TextAlign.Center)
         if(s.loading&&s.notice.isBlank())CircularProgressIndicator(Modifier.align(Alignment.Center).size(36.dp),color=Accent,strokeWidth=3.dp)
         if(s.notice.isNotBlank())Surface(Modifier.align(Alignment.Center).padding(24.dp),shape=RoundedCornerShape(20.dp),color=Ink.copy(alpha=.94f),contentColor=Ivory,border=androidx.compose.foundation.BorderStroke(1.dp,Hairline)){
             Column(Modifier.padding(20.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(12.dp)){
