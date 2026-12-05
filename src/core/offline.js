@@ -51,6 +51,9 @@ function retry(){
 }
 
 function prepare(){
+    // Native Cinema uses the actual transport state. A slow unauthenticated
+    // probe must not switch an otherwise connected device to another catalogue.
+    if(window.CinemaNative) return
     if(setup || !window.lampa_offline_bundle || !window.fetch || !window.AbortController ||
         !Promise.any || !nativeOnline()) return
 

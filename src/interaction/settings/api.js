@@ -11,7 +11,8 @@ let params = {}
 function addComponent(data){
     components[data.component] = data
 
-    Template.add('settings_'+data.component, '<div></div>')
+    // Re-registration updates metadata, not an existing settings template.
+    if(!Template.string('settings_'+data.component))Template.add('settings_'+data.component, '<div></div>')
 }
 
 /**
@@ -39,7 +40,11 @@ function removeComponent(component){
 function addParam(data){
     if(!params[data.component]) params[data.component] = []
 
-    params[data.component].push(data)
+    const entries=params[data.component]
+    const name=data.param.name
+    const index=typeof name==='string'&&name.length&& !['title','static'].includes(data.param.type)?entries.findIndex(entry=>entry.param.name===name&&!['title','static'].includes(entry.param.type)):-1
+    if(index>=0)entries[index]=data
+    else entries.push(data)
 
     if(data.param.type == 'select' || data.param.type == 'input') Params.select(data.param.name, data.param.values, data.param.default)
     if(data.param.type == 'trigger') Params.trigger(data.param.name, data.param.default)

@@ -84,3 +84,18 @@ test('three failed row requests stop a provider instead of scanning the whole ca
  for(const [id,t] of [...timers])if(t.ms===0){timers.delete(id);t.fn()}
  assert.equal(callbacks.length,3);assert.deepEqual(error,{end:false});assert.equal(timers.size,0);
 });
+
+
+test('native startup fills the viewport from completed rows without polling',async()=>{
+ const src=readFileSync('src/interaction/items/main/module/next.js','utf8');const module= new Function('window',src.replace('export default','return'))({CinemaNative:{}});
+ const comp={activity:{is_started:true},items:[{}],loaded:[],cinemaInitialRows:6,limit_view:6,scroll:{},emit(name,...args){if(name==='next'){this.requests++;args[0]([{results:[1]}])}else if(name==='pushLoaded'){this.items.push(this.loaded.shift())}else {const handler='on'+name[0].toUpperCase()+name.slice(1);if(module[handler])module[handler].apply(this,args)}},requests:0};
+ module.onInit.call(comp);module.onCinemaFill.call(comp);for(let i=0;i<12;i++)await Promise.resolve();assert.equal(comp.items.length,6);assert.equal(comp.requests,5);assert.equal(comp.next_wait,false);module.onCinemaFill.call(comp);assert.equal(comp.requests,5);
+});
+
+test('settings registrations are idempotent and preserve built-in templates',()=>{
+ const src=readFileSync('src/interaction/settings/api.js','utf8').replace(/^import .*$/gm,'').replace('export default','return');
+ const templates={settings_interface:'<div>stock</div>'};const api=new Function('Template','Params',src)({string:n=>templates[n]||'',add:(n,v)=>templates[n]=v},{trigger(){},select(){}});
+ api.addComponent({component:'interface',name:'Interface'});assert.equal(templates.settings_interface,'<div>stock</div>');
+ const first={component:'interface',param:{name:'animation',type:'trigger',default:true},field:{name:'First'}};const second={...first,field:{name:'Updated'}};
+ api.addParam(first);api.addParam(second);assert.equal(api.getParam('interface').length,1);assert.equal(api.getParam('interface')[0].field.name,'Updated');
+});

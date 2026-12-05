@@ -65,6 +65,13 @@ function Component(name, component_params = {}){
         scrl.render().find('.scroll__content').addClass('layer--wheight').data('mheight',$('.settings__head'))
         scrl.render().css('max-height', window.innerWidth <= 480 ? window.innerHeight * 0.6 : 'unset')
 
+        // A parameter key has one row and one binding in each component.
+        const seen=new Set()
+        comp.find('.settings-param[data-name]').each(function(){
+            const key=this.getAttribute('data-name')
+            if(seen.has(key))$(this).remove()
+            else seen.add(key)
+        })
         Params.bind(comp.find('.selector'), comp)
 
         Params.listener.follow('update_scroll',updateScroll)
@@ -99,6 +106,13 @@ function Component(name, component_params = {}){
                     if(type === 'select' || type === 'trigger' || type === 'input') item.append('<div class="settings-param__value"></div>')
                 }
                 if(item){
+                    const existing=type!=='title'&&type!=='static'&&data.param.name?comp.find('.settings-param[data-name]').filter(function(){return this.getAttribute('data-name')===String(data.param.name)}).first():$()
+                    if(existing.length){
+                        // Keep the built-in control and attach the registered callbacks once.
+                        if(typeof data.onRender==='function')data.onRender(existing)
+                        if(typeof data.onChange==='function')existing.data('onChange',data.onChange)
+                        return
+                    }
                     if(data.field.description) item.append($('<div class="settings-param__descr"></div>').text(String(data.field.description)))
 
                     if(typeof data.onRender == 'function') data.onRender(item)

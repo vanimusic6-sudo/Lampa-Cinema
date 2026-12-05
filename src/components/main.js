@@ -31,10 +31,15 @@ function component(object){
             if(Offline.active()) window.addEventListener('online', reconnect)
 
             this.html.classList.add('cinema-home')
-            let nextCall = Api.main(object, rows => this.build(window.CinemaNative?rows:featureRows(rows)), status=>{this.cinemaEnded=!!(status&&status.end);this.cinemaPageError=!this.cinemaEnded;this.empty(status)})
+            let nextCall = Api.main(object, rows => {
+                this.build(window.CinemaNative?rows:featureRows(rows))
+                if(window.CinemaNative)Promise.resolve().then(()=>{if(!this.destroyed)this.emit('cinemaFill')})
+            }, status=>{this.cinemaEnded=!!(status&&status.end);this.cinemaPageError=!this.cinemaEnded;this.empty(status)})
 
-            if(typeof nextCall == 'function') next = nextCall
-            else this.cinemaEnded=true
+            if(typeof nextCall == 'function'){
+                next = nextCall
+                if(window.CinemaNative&&!Offline.active())this.cinemaInitialRows=6
+            }else this.cinemaEnded=true
         },
         onNext: function(resolve, reject){
             if(next){

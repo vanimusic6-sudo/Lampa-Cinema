@@ -562,7 +562,7 @@ function startApp(){
     LoadingProgress.status('Menu init')
 
     const offlineStart = Offline.active()
-    Activity.init(offlineStart)
+    Activity.init(offlineStart||!!window.CinemaNative)
     LoadingProgress.status('Activity init')
 
     Screensaver.init()
@@ -744,7 +744,7 @@ function startApp(){
 
     window.app_time_end = Date.now()
 
-    if(offlineStart) Activity.last()
+    if(offlineStart||window.CinemaNative) Activity.last()
 
     Lampa.Listener.send('app',{type:'ready'})
 }
@@ -771,9 +771,9 @@ function showApp(){
         })
     }
 
-    if(!offline) setTimeout(ready, 1000)
+    if(!offline&&!window.CinemaNative) setTimeout(ready, 1000)
     startApp()
-    if(offline) ready()
+    if(offline||window.CinemaNative) ready()
 }
 
 /**

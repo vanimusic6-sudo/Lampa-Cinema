@@ -246,3 +246,18 @@ test('native preferences reflect live Lampa storage values',()=>{
  let frame=r.api.snapshot();assert.equal(frame.ui.animation,true);assert.equal(frame.ui.cover,false);assert.equal(frame.ui.size,'bigger');assert.equal(frame.rows[0].cards[0].poster,'https://image.tmdb.org/t/p/w500/test.jpg');
  values.animation=false;values.poster_size='w200';frame=r.api.snapshot();assert.equal(frame.ui.animation,false);assert.equal(frame.rows[0].cards[0].poster,'https://image.tmdb.org/t/p/w200/test.jpg');
 });
+
+
+test('built-in settings icons are local and toggle state is read from the canonical storage',()=>{
+ const r=runtime({controller:'settings_component'});let value=false;
+ const attrs={'data-name':'animation','data-type':'toggle'};
+ const row={...r.sibling,parentElement:r.root,textContent:'Animations',matches:s=>s.includes('.settings-param'),getAttribute:n=>attrs[n]||null};
+ r.document.querySelector=s=>s==='.settings__body'?r.root:null;
+ r.root.querySelectorAll=s=>s==='.selector'||s.includes('.settings-folder.selector')?[row]:[];
+ r.Lampa.Params={values:{animation:{true:'On',false:'Off'}}};r.Lampa.Storage={field:()=>value};
+ r.Lampa.Utils={trigger:(el,event)=>{if(el===row&&event==='hover:enter')value=!value}};
+ let frame=r.api.snapshot();assert.equal(frame.actions[0].kind,'switch');assert.equal(frame.actions[0].selected,false);assert.equal(frame.actions[0].value,'Off');
+ assert.equal(r.api.activate(frame.actions[0].id),true);frame=r.api.snapshot();assert.equal(frame.actions[0].selected,true);assert.equal(frame.actions[0].value,'On');
+ row.getAttribute=n=>({'data-cin-builtin':'true','data-component':'interface'})[n]||null;row.matches=s=>s.includes('.settings-folder');
+ frame=r.api.snapshot();assert.equal(frame.actions[0].glyph,'display');assert.equal(frame.actions[0].icon,'');
+});

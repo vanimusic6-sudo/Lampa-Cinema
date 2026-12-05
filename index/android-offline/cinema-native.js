@@ -140,6 +140,9 @@ function artRead(id){
  if(!job.done)return {done:false};
  artJobs.delete(String(id));return {done:true,data:job.data};
 }
+// Built-in symbols are drawn locally in Compose, independently of poster I/O.
+var settingsGlyphs={account:'account',interface:'display',player:'player',parser:'parser',server:'server',tmdb:'database',plugins:'plugin',parental_control:'shield',more:'settings',content_rows:'channels'};
+var menuGlyphs={main:'home',feed:'feed',movie:'movie',cartoon:'cartoon',tv:'channels',catalog:'collection',filter:'parser',relise:'calendar',anime:'cartoon',history:'history',favorite:'bookmark',bookmarks:'bookmark',timetable:'calendar',mytorrents:'download',settings:'settings',about:'info',console:'terminal',edit:'sort',search:'search'};
 function action(el,c){
  var title=el.getAttribute('data-cinema-title')||label(el,'.settings-folder__name,.settings-param__name,.menu__text,.search-source__tab,.selectbox-item__title,span,.tooltip')||text(el,300)||el.getAttribute('aria-label')||el.getAttribute('title')||'';
  if(!title){
@@ -165,10 +168,16 @@ function action(el,c){
  var kind=el.getAttribute('data-type')||el.getAttribute('data-component')||el.getAttribute('data-action')||'';
  var settingName=el.getAttribute('data-name')||'', toggle=null;
  var settingRow=el.matches('.settings-param,.settings-folder'), menuRow=el.matches('.menu__item');
- if(kind==='toggle'&&settingName){
-  try{var current=Lampa.Storage.field(settingName),options=Lampa.Params.values[settingName];if(options&&Object.keys(options).sort().join(',')==='false,true'){toggle=String(current)==='true';kind='switch';}}catch(e){}
- }
+ var nativeGlyph='';
+ if(el.getAttribute('data-cin-builtin')==='true'&&Object.prototype.hasOwnProperty.call(settingsGlyphs,kind))nativeGlyph=settingsGlyphs[kind];
+ if(menuRow&&Object.prototype.hasOwnProperty.call(menuGlyphs,kind))nativeGlyph=menuGlyphs[kind];
  var value=label(el,'.settings-param__value,.search-source__count',300);
+ if(settingName&&(kind==='toggle'||kind==='select')){
+  try{var options=Lampa.Params.values[settingName],current=String(Lampa.Storage.field(settingName));
+   if(options&&Object.prototype.hasOwnProperty.call(options,current))value=Lampa.Lang.translate(options[current]);
+   if(kind==='toggle'&&options&&Object.keys(options).sort().join(',')==='false,true'){toggle=current==='true';kind='switch';}
+  }catch(e){}
+ }
  // Native projection must not display stored passwords, tokens or API keys.
  if(kind==='input'||/password|token|secret|key/i.test(settingName))value=value?'••••••':'';
 
@@ -188,7 +197,9 @@ function action(el,c){
  if(el.classList.contains('search-history-key'))kind='history';
  if(el.classList.contains('selectbox-item--checkbox'))kind='checkbox';
  }
- return {id:remember(el,c),title:title.slice(0,300),value:value,description:label(el,'.settings-param__descr,.settings-param__description,.selectbox-item__subtitle',400),kind:kind,icon:elementArt(el),selected:toggle!==null?toggle:el.classList.contains('active')||el.classList.contains('selected')||el.classList.contains('picked')||el.classList.contains('selectbox-item--checked')};
+ var description=label(el,'.settings-param__descr,.settings-param__description,.selectbox-item__subtitle',400);
+ if(settingRow&&['background','background_type','black_style','glass_style','glass_opacity','mask','scroll_type','menu_always'].includes(settingName))description='Оформление HTML-экранов Lampa и расширений';
+ return {id:remember(el,c),title:title.slice(0,300),value:value,description:description,kind:kind,glyph:nativeGlyph,icon:nativeGlyph?'':elementArt(el),selected:toggle!==null?toggle:el.classList.contains('active')||el.classList.contains('selected')||el.classList.contains('picked')||el.classList.contains('selectbox-item--checked')};
 }
 function card(el,c){
  var d=el.card_data||el.cinema_card_data||{}, tile=el.classList.contains('surs-tile')||el.classList.contains('card--button-compact')||d.source==='custom'&&!!q(el,'.card__view'), title=label(el,'.card__title',400)||String(d.title||d.name||'').slice(0,400);
@@ -381,7 +392,7 @@ function snapshotCore(){
   return localSurface(result,c);
  }
  if(root&&root.classList.contains('activity--load')&&(catalog.indexOf(a.component)>=0||a.component==='full')&&(normal.indexOf(ctl)>=0||ctl==='loading')){
-  result.scope=key(root)+':content';result.title=String(a.title||'Кинотека');result.route=a.component==='main'?'home':a.component==='full'?'pending':'catalog';result.loading=true;
+  result.scope=key(root)+':content';result.title=String(a.title||'Кинотека');result.route=a.component==='main'?'home':a.component==='full'?'pending':'catalog';result.loading=true;result.offline=navigator.onLine===false;
   if(a.component==='full'){result.notice='Открываем карточку';result.detailPending=true;}else result.rows=rows(root,c);
   return result;
  }

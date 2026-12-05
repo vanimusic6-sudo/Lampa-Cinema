@@ -22,12 +22,20 @@ export default{
 
     },
 
+    // Warm the first viewport with actual rows as soon as the provider returns.
+    // The same next_wait gate handles both startup and later scroll demand.
+    onCinemaFill: function(){
+        if(this.cinemaInitialRows&&!this.destroyed&&this.activity.is_started&&!this.next_wait&&!this.loaded.length&&!this.cinemaEnded&&!this.cinemaPageError&&this.items.length>0&&this.items.length<this.cinemaInitialRows)this.emit('loadNext')
+    },
+    onStart: function(){
+        if(this.cinemaInitialRows)Promise.resolve().then(()=>{if(!this.destroyed)this.emit('cinemaFill')})
+    },
     onCinemaDrain: function(){
         this.cinemaDrainTimer=null
         if(this.destroyed)return
         if(this.loaded.length){this.emit('pushLoaded');this.cinemaRevision++}
         if(this.loaded.length)this.cinemaDrainTimer=setTimeout(()=>this.emit('cinemaDrain'),32)
-
+        else if(this.cinemaInitialRows)Promise.resolve().then(()=>{if(!this.destroyed)this.emit('cinemaFill')})
     },
     onDestroy: function(){clearTimeout(this.cinemaDrainTimer)},
 

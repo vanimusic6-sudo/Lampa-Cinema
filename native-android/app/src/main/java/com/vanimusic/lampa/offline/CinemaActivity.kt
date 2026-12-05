@@ -159,7 +159,8 @@ class CinemaActivity : MainActivity() {
                     while (true) {
                         if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) poll()
                         val elapsed = android.os.SystemClock.elapsedRealtime() - start
-                        if ((screen.ready && elapsed > 950L) || elapsed > 10000L) starting = false
+                        if ((screen.ready && screen.route!="pending" && elapsed > 500L) || screen.route=="error") starting = false
+                        else if(starting&&elapsed>100000L){screen=Screen(route="error",notice="Не удалось завершить запуск кинотеки");starting=false}
                         delay(if(starting||screen.route=="pending")150L else if(screen.route=="player"||screen.loading)240L else if(screen.route=="home"||screen.route=="catalog")400L else 400L)
                     }
                 }
@@ -355,7 +356,7 @@ private val LocalCinemaInteractive=staticCompositionLocalOf{true}
 private data class UiPrefs(val animation:Boolean=true,val advanced:Boolean=true,val size:String="normal",val poster:Boolean=true,val cover:Boolean=true,val reactions:Boolean=true)
 private val LocalUiPrefs=staticCompositionLocalOf{UiPrefs()}
 
-private data class Action(val id:String,val title:String,val value:String,val description:String,val kind:String,val selected:Boolean,val icon:String="")
+private data class Action(val id:String,val title:String,val value:String,val description:String,val kind:String,val selected:Boolean,val icon:String="",val glyph:String="")
 private data class Film(val id:String,val title:String,val meta:String,val poster:String,val backdrop:String,val description:String,val rating:String,val shape:String="poster",val disabled:Boolean=false)
 private data class Rail(val id:String,val title:String,val cards:List<Film>,val actions:List<Action>,val media:String="")
 private data class Screen(
@@ -373,7 +374,7 @@ private fun art(value:String) = value.takeIf { directArt(it)||webArtRule.matches
 private fun JSONArray?.objects(max:Int):List<JSONObject> = if(this==null) emptyList() else (0 until minOf(length(),max)).mapNotNull { optJSONObject(it) }
 private fun parseActions(a:JSONArray?) = a.objects(500).mapNotNull {
     val id=it.optString("id")
-    if(!token.matches(id)) null else Action(id,it.optString("title").take(300),it.optString("value").take(300),it.optString("description").take(400),it.optString("kind").take(64),it.optBoolean("selected"),art(it.optString("icon")))
+    if(!token.matches(id)) null else Action(id,it.optString("title").take(300),it.optString("value").take(300),it.optString("description").take(400),it.optString("kind").take(64),it.optBoolean("selected"),art(it.optString("icon")),it.optString("glyph").take(32))
 }.distinctBy { it.id }
 private fun parseScreen(raw:String?):Screen {
     require(!raw.isNullOrBlank() && raw != "null" && raw.length <= 8_000_000) { "Invalid snapshot" }
@@ -515,7 +516,9 @@ private fun actionIcon(a:Action):String{
 }
 
 @Composable private fun ActionGlyph(a:Action,tint:Color,modifier:Modifier=Modifier.size(23.dp)){
-    if(a.icon.isNotBlank())Art(a.icon,modifier,ContentScale.Fit,true,deferPlaceholder=true){Glyph(actionIcon(a),tint,Modifier.fillMaxSize())}
+    val builtin=a.glyph.takeIf{it in setOf("account","display","player","parser","server","database","plugin","shield","settings","channels","home","feed","movie","cartoon","collection","calendar","history","bookmark","download","info","terminal","sort","search")}
+    if(builtin!=null)Glyph(builtin,tint,modifier)
+    else if(a.icon.isNotBlank())Art(a.icon,modifier,ContentScale.Fit,true){Glyph(actionIcon(a),tint,Modifier.fillMaxSize())}
     else Glyph(actionIcon(a),tint,modifier)
 }
 
@@ -529,7 +532,11 @@ private fun actionIcon(a:Action):String{
                 "sort"->{line(4f,6f,20f,6f);line(4f,12f,15f,12f);line(4f,18f,10f,18f)}
                 "home" -> {drawPath(Path().apply{moveTo(3f,10f);lineTo(12f,3f);lineTo(21f,10f);lineTo(21f,21f);lineTo(15f,21f);lineTo(15f,14f);lineTo(9f,14f);lineTo(9f,21f);lineTo(3f,21f);close()},tint,style=stroke)}
                 "search" -> {drawCircle(tint,7f,Offset(10f,10f),style=stroke);line(15f,15f,21f,21f)}
-                "settings" -> {drawCircle(tint,7.1f,Offset(12f,12f),style=stroke);drawCircle(tint,2.6f,Offset(12f,12f),style=stroke);for(i in 0..7){val a=i*Math.PI/4;val x=kotlin.math.cos(a).toFloat();val y=kotlin.math.sin(a).toFloat();line(12+7*x,12+7*y,12+10*x,12+10*y)}}
+                "settings" -> {val outline=Path();for(i in 0..31){val a=i*Math.PI/16;val r=if(i%4==1||i%4==2)10f else 7.5f;val x=12+r*kotlin.math.cos(a).toFloat();val y=12+r*kotlin.math.sin(a).toFloat();if(i==0)outline.moveTo(x,y)else outline.lineTo(x,y)};outline.close();drawPath(outline,tint,style=stroke);drawCircle(tint,3f,Offset(12f,12f),style=stroke)}
+                "feed"->{for(y in listOf(5f,12f,19f)){drawCircle(tint,1.5f,Offset(4f,y));line(9f,y,21f,y)}}
+                "calendar"->{drawPath(Path().apply{moveTo(4f,5f);lineTo(20f,5f);lineTo(20f,21f);lineTo(4f,21f);close()},tint,style=stroke);line(4f,10f,20f,10f);line(8f,3f,8f,7f);line(16f,3f,16f,7f);for(x in listOf(8f,12f,16f))drawCircle(tint,1f,Offset(x,15f))}
+                "cartoon"->{drawCircle(tint,9f,Offset(12f,12f),style=stroke);drawCircle(tint,1.25f,Offset(8f,10f));drawCircle(tint,1.25f,Offset(16f,10f));drawArc(tint,0f,180f,false,topLeft=Offset(7f,10f),size=Size(10f,7f),style=stroke)}
+                "terminal"->{drawPath(Path().apply{moveTo(3f,4f);lineTo(21f,4f);lineTo(21f,20f);lineTo(3f,20f);close()},tint,style=stroke);line(7f,8f,11f,12f);line(11f,12f,7f,16f);line(13f,16f,17f,16f)}
                 "back" -> {line(15f,5f,8f,12f);line(8f,12f,15f,19f)}
                 "play" -> drawPath(Path().apply{moveTo(8f,4f);lineTo(21f,12f);lineTo(8f,20f);close()},tint)
                 "more" -> for(x in listOf(5f,12f,19f)) drawCircle(tint,1.8f,Offset(x,12f))
@@ -805,9 +812,8 @@ private fun actionIcon(a:Action):String{
     val nearEnd by remember(isGrid,gridState,listState){derivedStateOf{if(isGrid){val l=gridState.layoutInfo;l.totalItemsCount>0&&(l.visibleItemsInfo.maxOfOrNull{it.index}?:-1)>=l.totalItemsCount-12}else{val l=listState.layoutInfo;l.totalItemsCount>0&&(l.visibleItemsInfo.maxOfOrNull{it.index}?:-1)>=l.totalItemsCount-4}}}
     // Demand comes from the visible viewport; the activity serializes it with bridge frames.
     val interactive=LocalCinemaInteractive.current
-    val warmup=s.route=="home"&&s.rows.size<5
-    LaunchedEffect(interactive,nearEnd,warmup,s.pageRevision,s.canLoadMore,s.loading,s.pageError){
-        if(interactive&&(nearEnd||warmup)&&s.canLoadMore&&!s.loading&&!s.pageError)nextPage()
+    LaunchedEffect(interactive,nearEnd,s.pageRevision,s.canLoadMore,s.loading,s.pageError){
+        if(interactive&&nearEnd&&s.canLoadMore&&!s.loading&&!s.pageError)nextPage()
     }
     val heroes=remember(s.rows.firstOrNull(),s.route){if(s.route=="home")s.rows.firstOrNull()?.cards.orEmpty().filter{it.backdrop.isNotEmpty()&&it.shape=="poster"}.distinctBy{it.title}.take(5) else emptyList()}
     if(isGrid){
@@ -825,7 +831,9 @@ private fun actionIcon(a:Action):String{
         if(s.actions.isNotEmpty()&&s.rows.isNotEmpty())item(key="filters"){ActionStrip(s.actions,act,wide)}
         items(s.rows,key={it.id}){rail->RailView(rail,wide,act)}
         if((s.loading||s.pageError)&&s.rows.isNotEmpty())item(key="more-content"){PageStatus(s,nextPage)}
-        if(s.rows.isEmpty()&&s.loading)item{LoadingSkeleton(wide)}
+        if(s.rows.isEmpty()&&s.loading)item(key="initial-load"){
+            if(s.route=="home")PageStatus(s,nextPage) else LoadingSkeleton(wide)
+        }
         if(s.rows.isEmpty()&&!s.loading)item{
             Column(Modifier.fillMaxWidth().padding(horizontal=if(wide)64.dp else 24.dp,vertical=if(wide)64.dp else 42.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(12.dp)){
                 Box(Modifier.size(86.dp).clip(RoundedCornerShape(26.dp)).background(Panel),contentAlignment=Alignment.Center){LampMark(Modifier.size(70.dp))}
@@ -1165,7 +1173,7 @@ private fun optionSubtitle(a:Action):String{
                 if(a.description.isNotBlank())Text(a.description,color=Quiet,fontSize=13.sp,lineHeight=18.sp)
             }
             if(a.kind=="switch"){
-                Switch(checked=a.selected,onCheckedChange=null,colors=SwitchDefaults.colors(checkedThumbColor=Ink,checkedTrackColor=Accent,uncheckedThumbColor=Quiet,uncheckedTrackColor=Raised,uncheckedBorderColor=Hairline))
+                Switch(checked=a.selected,onCheckedChange=if(LocalCinemaTv.current)null else { _ -> act(a.id,false) },colors=SwitchDefaults.colors(checkedThumbColor=Ink,checkedTrackColor=Accent,uncheckedThumbColor=Quiet,uncheckedTrackColor=Raised,uncheckedBorderColor=Hairline))
             } else if(choice||a.kind=="checkbox"){
                 Box(Modifier.size(22.dp).clip(RoundedCornerShape(if(a.kind=="checkbox")6.dp else 11.dp)).background(if(a.selected)Ivory else Raised).border(1.dp,if(a.selected)Ivory else Hairline,RoundedCornerShape(if(a.kind=="checkbox")6.dp else 11.dp)),contentAlignment=Alignment.Center){
                     if(a.selected)Canvas(Modifier.size(14.dp)){drawLine(Ink,Offset(size.width*.15f,size.height*.52f),Offset(size.width*.42f,size.height*.79f),2.dp.toPx(),cap=StrokeCap.Round);drawLine(Ink,Offset(size.width*.42f,size.height*.79f),Offset(size.width*.86f,size.height*.23f),2.dp.toPx(),cap=StrokeCap.Round)}

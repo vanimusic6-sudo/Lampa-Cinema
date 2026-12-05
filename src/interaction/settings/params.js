@@ -310,7 +310,7 @@ function select(name, select_data, select_default_value){
  * @param {object} elems
  */
 function bind(elems, elems_html){
-    elems.on('hover:enter',(event)=>{
+    elems.off('.lampaParams').on('hover:enter.lampaParams',(event)=>{
         let elem = $(event.currentTarget)
         let type = elem.data('type')
         let name = elem.data('name')
@@ -405,7 +405,7 @@ function bind(elems, elems_html){
                 }
             })
         }
-    }).on('hover:hover hover:touch',(e)=>{
+    }).on('hover:hover.lampaParams hover:touch.lampaParams',(e)=>{
         Navigator.focused(e.target)
     }).each(function(){
         if(!$(this).data('static')) update($(this),elems,elems_html)
