@@ -58,6 +58,7 @@ jobs:
           java -cp "$RUNNER_TEMP/cinema-dispatch-tests" com.vanimusic.lampa.offline.CinemaDispatchTest
           java -cp "$RUNNER_TEMP/cinema-dispatch-tests" com.vanimusic.lampa.offline.CinemaPlaybackStateTest
           java -cp "$RUNNER_TEMP/cinema-dispatch-tests" com.vanimusic.lampa.offline.CinemaLayoutTest
+          if command -v kotlinc >/dev/null 2>&1; then bash design/tests/presentation-check.sh; else echo "Standalone Kotlin policy tests require kotlinc; Android compilation still runs"; fi
           node --test design/tests/feature-production.test.mjs design/tests/warm-bridge.test.cjs design/tests/cinema-feed.test.mjs
           npm install --ignore-scripts --no-audit --no-fund
           npm run build:offline
