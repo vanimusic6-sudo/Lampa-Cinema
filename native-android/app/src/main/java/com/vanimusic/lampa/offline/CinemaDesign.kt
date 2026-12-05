@@ -123,7 +123,7 @@ import javax.net.ssl.HttpsURLConnection
     val tv=LocalCinemaTv.current
     val motion=LocalUiPrefs.current.animation
     val scale by animateFloatAsState(if(tv||!motion||!interactive)1f else if(pressed).965f else 1f,
-        spring(dampingRatio=.92f,stiffness=Spring.StiffnessMediumHigh),label="tileMotion")
+        spring(dampingRatio=.92f,stiffness=Spring.StiffnessMedium),label="tileMotion")
     val ring by animateColorAsState(if(focused&&interactive)Accent else Color.Transparent,tween(if(!motion)0 else if(tv)90 else 170),label="focusRing")
     val fill=if(focused&&interactive&&color!=Ivory&&color!=Accent&&color!=Color.Transparent)androidx.compose.ui.graphics.lerp(color,Raised,.35f) else color
     Box(modifier.then(if(tv)Modifier else Modifier.graphicsLayer{scaleX=scale;scaleY=scale})
