@@ -112,22 +112,25 @@ import javax.net.ssl.HttpsURLConnection
 
 @Composable internal fun SearchPage(s:Screen,wide:Boolean,act:(String,Boolean)->Unit,cmd:(String,String)->Unit){
     var query by remember(s.scope){mutableStateOf(s.query)}
-    var lastSent by remember(s.scope){mutableStateOf(s.query)}
+    var lastSent by remember(s.scope){mutableStateOf(normalizedQuery(s.query))}
+    val currentCmd by rememberUpdatedState(cmd)
+    val normalized=normalizedQuery(query)
+    val pending=normalized!=normalizedQuery(s.query)
     val keyboard=LocalSoftwareKeyboardController.current
     val focus=remember{FocusRequester()}
     LaunchedEffect(s.scope){if(!wide){delay(100);runCatching{focus.requestFocus()};keyboard?.show()}}
-    LaunchedEffect(query){delay(300);if(query!=lastSent){lastSent=query;cmd("query",query)}}
+    LaunchedEffect(normalized,s.scope){delay(250);if(normalized!=lastSent){lastSent=normalized;currentCmd("query",normalized)}}
     val sources=s.actions.filter{it.kind=="source"}
     val history=s.actions.filter{it.kind=="history"}
     val other=s.actions.filter{it.kind!="source"&&it.kind!="history"&&it.kind!="heading"}
     val films=remember(s.rows){s.rows.flatMap{it.cards}.distinctBy{it.id}}
-    val ordered=s.rows.sortedBy{when(it.media){"movie"->0;"tv"->1;"anime"->2;"person"->3;else->4}}
+    val ordered=remember(s.rows){s.rows.sortedBy{when(it.media){"movie"->0;"tv"->1;"anime"->2;"person"->3;else->4}}}
     val gutter=if(wide)30.dp else 16.dp
     Column(Modifier.fillMaxSize()){
         OutlinedTextField(query,{query=it.take(256)},Modifier.fillMaxWidth().padding(horizontal=gutter,vertical=8.dp).focusRequester(focus),
             placeholder={Text("Фильм, сериал, актёр",color=Quiet)},singleLine=true,shape=RoundedCornerShape(16.dp),
             leadingIcon={Glyph("search",Quiet)},trailingIcon={if(query.isNotEmpty())IconButton(onClick={query=""}){Glyph("close",Quiet)}},
-            keyboardOptions=KeyboardOptions(imeAction=ImeAction.Search),keyboardActions=KeyboardActions(onSearch={lastSent=query;cmd("query",query);keyboard?.hide()}),
+            keyboardOptions=KeyboardOptions(imeAction=ImeAction.Search),keyboardActions=KeyboardActions(onSearch={lastSent=normalized;currentCmd("query",normalized);keyboard?.hide()}),
             colors=OutlinedTextFieldDefaults.colors(focusedTextColor=Ivory,unfocusedTextColor=Ivory,focusedBorderColor=Accent,unfocusedBorderColor=Hairline,cursorColor=Accent,focusedContainerColor=Panel,unfocusedContainerColor=Panel))
         if(sources.isNotEmpty())LazyRow(contentPadding=PaddingValues(horizontal=gutter,vertical=6.dp),horizontalArrangement=Arrangement.spacedBy(8.dp)){
             items(sources,key={it.id}){a->FocusTile(Modifier.heightIn(min=42.dp),shape=RoundedCornerShape(22.dp),color=if(a.selected)Accent else Panel,onClick={act(a.id,false)}){Text(listOf(a.title,a.value.takeIf{query.length>=3&&it!="0"}.orEmpty()).filter{it.isNotBlank()}.joinToString(" · "),Modifier.padding(horizontal=14.dp,vertical=10.dp),color=if(a.selected)Ink else Ivory,fontSize=13.sp,fontWeight=FontWeight.Medium)}}
@@ -141,15 +144,15 @@ import javax.net.ssl.HttpsURLConnection
                     }
                 }
             }
-            if(s.loading&&films.isEmpty())item(key="search-loading"){LoadingSkeleton(wide)}
-            if(films.isEmpty()&&!s.loading)item(key="search-empty"){
+            if((pending||s.loading)&&films.isEmpty())item(key="search-loading"){Row(Modifier.fillMaxWidth().padding(24.dp),horizontalArrangement=Arrangement.Center){CircularProgressIndicator(Modifier.size(24.dp),color=Accent,strokeWidth=2.dp)}}
+            if(films.isEmpty()&&!s.loading&&!pending)item(key="search-empty"){
                 Column(Modifier.fillMaxWidth().padding(horizontal=gutter,vertical=20.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
                     Text(if(query.isBlank())"Найдите что-то для вечера" else if(query.length<3)"Введите ещё немного" else "Результаты поиска",color=Ivory,fontSize=20.sp,fontWeight=FontWeight.SemiBold)
                     Text(if(query.isBlank())"Название фильма, сериала или имя актёра" else s.notice.ifBlank{"Ничего не найдено"},color=Quiet,fontSize=14.sp,lineHeight=20.sp)
                 }
             }
-            items(ordered,key={it.id}){rail->RailView(rail,wide,{id,longPress->keyboard?.hide();act(id,longPress)})}
-            if(s.loading&&films.isNotEmpty())item(key="search-progress"){Row(Modifier.fillMaxWidth().padding(16.dp),horizontalArrangement=Arrangement.Center){CircularProgressIndicator(Modifier.size(24.dp),color=Accent,strokeWidth=2.dp)}}
+            items(if(pending)emptyList() else ordered,key={it.id}){rail->RailView(rail,wide,{id,longPress->keyboard?.hide();act(id,longPress)})}
+            if((pending||s.loading)&&films.isNotEmpty())item(key="search-progress"){Row(Modifier.fillMaxWidth().padding(16.dp),horizontalArrangement=Arrangement.Center){CircularProgressIndicator(Modifier.size(24.dp),color=Accent,strokeWidth=2.dp)}}
             if(other.isNotEmpty())item(key="search-actions"){ActionStrip(other,act,wide)}
         }
     }

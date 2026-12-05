@@ -117,14 +117,12 @@ import javax.net.ssl.HttpsURLConnection
     val nearEnd by remember(isGrid,gridState,listState){derivedStateOf{if(isGrid){val l=gridState.layoutInfo;l.totalItemsCount>0&&(l.visibleItemsInfo.maxOfOrNull{it.index}?:-1)>=l.totalItemsCount-12}else{val l=listState.layoutInfo;l.totalItemsCount>0&&(l.visibleItemsInfo.maxOfOrNull{it.index}?:-1)>=l.totalItemsCount-4}}}
     val interactive=LocalCinemaInteractive.current
     val home=s.route=="home"
-    val heroes=remember(s.rows.firstOrNull(),s.route){if(home)s.rows.firstOrNull()?.cards.orEmpty().filter{it.backdrop.isNotEmpty()&&it.shape=="poster"}.distinctBy{it.title}.take(5) else emptyList()}
+    val heroes=remember(s.rows.firstOrNull(),s.route){if(home)s.rows.firstOrNull()?.cards.orEmpty().filter{!it.disabled&&it.backdrop.isNotEmpty()&&it.shape=="poster"}.distinctBy{it.title}.take(5) else emptyList()}
     val headerItems=(if(heroes.isNotEmpty())1 else 0)+(if(s.actions.isNotEmpty()&&s.rows.isNotEmpty())1 else 0)
     // Keep four rows beyond the visible rows. Quantize demand to pairs of rows
     // so a moving viewport does not issue a command for every pixel or frame.
     val target by remember(listState,headerItems,s.rows.size){derivedStateOf{
-        val lastVisible=(listState.layoutInfo.visibleItemsInfo.maxOfOrNull{it.index}?:-1)-headerItems
-        val visibleRows=(lastVisible+1).coerceIn(0,s.rows.size)
-        ((visibleRows+5)/2*2).coerceIn(4,400)
+        catalogueTarget(listState.layoutInfo.visibleItemsInfo.maxOfOrNull{it.index}?:-1,headerItems,s.rows.size)
     }}
     LaunchedEffect(interactive,home,target,s.canLoadMore,s.pageError,s.scope){
         if(interactive&&home&&s.canLoadMore&&!s.pageError&&target>s.rows.size)prefetch(target)
@@ -177,7 +175,7 @@ import javax.net.ssl.HttpsURLConnection
     val pager=rememberPagerState(pageCount={films.size})
     Column(verticalArrangement=Arrangement.spacedBy(12.dp)){
         HorizontalPager(state=pager,contentPadding=PaddingValues(horizontal=if(wide)24.dp else 16.dp),pageSpacing=12.dp){ page ->
-            val f=films[page]
+            val f=films.getOrNull(page)?:return@HorizontalPager
             Box(Modifier.then(if(tv||!motion)Modifier else Modifier.graphicsLayer{
                 val distance=kotlin.math.abs((pager.currentPage-page)+pager.currentPageOffsetFraction).coerceIn(0f,1f)
                 scaleX=1f-.055f*distance;scaleY=scaleX;alpha=1f-.20f*distance
@@ -223,7 +221,7 @@ import javax.net.ssl.HttpsURLConnection
                 rail.actions.firstOrNull()?.let{a->FocusTile(Modifier.heightIn(min=44.dp).widthIn(max=120.dp).semantics{contentDescription=a.title},shape=RoundedCornerShape(14.dp),color=Color.Transparent,onClick={act(a.id,false)}){Row(Modifier.padding(horizontal=8.dp,vertical=10.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(3.dp)){Text(a.title,fontSize=12.sp,color=Quiet,maxLines=1,overflow=TextOverflow.Ellipsis);Glyph("next",Quiet,Modifier.size(15.dp))}}}
             }
         }
-        LazyRow(contentPadding=PaddingValues(horizontal=gutter),horizontalArrangement=Arrangement.spacedBy(if(wide)14.dp else 8.dp)){
+        LazyRow(contentPadding=PaddingValues(horizontal=gutter),horizontalArrangement=Arrangement.spacedBy(if(wide)14.dp else 10.dp)){
             items(rail.cards,key={it.id}){f->FilmTile(f,wide,act,Modifier.width(when(f.shape){"logo"->if(wide)180.dp else 142.dp;"episode"->if(wide)228.dp else 174.dp;"person"->if(wide)114.dp else 94.dp;else->if(wide)148.dp else 122.dp}))}
             items(rail.actions.drop(1),key={it.id}){a->FocusTile(Modifier.width(124.dp).height(150.dp),onClick={act(a.id,false)}){Box(Modifier.fillMaxSize().padding(12.dp),contentAlignment=Alignment.Center){Text(a.title,maxLines=4,overflow=TextOverflow.Ellipsis)}}}
         }
@@ -247,7 +245,7 @@ import javax.net.ssl.HttpsURLConnection
             }
             Column(Modifier.padding(horizontal=4.dp)){
                 Text(f.title,Modifier.heightIn(min=if(f.shape=="logo")22.dp else 36.dp),fontSize=if(f.shape=="logo")12.sp else 13.sp,fontWeight=FontWeight.Medium,maxLines=2,overflow=TextOverflow.Ellipsis,lineHeight=18.sp)
-                if(f.shape!="logo"&&f.meta.isNotBlank())Text(f.meta,fontSize=12.sp,color=Quiet,maxLines=1,overflow=TextOverflow.Ellipsis,lineHeight=16.sp)
+                if(f.shape!="logo")Text(f.meta.ifBlank{" "},fontSize=12.sp,color=Quiet,maxLines=1,overflow=TextOverflow.Ellipsis,lineHeight=16.sp)
             }
         }
     }

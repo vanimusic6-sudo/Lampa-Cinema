@@ -111,67 +111,80 @@ import java.net.URL
 import javax.net.ssl.HttpsURLConnection
 
 @Composable internal fun CapsuleOnlinePage(s:Screen,wide:Boolean,act:(String,Boolean)->Unit,back:()->Unit){
-    val gutter=if(wide)32.dp else 16.dp
-    val downloading=s.onlineMode=="download"||s.onlineMode=="manage"
-    val library=s.onlineMode=="library"||s.onlineMode=="manage"
-    Column(Modifier.fillMaxSize().background(Ink)){
-        Box(Modifier.fillMaxWidth().heightIn(min=if(wide)104.dp else 92.dp)){
-            if(s.backdrop.isNotBlank())Art(s.backdrop,Modifier.matchParentSize())
-            Box(Modifier.matchParentSize().background(Brush.horizontalGradient(listOf(Ink,Ink.copy(alpha=.94f),Ink.copy(alpha=.45f)))))
-            Column(Modifier.fillMaxWidth().padding(horizontal=gutter,vertical=10.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
-                Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
-                    FocusTile(Modifier.size(44.dp).semantics{contentDescription="Назад"},color=Panel,onClick=back){Glyph("back")}
-                    Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(3.dp)){
-                        Text(if(library)"Загрузки" else "Capsule Online",color=Accent,fontSize=11.sp,fontWeight=FontWeight.Medium)
-                        Text(s.title,fontSize=if(wide)25.sp else 21.sp,fontWeight=FontWeight.Bold,maxLines=2,overflow=TextOverflow.Ellipsis)
+    val downloading=s.onlineMode in setOf("download","manage")
+    val library=s.onlineMode in setOf("library","manage")
+    BoxWithConstraints(Modifier.fillMaxSize().background(Ink)){
+        val layout=CinemaLayout.from(maxWidth.value,maxHeight.value,LocalCinemaTv.current)
+        val gutter=layout.gutter.dp
+        val sideSeasons=wide&&maxWidth>=640.dp&&s.onlineSeasons.isNotEmpty()
+        Column(Modifier.fillMaxSize()){
+            OnlineHeader(s,library,gutter,back)
+            Row(Modifier.weight(1f).fillMaxWidth()){
+                if(sideSeasons){
+                    LazyColumn(Modifier.width(154.dp).fillMaxHeight().padding(horizontal=10.dp),contentPadding=PaddingValues(vertical=12.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
+                        item{Text("Сезоны",Modifier.padding(10.dp),color=Quiet,fontSize=12.sp,fontWeight=FontWeight.Medium)}
+                        items(s.onlineSeasons,key={it.id}){item->OnlineControl(item,act,Modifier.fillMaxWidth())}
                     }
+                    VerticalDivider(color=Hairline.copy(alpha=.5f))
                 }
-                if(s.meta.isNotBlank())Text(s.meta,Modifier.padding(start=56.dp),color=Quiet,fontSize=12.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
-            }
-        }
-        if(s.onlineControls.isNotEmpty())LazyRow(contentPadding=PaddingValues(horizontal=gutter,vertical=8.dp),horizontalArrangement=Arrangement.spacedBy(9.dp)){
-            items(s.onlineControls,key={it.id}){item->OnlineControl(item,act)}
-        }
-        if(s.loading)LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal=gutter,vertical=4.dp),color=Accent,trackColor=Hairline)
-        if(s.notice.isNotBlank())Text(s.notice,Modifier.padding(horizontal=gutter,vertical=8.dp),color=Quiet,fontSize=13.sp,maxLines=3,overflow=TextOverflow.Ellipsis)
-        if(!wide&&s.onlineSeasons.isNotEmpty())LazyRow(contentPadding=PaddingValues(horizontal=gutter,vertical=8.dp),horizontalArrangement=Arrangement.spacedBy(8.dp)){
-            items(s.onlineSeasons,key={it.id}){item->OnlineControl(item,act)}
-        }
-        Row(Modifier.weight(1f).fillMaxWidth()){
-            if(wide&&s.onlineSeasons.isNotEmpty())LazyColumn(Modifier.width(164.dp).fillMaxHeight().padding(start=gutter,end=10.dp),contentPadding=PaddingValues(vertical=12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
-                items(s.onlineSeasons,key={it.id}){item->OnlineControl(item,act,Modifier.fillMaxWidth())}
-            }
-            LazyColumn(Modifier.weight(1f).fillMaxHeight(),contentPadding=PaddingValues(start=if(wide&&s.onlineSeasons.isNotEmpty())12.dp else gutter,end=gutter,top=10.dp,bottom=24.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
-                items(s.onlineEntries,key={it.id}){item->
-                    FocusTile(Modifier.fillMaxWidth().heightIn(min=if(wide)104.dp else 86.dp),shape=RoundedCornerShape(12.dp),color=if(item.selected)Raised else if(item.disabled)Ink else Panel.copy(alpha=.65f),onClick={if(!item.disabled)act(item.id,false)},onLong=if(item.disabled)null else ({act(item.id,true)}),enabled=!item.disabled){
-                        Row(Modifier.fillMaxWidth().padding(10.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
-                            Box(Modifier.width(if(wide)150.dp else 108.dp).aspectRatio(16f/9f).clip(RoundedCornerShape(9.dp)),contentAlignment=Alignment.Center){
-                                Art(item.art,Modifier.fillMaxSize()){Glyph(if(library)"download" else "trailer",Quiet)}
-                                if(item.disabled)Box(Modifier.fillMaxSize().background(Ink.copy(alpha=.42f)))
-                            }
-                            Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(4.dp)){
-                                Text(item.title,color=if(item.disabled)Quiet else Ivory,fontSize=if(wide)18.sp else 15.sp,fontWeight=FontWeight.SemiBold,maxLines=2,overflow=TextOverflow.Ellipsis)
-                                if(item.value.isNotBlank())Text(item.value,color=if(item.selected)Accent else Quiet,fontSize=12.sp,maxLines=2,overflow=TextOverflow.Ellipsis)
-                                if(wide&&item.description.isNotBlank())Text(item.description,color=Quiet,fontSize=12.sp,maxLines=2,overflow=TextOverflow.Ellipsis)
-                                if(item.progress>0f)LinearProgressIndicator(progress={item.progress/100f},modifier=Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(3.dp)),color=if(item.progress>=100f)Color(0xff56c995) else if(item.progress<35f)Color(0xffe35a59) else Accent,trackColor=Hairline)
-                            }
-                            if(item.disabled&&item.value.contains("Загружено"))Glyph("download",Color(0xff56c995),Modifier.size(21.dp))
-                            if(!item.disabled){
-                                if(downloading)Box(Modifier.size(24.dp).clip(RoundedCornerShape(7.dp)).border(1.dp,if(item.selected)Accent else Quiet,RoundedCornerShape(7.dp)).background(if(item.selected)Accent else Color.Transparent),contentAlignment=Alignment.Center){if(item.selected)Text("✓",color=Ink,fontWeight=FontWeight.Bold)}
-                                else Glyph(if(library)"next" else "play",if(item.selected)Accent else Ivory,Modifier.size(23.dp))
-                            }
-                        }
+                LazyColumn(Modifier.weight(1f).fillMaxHeight(),contentPadding=PaddingValues(start=gutter,end=gutter,top=10.dp,bottom=24.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
+                    if(s.onlineControls.isNotEmpty())item(key="controls"){OnlineControls(s.onlineControls,act)}
+                    if(!sideSeasons&&s.onlineSeasons.isNotEmpty())item(key="seasons"){
+                        Column(verticalArrangement=Arrangement.spacedBy(6.dp)){Text("Сезоны",color=Quiet,fontSize=12.sp,fontWeight=FontWeight.Medium);OnlineControls(s.onlineSeasons,act)}
                     }
+                    if(s.loading)item(key="loading"){LinearProgressIndicator(Modifier.fillMaxWidth().padding(vertical=6.dp),color=Accent,trackColor=Hairline)}
+                    if(s.notice.isNotBlank())item(key="notice"){Text(s.notice,Modifier.padding(vertical=8.dp),color=Quiet,fontSize=13.sp,maxLines=4,overflow=TextOverflow.Ellipsis)}
+                    if(s.onlineEntries.isNotEmpty())item(key="entry-heading"){
+                        Text(if(library)"Материалы" else if(downloading)"Выбор эпизодов" else "Эпизоды",Modifier.padding(top=7.dp,bottom=3.dp),color=Ivory,fontSize=19.sp,fontWeight=FontWeight.SemiBold)
+                    }
+                    items(s.onlineEntries,key={it.id}){item->OnlineEntry(item,wide&&!layout.compact,downloading,library,act)}
+                    if(s.onlineEntries.isEmpty()&&!s.loading&&s.notice.isBlank())item(key="empty"){Text("Нет доступных материалов",color=Quiet,modifier=Modifier.padding(20.dp))}
                 }
-                if(s.onlineEntries.isEmpty()&&!s.loading&&s.notice.isBlank())item{Text("Нет доступных материалов",color=Quiet,modifier=Modifier.padding(20.dp))}
             }
         }
     }
 }
+@Composable private fun OnlineHeader(s:Screen,library:Boolean,gutter:androidx.compose.ui.unit.Dp,back:()->Unit){
+    Box(Modifier.fillMaxWidth().heightIn(min=80.dp)){
+        if(s.backdrop.isNotBlank())Art(s.backdrop,Modifier.matchParentSize())
+        Box(Modifier.matchParentSize().background(Brush.horizontalGradient(listOf(Ink,Ink.copy(alpha=.93f),Ink.copy(alpha=.65f)))))
+        Row(Modifier.fillMaxWidth().padding(horizontal=gutter,vertical=12.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
+            FocusTile(Modifier.size(44.dp).semantics{contentDescription="Назад"},shape=RoundedCornerShape(12.dp),color=Panel,onClick=back){Glyph("back")}
+            Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(3.dp)){
+                Text(if(library)"Загрузки" else "Capsule Online",color=Accent,fontSize=11.sp,fontWeight=FontWeight.Medium)
+                Text(s.title.ifBlank{"Видео"},color=Ivory,fontSize=21.sp,fontWeight=FontWeight.SemiBold,maxLines=2,overflow=TextOverflow.Ellipsis)
+                if(s.meta.isNotBlank())Text(s.meta,color=Quiet,fontSize=12.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
+            }
+        }
+    }
+}
+@Composable private fun OnlineControls(items:List<OnlineItem>,act:(String,Boolean)->Unit){
+    LazyRow(horizontalArrangement=Arrangement.spacedBy(8.dp)){items(items,key={it.id}){item->OnlineControl(item,act)}}
+}
+@Composable private fun OnlineEntry(item:OnlineItem,wide:Boolean,downloading:Boolean,library:Boolean,act:(String,Boolean)->Unit){
+    FocusTile(Modifier.fillMaxWidth().heightIn(min=if(wide)100.dp else 84.dp),shape=RoundedCornerShape(12.dp),color=if(item.selected)Raised else Panel,onClick={act(item.id,false)},onLong=if(item.disabled)null else ({act(item.id,true)}),enabled=!item.disabled){
+        Row(Modifier.fillMaxWidth().padding(10.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
+            Box(Modifier.width(if(wide)140.dp else 94.dp).aspectRatio(16f/9f).clip(RoundedCornerShape(8.dp)),contentAlignment=Alignment.Center){
+                Art(item.art,Modifier.fillMaxSize()){Glyph(if(library)"download" else "trailer",Quiet)}
+                if(item.disabled)Box(Modifier.fillMaxSize().background(Ink.copy(alpha=.40f)))
+            }
+            Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(4.dp)){
+                Text(item.title,color=if(item.disabled)Quiet else Ivory,fontSize=if(wide)17.sp else 15.sp,fontWeight=FontWeight.SemiBold,maxLines=2,overflow=TextOverflow.Ellipsis)
+                if(item.value.isNotBlank())Text(item.value,color=if(item.selected)Accent else Quiet,fontSize=12.sp,maxLines=2,overflow=TextOverflow.Ellipsis)
+                if(wide&&item.description.isNotBlank())Text(item.description,color=Quiet,fontSize=12.sp,maxLines=2,overflow=TextOverflow.Ellipsis)
+                if(item.progress>0f)LinearProgressIndicator(progress={item.progress.coerceIn(0f,100f)/100f},modifier=Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(3.dp)),color=if(item.progress>=100f)Color(0xff56c995) else if(item.progress<35f)Color(0xffe35a59) else Accent,trackColor=Hairline)
+            }
+            if(!item.disabled){
+                if(downloading)Box(Modifier.size(24.dp).clip(RoundedCornerShape(7.dp)).border(1.dp,if(item.selected)Accent else Quiet,RoundedCornerShape(7.dp)).background(if(item.selected)Accent else Color.Transparent),contentAlignment=Alignment.Center){if(item.selected)Glyph("check",Ink,Modifier.size(17.dp))}
+                else Glyph(if(library)"next" else "play",Ivory,Modifier.size(22.dp))
+            }else if(item.progress>=100f)Glyph("download",Color(0xff56c995),Modifier.size(20.dp))
+        }
+    }
+}
 @Composable internal fun OnlineControl(item:OnlineItem,act:(String,Boolean)->Unit,modifier:Modifier=Modifier){
-    FocusTile(modifier.widthIn(max=280.dp).heightIn(min=46.dp),shape=RoundedCornerShape(12.dp),color=if(item.selected)Accent else Panel,onClick={if(!item.disabled)act(item.id,false)},onLong=if(item.disabled)null else ({act(item.id,true)}),enabled=!item.disabled){
-        Column(Modifier.padding(horizontal=14.dp,vertical=10.dp),horizontalAlignment=Alignment.Start){
-            Text(item.title,color=if(item.selected)Ink else Ivory,fontSize=14.sp,fontWeight=FontWeight.SemiBold,maxLines=1,overflow=TextOverflow.Ellipsis)
+    FocusTile(modifier.widthIn(max=240.dp).heightIn(min=48.dp),shape=RoundedCornerShape(11.dp),color=if(item.selected)Accent else Panel,onClick={act(item.id,false)},onLong=if(item.disabled)null else ({act(item.id,true)}),enabled=!item.disabled){
+        Column(Modifier.padding(horizontal=14.dp,vertical=9.dp),verticalArrangement=Arrangement.spacedBy(3.dp)){
+            Text(item.title,color=if(item.selected)Ink else Ivory,fontSize=14.sp,fontWeight=FontWeight.Medium,maxLines=2,overflow=TextOverflow.Ellipsis)
             if(item.value.isNotBlank())Text(item.value,color=if(item.selected)Ink.copy(alpha=.8f) else Quiet,fontSize=12.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
         }
     }

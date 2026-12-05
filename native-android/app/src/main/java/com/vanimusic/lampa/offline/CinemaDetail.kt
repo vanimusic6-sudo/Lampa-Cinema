@@ -111,16 +111,14 @@ import java.net.URL
 import javax.net.ssl.HttpsURLConnection
 
 @Composable internal fun DetailPage(s:Screen,wide:Boolean,act:(String,Boolean)->Unit,back:()->Unit){
-    val primary=s.actions.firstOrNull{it.kind=="online"} ?: s.actions.firstOrNull{it.kind=="play"}
-    val download=s.actions.firstOrNull{it.kind=="download"}
     val prefs=LocalUiPrefs.current
-    val remaining=s.actions.filter{it.id!=primary?.id&&it.id!=download?.id&&(prefs.reactions||it.kind!="reaction")}
-    val quick=remaining.filter{it.kind in setOf("bookmark","reaction","subscribe")}.distinctBy{it.kind}.take(3)
-    val other=(remaining.filter{a->quick.none{it.id==a.id}}+s.extraActions).distinctBy{it.id}.filterNot{a->a.id==primary?.id||a.id==download?.id||quick.any{it.id==a.id}}
+    val actions=remember(s.actions,s.extraActions,s.headerActions,prefs.reactions){detailActions(s,prefs.reactions)}
+    val (primary,download,quick,other)=actions
     var moreActions by remember(s.scope){mutableStateOf(false)}
     val gutter=if(wide)36.dp else 18.dp
     val scroll=rememberLazyListState()
     var expanded by rememberSaveable(s.scope){mutableStateOf(false)}
+    var truncated by remember(s.scope,s.description){mutableStateOf(false)}
     val tv=LocalCinemaTv.current
     val drift by remember(tv,prefs.animation,prefs.advanced){derivedStateOf{if(!tv&&prefs.animation&&prefs.advanced&&scroll.firstVisibleItemIndex==0)scroll.firstVisibleItemScrollOffset*.06f else 0f}}
     val collapseOffset=with(androidx.compose.ui.platform.LocalDensity.current){120.dp.roundToPx()}
@@ -148,13 +146,13 @@ import javax.net.ssl.HttpsURLConnection
                 }
                 Column(Modifier.fillMaxWidth().padding(horizontal=gutter),verticalArrangement=Arrangement.spacedBy(10.dp)){
                     Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(10.dp)){
-                        if(primary!=null)FocusTile(Modifier.weight(1f).heightIn(min=56.dp),shape=RoundedCornerShape(15.dp),color=Accent,onClick={act(primary.id,false)},onLong={act(primary.id,true)}){
+                        if(primary!=null)FocusTile(Modifier.weight(1f).heightIn(min=60.dp),shape=RoundedCornerShape(15.dp),color=Accent,onClick={act(primary.id,false)},onLong={act(primary.id,true)}){
                             Row(Modifier.fillMaxWidth().padding(horizontal=12.dp,vertical=15.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.Center){
                                 Glyph("play",Ink,Modifier.size(22.dp));Spacer(Modifier.width(8.dp))
                                 Text(primary.title,color=Ink,fontWeight=FontWeight.Bold,fontSize=16.sp,maxLines=2,overflow=TextOverflow.Ellipsis)
                             }
                         }
-                        if(download!=null)FocusTile((if(primary==null)Modifier.weight(1f) else Modifier.widthIn(min=56.dp,max=if(wide)230.dp else 126.dp)).heightIn(min=56.dp),shape=RoundedCornerShape(15.dp),color=Panel,onClick={act(download.id,false)},onLong={act(download.id,true)}){
+                        if(download!=null)FocusTile((if(primary==null)Modifier.weight(1f) else Modifier.widthIn(min=56.dp,max=if(wide)230.dp else 126.dp)).heightIn(min=60.dp),shape=RoundedCornerShape(15.dp),color=Panel,onClick={act(download.id,false)},onLong={act(download.id,true)}){
                             Row(Modifier.padding(horizontal=12.dp,vertical=15.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(7.dp)){Glyph("download",Ivory,Modifier.size(21.dp));Text(download.title,color=Ivory,fontSize=13.sp,fontWeight=FontWeight.Medium,maxLines=2,overflow=TextOverflow.Ellipsis)}
                         }
                     }
@@ -176,18 +174,12 @@ import javax.net.ssl.HttpsURLConnection
                 }
                 if(s.description.isNotBlank())Column(Modifier.padding(horizontal=gutter).then(if(LocalCinemaTv.current)Modifier else Modifier.animateContentSize(tween(280,easing=FastOutSlowInEasing))),verticalArrangement=Arrangement.spacedBy(7.dp)){
                     Text("Описание",color=Ivory,fontSize=22.sp,fontWeight=FontWeight.SemiBold,letterSpacing=(-.4).sp)
-                    Text(s.description,color=Quiet,fontSize=15.sp,lineHeight=23.sp,maxLines=if(expanded||wide)Int.MAX_VALUE else 4,overflow=TextOverflow.Ellipsis)
-                    if(!wide&&s.description.length>175)FocusTile(Modifier.fillMaxWidth().heightIn(min=42.dp),shape=RoundedCornerShape(12.dp),color=Color.Transparent,onClick={expanded=!expanded}){Row(Modifier.fillMaxWidth().padding(12.dp),horizontalArrangement=Arrangement.Center,verticalAlignment=Alignment.CenterVertically){Text(if(expanded)"Свернуть" else "Подробнее",color=Ivory,fontSize=13.sp);Spacer(Modifier.width(7.dp));Glyph("next",Quiet,Modifier.size(14.dp))}}
+                    Text(s.description,color=Quiet,fontSize=15.sp,lineHeight=23.sp,maxLines=if(expanded||wide)Int.MAX_VALUE else 4,overflow=TextOverflow.Ellipsis,onTextLayout={if(!expanded&&!wide)truncated=it.hasVisualOverflow})
+                    if(!wide&&(truncated||expanded))FocusTile(Modifier.fillMaxWidth().heightIn(min=42.dp),shape=RoundedCornerShape(12.dp),color=Color.Transparent,onClick={expanded=!expanded}){Row(Modifier.fillMaxWidth().padding(12.dp),horizontalArrangement=Arrangement.Center,verticalAlignment=Alignment.CenterVertically){Text(if(expanded)"Свернуть" else "Подробнее",color=Ivory,fontSize=13.sp);Spacer(Modifier.width(7.dp));Glyph("next",Quiet,Modifier.size(14.dp))}}
                 }
             }
         }
         items(s.rows,key={it.id}){rail->RailView(rail,wide,act,detail=true)}
-        if(s.headerActions.isNotEmpty())item(key="additional-actions"){
-            Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
-                Text("Подробнее",Modifier.padding(horizontal=gutter),color=Ivory,fontSize=21.sp,fontWeight=FontWeight.SemiBold)
-                ActionStrip(s.headerActions.distinctBy{it.id},act,wide)
-            }
-        }
     }
     Box(Modifier.align(Alignment.TopCenter).fillMaxWidth().height(if(wide)124.dp else 116.dp).drawBehind{
         val a=toolbarAlpha
@@ -199,7 +191,7 @@ import javax.net.ssl.HttpsURLConnection
         }
     }
     }
-    if(moreActions)DetailMoreMenu(s.title,other,wide,{moreActions=false}){id,longPress->moreActions=false;act(id,longPress)}
+    if(moreActions&&other.isNotEmpty())DetailMoreMenu(s.title,other,wide,{moreActions=false}){id,longPress->moreActions=false;act(id,longPress)}
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

@@ -213,9 +213,8 @@ internal fun optionSubtitle(a:Action):String{
 @Composable internal fun OptionsPage(s:Screen,wide:Boolean,act:(String,Boolean)->Unit,cmd:(String,String)->Unit){
     val groups=remember(s.actions){s.actions.groupBy{optionGroup(it,false)}.toSortedMap()}
     val gutter=if(wide)36.dp else 18.dp
-    val advancedKeys=setOf("light_version","menu_always","background","background_type","black_style","glass_style","glass_opacity","mask","scroll_type","player_scale_method","player_hls_method","subtitles_ass_mode","subtitles_ass_fonts","subtitles_ass_readable","infuse_launch_mode","player_external_fullscreen","player_torrent_gst_warning")
-    val advanced=s.actions.filter{it.settingKey in advancedKeys}
-    val simple=s.actions.filterNot{it.kind=="heading"||it.settingKey in advancedKeys}
+    val advanced=remember(s.actions){settingSections(s.actions,true)}
+    val simple=remember(s.actions){settingSections(s.actions,false)}
     var expanded by rememberSaveable(s.scope){mutableStateOf(false)}
     LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(horizontal=gutter,vertical=12.dp),verticalArrangement=Arrangement.spacedBy(0.dp)){
         if(s.settingsRoot){
@@ -228,10 +227,18 @@ internal fun optionSubtitle(a:Action):String{
                 }
             }
         }else{
-            if(s.route=="settings"&&advanced.isNotEmpty()){
-                items(simple,key={it.id}){item->OptionRow(item,act,false);HorizontalDivider(color=Hairline.copy(alpha=.30f))}
+            if(s.route=="settings"){
+                simple.forEachIndexed{index,section->
+                    if(section.title.isNotBlank())item(key="basic-heading-$index"){SettingHeading(section.title)}
+                    items(section.entries,key={it.id}){item->OptionRow(item,act,false);HorizontalDivider(Modifier.padding(start=16.dp),color=Hairline.copy(alpha=.30f))}
+                }
+                if(advanced.isNotEmpty()){
                 item(key="advanced-toggle"){FocusTile(Modifier.fillMaxWidth().padding(top=12.dp).heightIn(min=52.dp),shape=RoundedCornerShape(12.dp),color=Panel,onClick={expanded=!expanded}){Row(Modifier.fillMaxWidth().padding(14.dp),verticalAlignment=Alignment.CenterVertically){Glyph("settings",Accent);Spacer(Modifier.width(12.dp));Text(if(expanded)"Скрыть дополнительные" else "Дополнительные настройки",Modifier.weight(1f),fontWeight=FontWeight.Medium);Glyph("next",Quiet)}}}
-                if(expanded)items(advanced,key={it.id}){item->OptionRow(item,act,false)}
+                if(expanded)advanced.forEachIndexed{index,section->
+                    if(section.title.isNotBlank())item(key="advanced-heading-$index"){SettingHeading(section.title)}
+                    items(section.entries,key={it.id}){item->OptionRow(item,act,false)}
+                }
+                }
             }else items(s.actions,key={it.id}){item->
                 if(item.kind=="heading")Text(item.title,Modifier.padding(top=20.dp,bottom=8.dp,start=12.dp),color=Quiet,fontSize=13.sp,fontWeight=FontWeight.Medium)
                 else OptionRow(item,act,s.route=="choice")
@@ -249,7 +256,7 @@ internal fun optionSubtitle(a:Action):String{
                 ActionGlyph(a,Accent,Modifier.size(22.dp))
             }
             Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(4.dp)){
-                Text(a.title,color=Ivory,fontWeight=FontWeight.Medium,fontSize=15.sp,lineHeight=20.sp)
+                Text(a.title,color=Ivory,fontWeight=FontWeight.Medium,fontSize=15.sp,lineHeight=20.sp,maxLines=3,overflow=TextOverflow.Ellipsis)
                 if(a.value.isNotBlank()&&a.kind!="switch")Text(a.value,color=Quiet,fontSize=13.sp,lineHeight=18.sp)
                 if(a.description.isNotBlank())Text(a.description,color=Quiet,fontSize=12.sp,lineHeight=17.sp,maxLines=3,overflow=TextOverflow.Ellipsis)
             }
@@ -263,3 +270,5 @@ internal fun optionSubtitle(a:Action):String{
         }
     }
 }
+
+@Composable private fun SettingHeading(title:String){Text(title,Modifier.padding(top=20.dp,bottom=8.dp,start=12.dp),color=Quiet,fontSize=12.sp,fontWeight=FontWeight.SemiBold)}
