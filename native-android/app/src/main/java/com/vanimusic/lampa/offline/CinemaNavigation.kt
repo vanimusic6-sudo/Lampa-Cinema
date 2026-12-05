@@ -110,11 +110,22 @@ import java.io.ByteArrayOutputStream
 import java.net.URL
 import javax.net.ssl.HttpsURLConnection
 
+internal val mobileNavigation=listOf("home" to "Главная","search" to "Поиск","settings" to "Настройки")
+@Composable internal fun NavigationRailContent(s:Screen,layout:CinemaLayout,cmd:(String,String)->Unit){
+    Column(Modifier.width(layout.railWidth.dp).fillMaxHeight().background(Ink).padding(horizontal=8.dp,vertical=16.dp),
+        horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(8.dp)){
+        LampMark(Modifier.size(48.dp));Spacer(Modifier.height(8.dp))
+        (mobileNavigation.take(2)+listOf("menu" to "Разделы")+mobileNavigation.drop(2)).forEach{(id,title)->
+            NavItem(id,title,navSelected(s,id),Modifier.fillMaxWidth(),cmd)
+        }
+    }
+}
+private fun navSelected(s:Screen,id:String)=(s.route=="home"&&id=="home")||(s.route=="search"&&id=="search")||(s.route=="catalog"&&id=="menu")
 @Composable internal fun BottomNavigation(s:Screen,controls:List<Pair<String,String>>,cmd:(String,String)->Unit){
     Column(Modifier.fillMaxWidth().background(Ink.copy(alpha=.98f))){
         HorizontalDivider(color=Hairline.copy(alpha=.45f))
         Row(Modifier.fillMaxWidth().padding(horizontal=8.dp,vertical=2.dp),horizontalArrangement=Arrangement.spacedBy(4.dp)){
-            controls.forEach{(id,title)->NavItem(id,title,(s.route=="home"&&id=="home")||(s.route=="search"&&id=="search"),Modifier.weight(1f),cmd)}
+            controls.forEach{(id,title)->NavItem(id,title,navSelected(s,id),Modifier.weight(1f),cmd)}
         }
     }
 }
@@ -136,7 +147,7 @@ import javax.net.ssl.HttpsURLConnection
     val progress=remember(s.scope,motion){Animatable(if(tv||!motion)1f else 0f)}
     LaunchedEffect(s.scope,motion){if(!tv&&motion)progress.animateTo(1f,tween(200,easing=FastOutSlowInEasing));runCatching{focus.requestFocus()}}
     BoxWithConstraints(Modifier.fillMaxSize().background(Ink).semantics{contentDescription="Cinema screen: menu"}){
-        val drawerWidth=if(tv)minOf(320.dp,maxWidth*.85f) else (maxWidth*.83f).coerceAtMost(340.dp)
+        val drawerWidth=CinemaLayout.from(maxWidth.value,maxHeight.value,tv).drawerWidth.dp
         background()
         Box(Modifier.fillMaxSize().drawBehind{drawRect(Color.Black.copy(alpha=.68f*progress.value))}.clickable(onClick={cmd("menuclose","")}))
         Column(Modifier.width(drawerWidth).fillMaxHeight().graphicsLayer{translationX=if(tv)0f else -(1f-progress.value)*size.width}.background(Ink).padding(horizontal=14.dp,vertical=12.dp)){
@@ -162,23 +173,29 @@ import javax.net.ssl.HttpsURLConnection
 }
 
 @Composable internal fun Header(s:Screen,wide:Boolean,cmd:(String,String)->Unit,act:(String,Boolean)->Unit){
-    var more by remember{mutableStateOf(false)}
+    var more by remember(s.scope){mutableStateOf(false)}
     val focus=remember{FocusRequester()}
     val plugins=s.headerActions.filter{it.kind!="notification"}
-    val direct=if(wide)plugins.take(2) else emptyList()
-    val overflow=plugins.filter{p->direct.none{it.id==p.id}}
+    val notification=s.headerActions.firstOrNull{it.kind=="notification"}
+    val back=s.route!="home"&&s.scope!="language"
+    val menu=s.route in setOf("home","catalog","search")
     val interactive=LocalCinemaInteractive.current
     LaunchedEffect(s.route,wide,interactive){if(wide&&interactive)runCatching{focus.requestFocus()}}
     val onCommand by rememberUpdatedState(cmd)
     val swipe=if(!wide&&interactive&&s.route in setOf("home","catalog","search"))Modifier.pointerInput(s.scope){var travel=0f;detectHorizontalDragGestures(onDragStart={travel=0f},onDragEnd={if(travel < -48.dp.toPx())onCommand("menu","")},onDragCancel={travel=0f}){change,amount->travel+=amount;change.consume()}}else Modifier
-    Row(Modifier.fillMaxWidth().then(swipe).heightIn(min=64.dp).padding(horizontal=if(wide)28.dp else 16.dp,vertical=8.dp),
+    BoxWithConstraints(Modifier.fillMaxWidth()){
+    val layout=CinemaLayout.from(maxWidth.value,if(wide)0f else Float.MAX_VALUE,wide)
+    val showNotification=notification!=null&&(wide||maxWidth>=390.dp)
+    val direct=plugins.take(layout.headerActions(maxWidth.value,back,menu,showNotification))
+    val overflow=s.headerActions.filter{p->direct.none{it.id==p.id}&&(!showNotification||p.id!=notification?.id)}
+    Row(Modifier.fillMaxWidth().then(swipe).heightIn(min=layout.headerHeight.dp).padding(horizontal=layout.gutter.dp,vertical=8.dp),
         verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
-        if(s.route!="home"&&s.scope!="language"){
+        if(back){
             FocusTile(Modifier.size(44.dp).focusRequester(focus).semantics{contentDescription="Назад"},shape=RoundedCornerShape(22.dp),color=Panel,onClick={cmd("back","")}){
                 Box(Modifier.fillMaxSize(),contentAlignment=Alignment.Center){Glyph("back")}
             }
         }
-        if(s.route in setOf("home","catalog","search"))FocusTile(Modifier.size(42.dp).semantics{contentDescription="Разделы"},shape=RoundedCornerShape(12.dp),color=Panel,onClick={cmd("menu","")}){Glyph("menu",Ivory)}
+        if(menu)FocusTile(Modifier.size(42.dp).semantics{contentDescription="Разделы"},shape=RoundedCornerShape(12.dp),color=Panel,onClick={cmd("menu","")}){Glyph("menu",Ivory)}
         Column(Modifier.weight(1f)){
             if(s.route=="home"){
                 Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(5.dp)){
@@ -187,7 +204,7 @@ import javax.net.ssl.HttpsURLConnection
                 }
             } else Text(s.title.ifBlank{"Lampa"},fontSize=if(wide)27.sp else 22.sp,fontWeight=FontWeight.SemiBold,color=Ivory,maxLines=1,overflow=TextOverflow.Ellipsis,lineHeight=27.sp,letterSpacing=(-.5).sp)
         }
-        s.headerActions.firstOrNull{it.kind=="notification"}?.let{a->FocusTile(Modifier.size(44.dp).semantics{contentDescription=a.title},shape=RoundedCornerShape(22.dp),color=Color.Transparent,onClick={act(a.id,false)}){Box(Modifier.fillMaxSize(),contentAlignment=Alignment.Center){Glyph("subscribe",Quiet)}}}
+        notification?.takeIf{showNotification}?.let{a->FocusTile(Modifier.size(44.dp).semantics{contentDescription=a.title},shape=RoundedCornerShape(22.dp),color=Color.Transparent,onClick={act(a.id,false)}){Box(Modifier.fillMaxSize(),contentAlignment=Alignment.Center){Glyph("subscribe",Quiet)}}}
         direct.forEach{a->FocusTile(Modifier.size(if(wide)48.dp else 38.dp).semantics{contentDescription=a.title},shape=RoundedCornerShape(20.dp),color=Panel.copy(alpha=.72f),onClick={act(a.id,false)},onLong={act(a.id,true)}){Box(Modifier.fillMaxSize(),contentAlignment=Alignment.Center){ActionGlyph(a,Ivory,Modifier.size(22.dp))}}}
         if(overflow.isNotEmpty()||s.route=="home"||s.route=="catalog")FocusTile(Modifier.size(44.dp).semantics{contentDescription="Дополнительно"},shape=RoundedCornerShape(22.dp),color=Panel.copy(alpha=.72f),onClick={more=true}){
             Box(Modifier.fillMaxSize(),contentAlignment=Alignment.Center){Glyph("more",Accent)}
@@ -208,4 +225,5 @@ import javax.net.ssl.HttpsURLConnection
             }
         }
     }
+}
 }

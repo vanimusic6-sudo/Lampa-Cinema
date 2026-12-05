@@ -116,19 +116,20 @@ import javax.net.ssl.HttpsURLConnection
     color:Color=Panel,onClick:()->Unit,onLong:(()->Unit)?=null,enabled:Boolean=true, content:@Composable ()->Unit
 ){
     var focused by remember { mutableStateOf(false) }
+    val interactive=LocalCinemaInteractive.current&&enabled
     val interaction=remember{MutableInteractionSource()}
     val pressed by interaction.collectIsPressedAsState()
     val tv=LocalCinemaTv.current
     val motion=LocalUiPrefs.current.animation
-    val scale by animateFloatAsState(if(tv||!motion)1f else if(pressed).965f else 1f,
+    val scale by animateFloatAsState(if(tv||!motion||!interactive)1f else if(pressed).98f else 1f,
         spring(dampingRatio=.83f,stiffness=Spring.StiffnessMedium),label="tileMotion")
-    val ring by animateColorAsState(if(focused)Accent else Color.Transparent,tween(if(!motion)0 else if(tv)90 else 170),label="focusRing")
-    val fill=if(focused&&color!=Ivory&&color!=Accent&&color!=Color.Transparent)Raised else color
+    val ring by animateColorAsState(if(focused&&interactive)Accent else Color.Transparent,tween(if(!motion)0 else if(tv)90 else 170),label="focusRing")
+    val fill=if(focused&&interactive&&color!=Ivory&&color!=Accent&&color!=Color.Transparent)Raised else color
     Box(modifier.then(if(tv)Modifier else Modifier.graphicsLayer{scaleX=scale;scaleY=scale})
         .clip(shape).background(fill)
         .onFocusChanged { focused=it.isFocused }
         .border(2.dp,ring,shape)
-        .combinedClickable(enabled=LocalCinemaInteractive.current&&enabled,interactionSource=interaction,indication=null,onClick=onClick,onLongClick=onLong),
+        .combinedClickable(enabled=interactive,interactionSource=interaction,indication=null,onClick=onClick,onLongClick=onLong),
         contentAlignment=Alignment.Center) { content() }
 }
 

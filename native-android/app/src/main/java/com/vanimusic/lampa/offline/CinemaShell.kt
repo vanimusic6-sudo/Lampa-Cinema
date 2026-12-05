@@ -126,59 +126,56 @@ import javax.net.ssl.HttpsURLConnection
 
 @Composable internal fun CinemaScreen(s:Screen,act:(String,Boolean)->Unit,cmd:(String,String)->Unit){
     val interactive=LocalCinemaInteractive.current
-    val nav=s.route in setOf("home","catalog","search")
+    val tv=LocalCinemaTv.current
+    val navigation=s.route in setOf("home","catalog","search")
     BoxWithConstraints(Modifier.fillMaxSize().background(Ink).semantics{contentDescription="Cinema screen: "+s.route}){
-        val wide=LocalCinemaTv.current||(maxWidth>=720.dp && maxWidth>maxHeight)
-        val controls=listOf("home" to "Главная","search" to "Поиск","settings" to "Настройки")
+        val layout=CinemaLayout.from(maxWidth.value,maxHeight.value,tv)
+        val overlay=navigation&&!layout.wide&&s.route!="search"
         Row(Modifier.fillMaxSize()){
-            if(wide&&nav){
-                Column(Modifier.width(84.dp).fillMaxHeight().background(Ink).padding(horizontal=8.dp,vertical=20.dp),
-                    horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(12.dp)){
-                    LampMark(Modifier.size(54.dp));Spacer(Modifier.height(12.dp))
-                    controls.forEach{(id,title)->NavItem(id,title,(s.route=="home"&&id=="home")||(s.route=="search"&&id=="search"),Modifier.fillMaxWidth(),cmd)}
-                }
-            }
-            if(wide || !nav || s.route=="search"){
-                Column(Modifier.weight(1f).fillMaxHeight()){
-                    if(s.route!="detail"&&s.route!="pending"&&s.route!="online")Header(s,wide,cmd,act)
+            if(layout.wide&&navigation)NavigationRailContent(s,layout,cmd)
+            Box(Modifier.weight(1f).fillMaxHeight()){
+                Column(Modifier.fillMaxSize()){
+                    if(!overlay&&s.route !in setOf("detail","pending","online"))Header(s,layout.wide,cmd,act)
                     Box(Modifier.weight(1f).fillMaxWidth()){
-                        when(s.route){
-                            "settings","menu","choice"->OptionsPage(s,wide,act,cmd)
-                            "extensions"->ExtensionsPage(s,wide,act)
-                            "online"->CapsuleOnlinePage(s,wide,act){cmd("back","")}
-                            "dialog"->DialogPage(s,wide,act)
-                            "search"->SearchPage(s,wide,act,cmd)
-                            "detail"->Box(Modifier.fillMaxSize()){
-                                CompositionLocalProvider(LocalCinemaInteractive provides (interactive&&s.onlineMode!="film")){DetailPage(s,wide,act,{cmd("back","")})}
-                                if(s.onlineMode=="film"&&s.loading){
-                                    Box(Modifier.fillMaxSize().background(Ink.copy(alpha=.78f)),contentAlignment=Alignment.Center){
-                                        Column(horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(14.dp)){
-                                            CircularProgressIndicator(progress={ (s.position/100.0).toFloat().coerceIn(0f,1f) },modifier=Modifier.size(64.dp),color=if(s.position<35)Color(0xffe35a59) else if(s.position<75)Accent else Color(0xff56c995),trackColor=Hairline)
-                                            Text("Подбираем видео",color=Ivory,fontWeight=FontWeight.SemiBold)
-                                            TextButton(onClick={cmd("cancel_online","")}){Text("Отмена",color=Accent)}
-                                        }
-                                    }
-                                }
-                            }
-                            "pending"->PendingPage(s,cmd)
-                            else->Catalogue(s,wide,act,{cmd("nextpage","")},prefetch={cmd("nextpage",it.toString())},openMenu={cmd("menu","")},reload={cmd("refresh","")})
-                        }
+                        CinemaPageContent(s,layout,interactive,act,cmd,overlay)
                     }
-                    if(!wide&&nav)BottomNavigation(s,controls,cmd)
+                    if(!overlay&&!layout.wide&&navigation)BottomNavigation(s,mobileNavigation,cmd)
                 }
-            }else{
-                // Native mobile catalogue scrolls behind the translucent chrome.
-                Box(Modifier.weight(1f).fillMaxHeight()){
-                    Catalogue(s,false,act,{cmd("nextpage","")},prefetch={cmd("nextpage",it.toString())},topInset=72.dp,bottomInset=86.dp,openMenu={cmd("menu","")},reload={cmd("refresh","")})
+                if(overlay){
                     Box(Modifier.align(Alignment.TopCenter).fillMaxWidth()){
-                        Box(Modifier.fillMaxWidth().height(116.dp).drawBehind{drawRect(Brush.verticalGradient(0f to Ink,.28f to Ink.copy(alpha=.91f),.55f to Ink.copy(alpha=.48f),.80f to Ink.copy(alpha=.10f),1f to Color.Transparent))})
+                        Box(Modifier.fillMaxWidth().height((layout.headerHeight+42).dp).drawBehind{
+                            drawRect(Brush.verticalGradient(0f to Ink,.38f to Ink.copy(alpha=.9f),.72f to Ink.copy(alpha=.3f),1f to Color.Transparent))
+                        })
                         Header(s,false,cmd,act)
                     }
-                    Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth()){
-                        BottomNavigation(s,controls,cmd)
-                    }
+                    Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth()){BottomNavigation(s,mobileNavigation,cmd)}
                 }
             }
+        }
+    }
+}
+@Composable private fun CinemaPageContent(s:Screen,layout:CinemaLayout,interactive:Boolean,act:(String,Boolean)->Unit,cmd:(String,String)->Unit,overlay:Boolean){
+    val wide=layout.wide
+    when(s.route){
+        "settings","menu","choice"->OptionsPage(s,wide,act,cmd)
+        "extensions"->ExtensionsPage(s,wide,act)
+        "online"->CapsuleOnlinePage(s,wide,act){cmd("back","")}
+        "dialog"->DialogPage(s,wide,act)
+        "search"->SearchPage(s,wide,act,cmd)
+        "detail"->Box(Modifier.fillMaxSize()){
+            CompositionLocalProvider(LocalCinemaInteractive provides (interactive&&s.onlineMode!="film")){DetailPage(s,wide,act,{cmd("back","")})}
+            if(s.onlineMode=="film"&&s.loading)FilmResolveOverlay(s,cmd)
+        }
+        "pending"->PendingPage(s,cmd)
+        else->Catalogue(s,wide,act,{cmd("nextpage","")},prefetch={cmd("nextpage",it.toString())},topInset=if(overlay)(layout.headerHeight+8).dp else 0.dp,bottomInset=if(overlay)(layout.bottomHeight+20).dp else 0.dp,openMenu={cmd("menu","")},reload={cmd("refresh","")})
+    }
+}
+@Composable private fun FilmResolveOverlay(s:Screen,cmd:(String,String)->Unit){
+    Box(Modifier.fillMaxSize().background(Ink.copy(alpha=.82f)),contentAlignment=Alignment.Center){
+        Column(horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(14.dp)){
+            CircularProgressIndicator(progress={ (s.position/100.0).toFloat().coerceIn(0f,1f) },modifier=Modifier.size(60.dp),color=if(s.position<35)Color(0xffe35a59) else if(s.position<75)Accent else Color(0xff56c995),trackColor=Hairline,strokeWidth=4.dp)
+            Text("Подбираем видео",color=Ivory,fontWeight=FontWeight.SemiBold)
+            TextButton(onClick={cmd("cancel_online","")}){Text("Отмена",color=Accent)}
         }
     }
 }
