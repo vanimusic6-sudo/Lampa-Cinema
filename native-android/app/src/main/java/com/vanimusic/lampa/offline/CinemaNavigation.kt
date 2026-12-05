@@ -128,7 +128,7 @@ private fun navSelected(s:Screen,id:String)=(s.route=="home"&&id=="home")||(s.ro
 @Composable internal fun BottomNavigation(s:Screen,controls:List<Pair<String,String>>,cmd:(String,String)->Unit){
     Column(Modifier.fillMaxWidth().background(Ink.copy(alpha=.98f))){
         HorizontalDivider(color=Hairline.copy(alpha=.65f))
-        Row(Modifier.fillMaxWidth().padding(horizontal=8.dp,vertical=5.dp),horizontalArrangement=Arrangement.spacedBy(2.dp)){
+        Row(Modifier.fillMaxWidth().padding(horizontal=8.dp,vertical=2.dp),horizontalArrangement=Arrangement.spacedBy(2.dp)){
             controls.forEach{(id,title)->NavItem(id,title,navSelected(s,id),Modifier.weight(1f),cmd)}
         }
     }
@@ -136,13 +136,14 @@ private fun navSelected(s:Screen,id:String)=(s.route=="home"&&id=="home")||(s.ro
 @Composable internal fun NavItem(id:String,title:String,selected:Boolean,modifier:Modifier,cmd:(String,String)->Unit){
     val tv=LocalCinemaTv.current
     val motion=LocalUiPrefs.current.animation
-    val tint by animateColorAsState(if(selected)Accent else Quiet,tween(if(motion&&!tv)150 else 0),label="navigationTint")
+    val tint by animateColorAsState(if(selected)Ivory else Quiet,tween(if(motion&&!tv)150 else 0),label="navigationTint")
     val interactive=LocalCinemaInteractive.current
     val directional=if(tv&&interactive)Modifier.onPreviewKeyEvent{event->if(event.type==KeyEventType.KeyUp&&event.key==Key.DirectionLeft){cmd("menu","");true}else event.type==KeyEventType.KeyDown&&event.key==Key.DirectionLeft}else Modifier
     FocusTile(modifier.then(directional).heightIn(min=56.dp).semantics{contentDescription=title;this.selected=selected},shape=RoundedCornerShape(CinemaGeometry.control),color=Color.Transparent,onClick={cmd(id,"")}){
         Column(Modifier.fillMaxWidth().padding(vertical=4.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(4.dp)){
-            Box(Modifier.widthIn(max=54.dp).fillMaxWidth().height(29.dp).clip(RoundedCornerShape(16.dp)).background(if(selected)Accent.copy(alpha=.12f) else Color.Transparent),contentAlignment=Alignment.Center){Glyph(id,tint,Modifier.size(22.dp))}
-            Text(title,fontSize=10.sp,fontWeight=if(selected)FontWeight.SemiBold else FontWeight.Normal,color=if(selected)Ivory else Quiet,maxLines=1,overflow=TextOverflow.Ellipsis,lineHeight=13.sp)
+            Box(Modifier.height(29.dp).fillMaxWidth(),contentAlignment=Alignment.Center){Glyph(id,tint,Modifier.size(24.dp))}
+            Text(title,fontSize=11.sp,fontWeight=if(selected)FontWeight.SemiBold else FontWeight.Normal,color=if(selected)Ivory else Quiet,maxLines=1,overflow=TextOverflow.Ellipsis,lineHeight=14.sp)
+            Box(Modifier.width(16.dp).height(2.dp).background(if(selected)Accent else Color.Transparent,RoundedCornerShape(2.dp)))
         }
     }
 }
@@ -186,7 +187,7 @@ private fun navSelected(s:Screen,id:String)=(s.route=="home"&&id=="home")||(s.ro
     val plugins=s.headerActions.filter{it.kind!="notification"}
     val notification=s.headerActions.firstOrNull{it.kind=="notification"}
     val back=s.route!="home"&&s.scope!="language"
-    val menu=s.route in setOf("home","catalog","search")
+    val menu=wide&&s.route in setOf("home","catalog","search")
     val interactive=LocalCinemaInteractive.current
     LaunchedEffect(s.route,wide,interactive){if(wide&&interactive&&s.route!="home"&&s.route!="catalog")runCatching{focus.requestFocus()}}
     val onCommand by rememberUpdatedState(cmd)
@@ -199,7 +200,7 @@ private fun navSelected(s:Screen,id:String)=(s.route=="home"&&id=="home")||(s.ro
     Row(Modifier.fillMaxWidth().then(swipe).heightIn(min=layout.headerHeight.dp).padding(horizontal=layout.gutter.dp,vertical=8.dp),
         verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
         if(back){
-            FocusTile(Modifier.size(44.dp).focusRequester(focus).semantics{contentDescription="Назад"},shape=RoundedCornerShape(22.dp),color=Panel,onClick={cmd("back","")}){
+            FocusTile(Modifier.size(44.dp).focusRequester(focus).semantics{contentDescription="Назад"},shape=RoundedCornerShape(22.dp),color=Color.Transparent,onClick={cmd("back","")}){
                 Box(Modifier.fillMaxSize(),contentAlignment=Alignment.Center){Glyph("back")}
             }
         }
@@ -207,15 +208,15 @@ private fun navSelected(s:Screen,id:String)=(s.route=="home"&&id=="home")||(s.ro
         Column(Modifier.weight(1f)){
             if(s.route=="home"){
                 Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(5.dp)){
-                    if(!layout.compact)LampMark(Modifier.size(32.dp))
-                    Text("Lampa",fontSize=if(layout.compact)23.sp else 26.sp,fontWeight=FontWeight.SemiBold,letterSpacing=(-1.2).sp,color=Ivory,maxLines=1)
+                    LampMark(Modifier.size(36.dp))
+                    Text("Lampa",fontSize=if(layout.compact)24.sp else 28.sp,fontWeight=FontWeight.Bold,letterSpacing=(-1.2).sp,color=Ivory,maxLines=1)
                 }
             } else Text(s.title.ifBlank{"Lampa"},fontSize=if(wide)27.sp else 22.sp,fontWeight=FontWeight.SemiBold,color=Ivory,maxLines=1,overflow=TextOverflow.Ellipsis,lineHeight=27.sp,letterSpacing=(-.5).sp)
         }
         notification?.takeIf{showNotification}?.let{a->FocusTile(Modifier.size(44.dp).semantics{contentDescription=a.title},shape=RoundedCornerShape(22.dp),color=Color.Transparent,onClick={act(a.id,false)}){Box(Modifier.fillMaxSize(),contentAlignment=Alignment.Center){Glyph("subscribe",Quiet)}}}
         direct.forEach{a->FocusTile(Modifier.size(if(wide)48.dp else 38.dp).semantics{contentDescription=a.title},shape=RoundedCornerShape(20.dp),color=Panel.copy(alpha=.72f),onClick={act(a.id,false)},onLong={act(a.id,true)}){Box(Modifier.fillMaxSize(),contentAlignment=Alignment.Center){ActionGlyph(a,Ivory,Modifier.size(22.dp))}}}
-        if(overflow.isNotEmpty()||s.route=="home"||s.route=="catalog")FocusTile(Modifier.size(44.dp).semantics{contentDescription="Дополнительно"},shape=RoundedCornerShape(22.dp),color=Panel.copy(alpha=.72f),onClick={more=true}){
-            Box(Modifier.fillMaxSize(),contentAlignment=Alignment.Center){Glyph("more",Accent)}
+        if(overflow.isNotEmpty()||s.route=="home"||s.route=="catalog")FocusTile(Modifier.size(44.dp).semantics{contentDescription="Дополнительно"},shape=RoundedCornerShape(22.dp),color=Color.Transparent,onClick={more=true}){
+            Box(Modifier.fillMaxSize(),contentAlignment=Alignment.Center){Glyph("more",Ivory)}
         }
         if(s.route=="home"&&wide){
             FocusTile(Modifier.size(44.dp).focusRequester(focus).semantics{contentDescription="Поиск"},shape=RoundedCornerShape(22.dp),color=Panel.copy(alpha=.72f),onClick={cmd("search","")}){

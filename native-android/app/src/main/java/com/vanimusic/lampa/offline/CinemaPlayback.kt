@@ -215,7 +215,7 @@ internal fun clockTime(value:Double):String {
     }
 }
 @Composable private fun PlayerIcon(glyph:String,label:String,size:androidx.compose.ui.unit.Dp,onClick:()->Unit,enabled:Boolean=true){
-    FocusTile(Modifier.size(size).semantics{contentDescription=label},shape=RoundedCornerShape(50),color=Color.Black.copy(alpha=.18f),onClick=onClick,enabled=enabled){Glyph(glyph,if(enabled)Ivory else Quiet.copy(alpha=.38f),Modifier.size(if(size>50.dp)26.dp else 22.dp))}
+    FocusTile(Modifier.size(size).semantics{contentDescription=label},shape=RoundedCornerShape(50),color=Color.Transparent,onClick=onClick,enabled=enabled){Glyph(glyph,if(enabled)Ivory else Quiet.copy(alpha=.38f),Modifier.size(if(size>50.dp)26.dp else 22.dp))}
 }
 @Composable private fun PlayerMenuRow(title:String,value:String,glyph:String,selected:Boolean,onClick:()->Unit){
     FocusTile(Modifier.fillMaxWidth().heightIn(min=52.dp),shape=RoundedCornerShape(12.dp),color=if(selected)Raised else Color.Transparent,onClick=onClick){

@@ -130,12 +130,12 @@ import javax.net.ssl.HttpsURLConnection
     val gutter=if(wide)30.dp else 16.dp
     Column(Modifier.fillMaxSize()){
         OutlinedTextField(query,{query=it.take(256)},Modifier.fillMaxWidth().padding(horizontal=gutter,vertical=8.dp).focusRequester(focus),
-            placeholder={Text("Фильм, сериал, актёр",color=Quiet)},singleLine=true,enabled=interactive,shape=RoundedCornerShape(14.dp),
+            placeholder={Text("Фильм, сериал, актёр",color=Quiet)},singleLine=true,enabled=interactive,shape=RoundedCornerShape(10.dp),
             leadingIcon={Glyph("search",Quiet)},trailingIcon={if(query.isNotEmpty())IconButton(onClick={query=""}){Glyph("close",Quiet)}},
             keyboardOptions=KeyboardOptions(imeAction=ImeAction.Search),keyboardActions=KeyboardActions(onSearch={lastSent=normalized;currentCmd("query",normalized);keyboard?.hide()}),
             colors=OutlinedTextFieldDefaults.colors(focusedTextColor=Ivory,unfocusedTextColor=Ivory,focusedBorderColor=Accent,unfocusedBorderColor=Color.Transparent,cursorColor=Accent,focusedContainerColor=Panel,unfocusedContainerColor=Panel))
         if(sources.isNotEmpty())LazyRow(contentPadding=PaddingValues(horizontal=gutter,vertical=6.dp),horizontalArrangement=Arrangement.spacedBy(8.dp)){
-            items(sources,key={it.id}){a->FocusTile(Modifier.heightIn(min=42.dp),shape=RoundedCornerShape(22.dp),color=if(a.selected)Accent else Panel,onClick={act(a.id,false)}){Text(listOf(a.title,a.value.takeIf{query.length>=3&&it!="0"}.orEmpty()).filter{it.isNotBlank()}.joinToString(" · "),Modifier.padding(horizontal=14.dp,vertical=10.dp),color=if(a.selected)Ink else Ivory,fontSize=13.sp,fontWeight=FontWeight.Medium)}}
+            items(sources,key={it.id}){a->FocusTile(Modifier.heightIn(min=42.dp),shape=RoundedCornerShape(9.dp),color=if(a.selected)Ivory else Raised,onClick={act(a.id,false)}){Text(listOf(a.title,a.value.takeIf{query.length>=3&&it!="0"}.orEmpty()).filter{it.isNotBlank()}.joinToString(" · "),Modifier.padding(horizontal=14.dp,vertical=10.dp),color=if(a.selected)Ink else Ivory,fontSize=13.sp,fontWeight=FontWeight.Medium)}}
         }
         LazyColumn(Modifier.weight(1f).fillMaxWidth(),contentPadding=PaddingValues(top=12.dp,bottom=28.dp),verticalArrangement=Arrangement.spacedBy(22.dp)){
             if(query.isBlank()&&history.isNotEmpty())item(key="history"){

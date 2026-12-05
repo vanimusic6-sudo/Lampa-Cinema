@@ -197,10 +197,10 @@ internal fun optionSubtitle(a:Action):String{
     }
 }
 @Composable internal fun SettingsGroupTile(a:Action,wide:Boolean,act:(String,Boolean)->Unit){
-    val accent=Accent
+    val accent=Ivory
     FocusTile(Modifier.fillMaxWidth().heightIn(min=if(wide)58.dp else 54.dp),shape=RoundedCornerShape(12.dp),color=Color.Transparent,onClick={act(a.id,false)},onLong={act(a.id,true)}){
         Row(Modifier.fillMaxWidth().padding(horizontal=12.dp,vertical=12.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(13.dp)){
-            Box(Modifier.size(42.dp).clip(RoundedCornerShape(12.dp)).background(Raised),contentAlignment=Alignment.Center){ActionGlyph(a,accent,Modifier.size(23.dp))}
+            Box(Modifier.size(38.dp),contentAlignment=Alignment.Center){ActionGlyph(a,accent,Modifier.size(23.dp))}
             Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(3.dp)){
                 Text(a.title,color=Ivory,fontSize=if(wide)19.sp else 16.sp,fontWeight=FontWeight.SemiBold,lineHeight=21.sp)
                 val subtitle=optionSubtitle(a)

@@ -12,7 +12,7 @@ final class CinemaLayout {
         height=Float.isFinite(height)?Math.max(0,height):0;
         boolean wide=tv||width>=720&&width>height;
         boolean compact=width<360;
-        return new CinemaLayout(wide,compact,wide?28:compact?12:16,wide?Math.min(84,Math.round(width*.2f)):0,64,64,Math.round(Math.min(wide?320:340,width*.85f)));
+        return new CinemaLayout(wide,compact,wide?28:compact?12:16,wide?Math.min(84,Math.round(width*.2f)):0,64,68,Math.round(Math.min(wide?320:340,width*.85f)));
     }
     int headerActions(float width,boolean back,boolean menu,boolean notification){
         if(!Float.isFinite(width))return 0;

@@ -165,7 +165,7 @@ import javax.net.ssl.HttpsURLConnection
     LazyRow(state=state,horizontalArrangement=Arrangement.spacedBy(8.dp)){items(entries,key={it.id}){item->OnlineControl(item,act)}}
 }
 @Composable private fun OnlineEntry(item:OnlineItem,wide:Boolean,downloading:Boolean,library:Boolean,act:(String,Boolean)->Unit){
-    FocusTile(Modifier.fillMaxWidth().heightIn(min=if(wide)104.dp else 88.dp),shape=RoundedCornerShape(CinemaGeometry.control),color=if(item.selected)Raised else Color.Transparent,onClick={act(item.id,false)},onLong=if(item.disabled)null else ({act(item.id,true)}),enabled=!item.disabled){
+    FocusTile(Modifier.fillMaxWidth().heightIn(min=if(wide)104.dp else 88.dp),shape=RoundedCornerShape(9.dp),color=if(item.selected)Raised else Color.Transparent,onClick={act(item.id,false)},onLong=if(item.disabled)null else ({act(item.id,true)}),enabled=!item.disabled){
         Row(Modifier.fillMaxWidth().padding(10.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
             Box(Modifier.width(if(wide)160.dp else 108.dp).aspectRatio(16f/9f).clip(RoundedCornerShape(8.dp)),contentAlignment=Alignment.Center){
                 Art(item.art,Modifier.fillMaxSize()){Glyph(if(library)"download" else "trailer",Quiet)}
