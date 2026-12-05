@@ -23,11 +23,17 @@ test('invalid response bounded',async()=>{
  const p=[{name:'tmdb',main:(params,ok)=>{ok([row('tmdb',1,1)]);return(_,fail)=>fail({end:true})},get:(url,params,ok)=>ok(null)}]
  let next
  await new Promise((resolve,reject)=>{next=feed(p,{},resolve,reject)})
- try{assert.equal((await nextResult(next)).error.end,true)}finally{next.cancel()}
+ try{assert.equal((await nextResult(next)).error.end,false)}finally{next.cancel()}
 })
 test('cancellation ignores late results',async()=>{
  let late,called=false
  const p=[{name:'tmdb',main:(params,ok)=>{late=ok;return()=>{}},get:()=>{}}]
  const next=feed(p,{},()=>{called=true},()=>{called=true})
  await Promise.resolve();next.cancel();late([row('tmdb',1,1)]);await Promise.resolve();assert.equal(called,false)
+})
+
+test('continues well beyond five rails across both providers',async()=>{
+ const provider=name=>{let page=1;return {name,main:(params,ok)=>{ok([row(name,1,name+'-1')]);return(ok,fail)=>{if(page>=9)return fail({end:true});page++;ok([{...row(name,page,name+'-'+page),total_pages:page}])}},get:(u,p,ok)=>ok({...row(name,p.page,name+'-'+p.page),total_pages:p.page})}}
+ let next;const first=await new Promise((resolve,reject)=>{next=feed([provider('tmdb'),provider('cub')],{},resolve,reject)})
+ try{const rows=[...first];for(let i=0;i<30;i++){const value=await nextResult(next);if(value.error)break;rows.push(...value.rows)}assert.equal(rows.length,18)}finally{next.cancel()}
 })

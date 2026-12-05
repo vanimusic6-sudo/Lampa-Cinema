@@ -1,6 +1,6 @@
 /* GPL-2.0-only. One feed, independent providers, real page boundaries. */
 export default function cinemaFeed(providers, params, onRows, onError){
-    const states=providers.map(p=>({p,next:null,started:false,busy:false,ended:false,failures:0}))
+    const states=providers.map(p=>({p,next:null,started:false,busy:false,ended:false,paused:false,failures:0}))
     const tracks=new Map(),seen=new Set(),external=new Set(),ready=[]
     let waiter=null,closed=false,cursor=0,scheduled=false
     const timers=new Set()
@@ -51,12 +51,13 @@ export default function cinemaFeed(providers, params, onRows, onError){
             if(done||closed)return
             done=true;clearTimeout(timer);timers.delete(timer);target.busy=false
             if(error){
-                if(error.end===true||++target.failures>=2)target.ended=true
+                if(error.end===true)target.ended=true
+                else if(++target.failures>=2)target.paused=true
             }else{
                 if(!track)target.failures=0
                 if(track){
                     const row=rows
-                    if(!row||!Array.isArray(row.results)){if(++target.failures>=2)target.ended=true}
+                    if(!row||!Array.isArray(row.results)){if(++target.failures>=2)target.paused=true}
                     else{
                         target.failures=0
                         const returned=Number(row.page)||track.page+1
@@ -94,22 +95,25 @@ export default function cinemaFeed(providers, params, onRows, onError){
         let count=states.filter(s=>s.busy).length+[...tracks.values()].filter(t=>t.busy).length
         for(let i=0;i<states.length;i++){
             const s=states[(cursor+i)%states.length]
-            if(!s.busy&&!s.ended){run(s);count++}
+            if(!s.busy&&!s.ended&&!s.paused){run(s);count++}
         }
         cursor=(cursor+1)%states.length
         if(count)return
         // Once original thematic rows are exhausted, continue their actual provider pages.
-        const next=[...tracks.values()].filter(t=>!t.ended&&!t.busy)
+        const next=[...tracks.values()].filter(t=>!t.ended&&!t.busy&&!t.paused)
         if(next.length){
             next.sort((a,b)=>a.page-b.page||a.state.p.name.localeCompare(b.state.p.name))
             next.slice(0,2).forEach(t=>run(t.state,t))
             return
         }
-        const w=waiter;waiter=null;w.fail({end:true})
+        const w=waiter;waiter=null;
+        const retry=states.some(s=>s.paused&&!s.ended)||[...tracks.values()].some(t=>t.paused&&!t.ended)
+        w.fail({end:!retry})
     }
     function next(ok,fail){
         if(closed)return fail({end:true})
         if(waiter)return fail({end:false})
+        for(const s of [...states,...tracks.values()])if(s.paused){s.paused=false;s.failures=0}
         waiter={ok,fail};schedule()
     }
     next.cancel=()=>{closed=true;waiter=null;timers.forEach(clearTimeout);timers.clear();ready.length=0;tracks.clear();seen.clear();external.clear()}

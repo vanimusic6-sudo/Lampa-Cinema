@@ -10,6 +10,11 @@ import android.webkit.WebView
 import android.widget.FrameLayout
 import androidx.activity.compose.setContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.ui.platform.LocalConfiguration
+import android.content.res.Configuration
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloat
@@ -127,7 +132,9 @@ class CinemaActivity : MainActivity() {
                 surface = Panel, onSurface = Ivory, surfaceVariant = Raised,
                 onSurfaceVariant = Quiet
             )) {
-                CompositionLocalProvider(LocalContentColor provides Ivory) {
+                val mode=LocalConfiguration.current.uiMode
+                val isTv=remember(mode){(mode and Configuration.UI_MODE_TYPE_MASK)==Configuration.UI_MODE_TYPE_TELEVISION || packageManager.hasSystemFeature("android.software.leanback")}
+                CompositionLocalProvider(LocalContentColor provides Ivory,LocalCinemaTv provides isTv) {
                 var starting by remember { mutableStateOf(true) }
                 val screenStates=rememberSaveableStateHolder()
                 val retained=remember{linkedSetOf<String>()}
@@ -272,7 +279,7 @@ class CinemaActivity : MainActivity() {
     @Deprecated("Existing Lampa back-stack integration")
     override fun onBackPressed() {
         if(screen.route=="input"){command("inputCancel","");return}
-        if(screen.route=="surface"&&screen.widget){command("back","");return}
+        if(screen.route=="surface"&&screen.widget){send("window.CinemaNative && window.CinemaNative.command(\"back\",\"\")");return}
         if(screen.scope=="language")return
         generation++;forceFrame=true;queryPending=null
         super.onBackPressed()
@@ -311,6 +318,8 @@ private val Ivory = Color(0xfff4eee4)
 private val Quiet = Color(0xffb9ada0)
 private val Accent = Color(0xffefb96e)
 private val Hairline = Color(0xff453b31)
+// Device capabilities, not orientation, select the motion profile.
+private val LocalCinemaTv=staticCompositionLocalOf{false}
 
 private data class Action(val id:String,val title:String,val value:String,val description:String,val kind:String,val selected:Boolean)
 private data class Film(val id:String,val title:String,val meta:String,val poster:String,val backdrop:String,val description:String,val rating:String,val shape:String="poster",val disabled:Boolean=false)
@@ -395,9 +404,10 @@ private object Artwork {
 @Composable private fun Art(url:String,modifier:Modifier=Modifier,scale:ContentScale=ContentScale.Crop){
     var bitmap by remember(url) { mutableStateOf<Bitmap?>(null) }
     LaunchedEffect(url) { if(url.isNotBlank()){bitmap = Artwork.load(url);if(bitmap==null){delay(14000);bitmap=Artwork.load(url)}} }
-    val artAlpha by animateFloatAsState(if(bitmap==null)0f else 1f,tween(220),label="artReveal")
+    val tv=LocalCinemaTv.current
+    val artAlpha by animateFloatAsState(if(bitmap==null)0f else 1f,tween(if(tv)100 else 260),label="artReveal")
     Box(modifier.background(Brush.linearGradient(listOf(Raised,Panel,Ink)))){
-        bitmap?.let { Image(it.asImageBitmap(),null,Modifier.fillMaxSize(),contentScale=scale,alpha=artAlpha) }
+        bitmap?.let { Image(it.asImageBitmap(),null,Modifier.fillMaxSize().then(if(tv)Modifier else Modifier.graphicsLayer{scaleX=1.025f-.025f*artAlpha;scaleY=scaleX}),contentScale=scale,alpha=artAlpha) }
     }
 }
 
@@ -409,13 +419,17 @@ private object Artwork {
     var focused by remember { mutableStateOf(false) }
     val interaction=remember{MutableInteractionSource()}
     val pressed by interaction.collectIsPressedAsState()
-    val scale by animateFloatAsState(if(pressed) .98f else if(focused) 1.015f else 1f,
-        spring(dampingRatio=.87f,stiffness=Spring.StiffnessMedium),label="tileMotion")
-    Box(modifier.graphicsLayer{scaleX=scale;scaleY=scale}
-        .clip(shape).background(if(focused && color!=Ivory && color!=Accent && color!=Color.Transparent) Raised else color)
+    val tv=LocalCinemaTv.current
+    val scale by animateFloatAsState(if(tv)1f else if(pressed).965f else 1f,
+        spring(dampingRatio=.83f,stiffness=Spring.StiffnessMedium),label="tileMotion")
+    val ring by animateColorAsState(if(focused)Accent else Color.Transparent,tween(if(tv)90 else 170),label="focusRing")
+    val fill=if(focused&&color!=Ivory&&color!=Accent&&color!=Color.Transparent)Raised else color
+    Box(modifier.then(if(tv)Modifier else Modifier.graphicsLayer{scaleX=scale;scaleY=scale})
+        .clip(shape).background(fill)
         .onFocusChanged { focused=it.isFocused }
-        .border(if(focused) 2.dp else 0.dp,if(focused) Accent else Color.Transparent,shape)
-        .combinedClickable(interactionSource=interaction,indication=null,onClick=onClick,onLongClick=onLong)) { content() }
+        .border(2.dp,ring,shape)
+        .combinedClickable(interactionSource=interaction,indication=null,onClick=onClick,onLongClick=onLong),
+        contentAlignment=Alignment.Center) { content() }
 }
 
 private fun actionIcon(a:Action):String{
@@ -523,14 +537,17 @@ private fun actionIcon(a:Action):String{
 }
 
 @Composable private fun LoadingSkeleton(wide:Boolean){
-    val transition=androidx.compose.animation.core.rememberInfiniteTransition(label="skeleton")
-    val pulse by transition.animateFloat(initialValue=.38f,targetValue=.82f,animationSpec=androidx.compose.animation.core.infiniteRepeatable(tween(850),androidx.compose.animation.core.RepeatMode.Reverse),label="pulse")
+    val tv=LocalCinemaTv.current
+    val pulse:State<Float> = if(tv)remember{mutableStateOf(.60f)} else {
+        val transition=androidx.compose.animation.core.rememberInfiniteTransition(label="skeleton")
+        transition.animateFloat(initialValue=.2f,targetValue=.85f,animationSpec=androidx.compose.animation.core.infiniteRepeatable(tween(900),androidx.compose.animation.core.RepeatMode.Reverse),label="pulse")
+    }
     Column(Modifier.fillMaxWidth().padding(horizontal=if(wide)32.dp else 18.dp,vertical=22.dp),verticalArrangement=Arrangement.spacedBy(20.dp)){
-        Box(Modifier.fillMaxWidth().height(if(wide)190.dp else 200.dp).clip(RoundedCornerShape(20.dp)).background(Panel.copy(alpha=pulse)))
+        Box(Modifier.fillMaxWidth().height(if(wide)190.dp else 200.dp).clip(RoundedCornerShape(20.dp)).drawBehind{drawRect(Panel);drawRect(Raised.copy(alpha=pulse.value*.40f))})
         repeat(2){
-            Box(Modifier.width(150.dp).height(18.dp).clip(RoundedCornerShape(7.dp)).background(Raised.copy(alpha=pulse)))
+            Box(Modifier.width(150.dp).height(18.dp).clip(RoundedCornerShape(7.dp)).drawBehind{drawRect(Raised.copy(alpha=pulse.value))})
             Row(horizontalArrangement=Arrangement.spacedBy(12.dp)){
-                repeat(if(wide)5 else 3){Box(Modifier.weight(1f).aspectRatio(2f/3f).clip(RoundedCornerShape(11.dp)).background(Panel.copy(alpha=pulse)))}
+                repeat(if(wide)5 else 3){Box(Modifier.weight(1f).aspectRatio(2f/3f).clip(RoundedCornerShape(11.dp)).drawBehind{drawRect(Panel);drawRect(Raised.copy(alpha=pulse.value*.40f))})}
             }
         }
     }
@@ -549,14 +566,22 @@ private fun actionIcon(a:Action):String{
 }
 
 @Composable private fun ScreenEntrance(route:String,scope:String,content:@Composable ()->Unit){
-    val progress=remember(route,scope){Animatable(0f)}
-    LaunchedEffect(route,scope){progress.animateTo(1f,tween(230,easing=FastOutSlowInEasing))}
-    Box(Modifier.fillMaxSize().graphicsLayer{alpha=progress.value;translationY=(1f-progress.value)*10.dp.toPx();scaleX=.99f+.01f*progress.value;scaleY=scaleX}){content()}
+    val tv=LocalCinemaTv.current
+    val progress=remember(route,scope){Animatable(if(tv).70f else 0f)}
+    val forward=route in setOf("detail","settings","extensions","choice","dialog","menu")
+    LaunchedEffect(route,scope,tv){
+        progress.animateTo(1f,tween(if(tv)120 else if(forward)320 else 260,easing=FastOutSlowInEasing))
+    }
+    Box(Modifier.fillMaxSize().graphicsLayer{
+        val p=progress.value
+        alpha=p
+        if(!tv){translationX=if(forward)(1f-p)*24.dp.toPx() else 0f;translationY=if(forward)0f else (1f-p)*12.dp.toPx();scaleX=.985f+.015f*p;scaleY=scaleX}
+    }){content()}
 }
 
 @Composable private fun CinemaScreen(s:Screen,act:(String,Boolean)->Unit,cmd:(String,String)->Unit){
     BoxWithConstraints(Modifier.fillMaxSize().background(Ink).semantics{contentDescription="Cinema screen: "+s.route}){
-        val wide=maxWidth>=720.dp && maxWidth>maxHeight
+        val wide=LocalCinemaTv.current||(maxWidth>=720.dp && maxWidth>maxHeight)
         val nav=s.route in setOf("home","catalog","search")
         val controls=listOf("home" to "Главная","search" to "Поиск","menu" to "Разделы","settings" to "Настройки")
         Row(Modifier.fillMaxSize()){
@@ -564,7 +589,7 @@ private fun actionIcon(a:Action):String{
                 Column(Modifier.width(98.dp).fillMaxHeight().background(Brush.horizontalGradient(listOf(Panel,Ink))).padding(horizontal=12.dp,vertical=20.dp),
                     horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(12.dp)){
                     LampMark(Modifier.size(54.dp));Spacer(Modifier.height(12.dp))
-                    controls.forEach{(id,title)->NavItem(id,title,(s.route=="home"&&id=="home")||(s.route=="search"&&id=="search"),Modifier.fillMaxWidth(),cmd)}
+                    controls.forEach{(id,title)->NavItem(id,title,(s.route=="home"&&id=="home")||(s.route=="search"&&id=="search")||(s.route=="catalog"&&id=="menu"),Modifier.fillMaxWidth(),cmd)}
                 }
             }
             if(wide || !nav || s.route=="search"){
@@ -592,7 +617,7 @@ private fun actionIcon(a:Action):String{
                     Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(Brush.verticalGradient(0f to Color.Transparent,.45f to Ink.copy(alpha=.75f),1f to Ink)).padding(top=26.dp,bottom=8.dp,start=18.dp,end=18.dp)){
                         val shape=RoundedCornerShape(25.dp)
                         Row(Modifier.fillMaxWidth().clip(shape).background(Brush.verticalGradient(listOf(Panel.copy(alpha=.87f),Ink.copy(alpha=.94f)))).border(1.dp,Ivory.copy(alpha=.10f),shape).padding(horizontal=5.dp,vertical=3.dp),horizontalArrangement=Arrangement.spacedBy(2.dp)){
-                            controls.forEach{(id,title)->NavItem(id,title,s.route=="home"&&id=="home",Modifier.weight(1f),cmd)}
+                            controls.forEach{(id,title)->NavItem(id,title,(s.route=="home"&&id=="home")||(s.route=="catalog"&&id=="menu"),Modifier.weight(1f),cmd)}
                         }
                     }
                 }
@@ -602,11 +627,13 @@ private fun actionIcon(a:Action):String{
 }
 
 @Composable private fun NavItem(id:String,title:String,selected:Boolean,modifier:Modifier,cmd:(String,String)->Unit){
-    val tint by animateColorAsState(if(selected)Ivory else Quiet,tween(200),label="navigationTint")
-    val indicator by animateDpAsState(if(selected)18.dp else 0.dp,tween(200,easing=FastOutSlowInEasing),label="navigationIndicator")
+    val tv=LocalCinemaTv.current
+    val tint by animateColorAsState(if(selected)Accent else Quiet,tween(if(tv)100 else 210),label="navigationTint")
+    val indicator by animateDpAsState(if(selected)18.dp else 0.dp,tween(if(tv)100 else 260,easing=FastOutSlowInEasing),label="navigationIndicator")
+    val lift by animateDpAsState(if(selected&&!tv)(-2).dp else 0.dp,spring(dampingRatio=.78f,stiffness=Spring.StiffnessMedium),label="navigationLift")
     FocusTile(modifier.heightIn(min=56.dp).semantics{contentDescription=title},shape=RoundedCornerShape(18.dp),color=Color.Transparent,onClick={cmd(id,"")}){
         Column(Modifier.fillMaxWidth().padding(vertical=7.dp,horizontal=1.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(4.dp)){
-            Glyph(id,tint,Modifier.size(23.dp))
+            Glyph(id,tint,Modifier.offset(y=lift).size(23.dp))
             Text(title,fontSize=10.sp,fontWeight=if(selected)FontWeight.SemiBold else FontWeight.Normal,color=tint,maxLines=1,overflow=TextOverflow.Ellipsis,lineHeight=12.sp)
             Box(Modifier.size(indicator,2.dp).clip(RoundedCornerShape(2.dp)).background(Accent))
         }
@@ -617,10 +644,10 @@ private fun actionIcon(a:Action):String{
     var more by remember{mutableStateOf(false)}
     val focus=remember{FocusRequester()}
     val plugins=s.headerActions.filter{it.kind!="notification"}
-    val direct=if(wide)plugins.take(3) else if(plugins.size==1)plugins else emptyList()
+    val direct=if(wide)plugins.take(3) else if(plugins.size==1&&s.headerActions.none{it.kind=="notification"})plugins else emptyList()
     val overflow=plugins.filter{p->direct.none{it.id==p.id}}
     LaunchedEffect(s.route,wide){if(wide)runCatching{focus.requestFocus()}}
-    Row(Modifier.fillMaxWidth().padding(horizontal=if(wide)28.dp else 16.dp,vertical=10.dp),
+    Row(Modifier.fillMaxWidth().heightIn(min=64.dp).padding(horizontal=if(wide)28.dp else 16.dp,vertical=8.dp),
         verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
         if(s.route!="home"&&s.scope!="language"){
             FocusTile(Modifier.size(44.dp).focusRequester(focus).semantics{contentDescription="Назад"},shape=RoundedCornerShape(22.dp),color=Panel,onClick={cmd("back","")}){
@@ -630,10 +657,10 @@ private fun actionIcon(a:Action):String{
         Column(Modifier.weight(1f)){
             if(s.route=="home"){
                 Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(5.dp)){
-                    LampMark(Modifier.size(38.dp))
-                    Text("Lampa",fontSize=29.sp,fontWeight=FontWeight.SemiBold,letterSpacing=(-1.2).sp,color=Ivory,maxLines=1)
+                    LampMark(Modifier.size(32.dp))
+                    Text("Lampa",fontSize=26.sp,fontWeight=FontWeight.SemiBold,letterSpacing=(-1.2).sp,color=Ivory,maxLines=1)
                 }
-            } else Text(s.title.ifBlank{"Lampa"},fontSize=if(wide)27.sp else 23.sp,fontWeight=FontWeight.SemiBold,color=Ivory,maxLines=2,overflow=TextOverflow.Ellipsis,lineHeight=27.sp,letterSpacing=(-.5).sp)
+            } else Text(s.title.ifBlank{"Lampa"},fontSize=if(wide)27.sp else 22.sp,fontWeight=FontWeight.SemiBold,color=Ivory,maxLines=2,overflow=TextOverflow.Ellipsis,lineHeight=27.sp,letterSpacing=(-.5).sp)
         }
         s.headerActions.firstOrNull{it.kind=="notification"}?.let{a->FocusTile(Modifier.size(44.dp).semantics{contentDescription=a.title},shape=RoundedCornerShape(22.dp),color=Color.Transparent,onClick={act(a.id,false)}){Box(Modifier.fillMaxSize(),contentAlignment=Alignment.Center){Glyph("subscribe",Quiet)}}}
         direct.forEach{a->FocusTile(Modifier.size(if(wide)48.dp else 38.dp).semantics{contentDescription=a.title},shape=RoundedCornerShape(20.dp),color=Panel.copy(alpha=.72f),onClick={act(a.id,false)},onLong={act(a.id,true)}){Box(Modifier.fillMaxSize(),contentAlignment=Alignment.Center){Glyph(actionIcon(a),Ivory,Modifier.size(22.dp))}}}
@@ -660,10 +687,11 @@ private fun actionIcon(a:Action):String{
     val gridState=rememberLazyGridState()
     val listState=rememberLazyListState()
     val isGrid=s.route=="catalog"&&s.rows.size==1&&s.rows.first().cards.isNotEmpty()&&s.rows.first().title.isBlank()
-    val nearEnd by remember(isGrid,gridState,listState){derivedStateOf{if(isGrid){val l=gridState.layoutInfo;l.totalItemsCount>0&&(l.visibleItemsInfo.lastOrNull()?.index?:-1)>=l.totalItemsCount-12}else{val l=listState.layoutInfo;l.totalItemsCount>0&&(l.visibleItemsInfo.lastOrNull()?.index?:-1)>=l.totalItemsCount-3}}}
+    val nearEnd by remember(isGrid,gridState,listState){derivedStateOf{if(isGrid){val l=gridState.layoutInfo;l.totalItemsCount>0&&(l.visibleItemsInfo.maxOfOrNull{it.index}?:-1)>=l.totalItemsCount-12}else{val l=listState.layoutInfo;l.totalItemsCount>0&&(l.visibleItemsInfo.maxOfOrNull{it.index}?:-1)>=l.totalItemsCount-4}}}
     // Retry delivery if the bridge is temporarily busy. A provider request is idempotently guarded in JS.
-    LaunchedEffect(nearEnd,s.pageRevision,s.canLoadMore,s.loading,s.pageError){
-        if(nearEnd&&s.canLoadMore&&!s.loading&&!s.pageError){delay(160);while(true){nextPage();delay(1100)}}
+    val warmup=s.route=="home"&&s.rows.size<12
+    LaunchedEffect(nearEnd,warmup,s.pageRevision,s.canLoadMore,s.loading,s.pageError){
+        if((nearEnd||warmup)&&s.canLoadMore&&!s.loading&&!s.pageError){delay(180);while(true){nextPage();delay(1100)}}
     }
     val heroes=if(s.route=="home")s.rows.asSequence().flatMap{it.cards.asSequence()}.filter{it.backdrop.isNotEmpty()}.distinctBy{it.title}.take(5).toList() else emptyList()
     if(isGrid){
@@ -672,7 +700,7 @@ private fun actionIcon(a:Action):String{
             if(s.actions.isNotEmpty())item(span={GridItemSpan(maxLineSpan)}){ActionStrip(s.actions,act,wide)}
             items(rail.cards,key={it.id}){FilmTile(it,wide,act,Modifier.fillMaxWidth())}
             items(rail.actions,key={it.id}){a->FocusTile(Modifier.fillMaxWidth().heightIn(min=90.dp),onClick={act(a.id,false)}){Text(a.title,Modifier.padding(12.dp),maxLines=3,overflow=TextOverflow.Ellipsis)}}
-            if(s.loading||s.pageError)item(span={GridItemSpan(maxLineSpan)}){PageStatus(s,nextPage)}
+            if(s.canLoadMore||s.loading||s.pageError)item(span={GridItemSpan(maxLineSpan)}){PageStatus(s,nextPage)}
         }
     } else LazyColumn(Modifier.fillMaxSize(),state=listState,contentPadding=PaddingValues(top=topInset,bottom=bottomInset),verticalArrangement=Arrangement.spacedBy(if(wide)30.dp else 23.dp)){
         if(heroes.isNotEmpty())item(key="hero"){
@@ -680,7 +708,7 @@ private fun actionIcon(a:Action):String{
         }
         if(s.actions.isNotEmpty()&&s.rows.isNotEmpty())item(key="filters"){ActionStrip(s.actions,act,wide)}
         items(s.rows,key={it.id}){rail->RailView(rail,wide,act)}
-        if((s.loading||s.pageError)&&s.rows.isNotEmpty())item(key="more-content"){PageStatus(s,nextPage)}
+        if((s.canLoadMore||s.loading||s.pageError)&&s.rows.isNotEmpty())item(key="more-content"){PageStatus(s,nextPage)}
         if(s.rows.isEmpty()&&s.loading)item{LoadingSkeleton(wide)}
         if(s.rows.isEmpty()&&!s.loading)item{
             Column(Modifier.fillMaxWidth().padding(horizontal=if(wide)64.dp else 24.dp,vertical=if(wide)64.dp else 42.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(12.dp)){
@@ -699,15 +727,20 @@ private fun actionIcon(a:Action):String{
     Row(Modifier.fillMaxWidth().padding(18.dp),horizontalArrangement=Arrangement.Center,verticalAlignment=Alignment.CenterVertically){
         if(s.loading)CircularProgressIndicator(Modifier.size(24.dp),color=Accent,strokeWidth=2.dp)
         else if(s.pageError)TextButton(onClick=retry){Text("Повторить загрузку",color=Accent)}
+        else if(s.canLoadMore)TextButton(onClick=retry){Text("Показать ещё",color=Quiet)}
     }
 }
 
 @Composable private fun HeroDeck(films:List<Film>,wide:Boolean,act:(String,Boolean)->Unit){
+    val tv=LocalCinemaTv.current
     val pager=rememberPagerState(pageCount={films.size})
     Column(verticalArrangement=Arrangement.spacedBy(12.dp)){
-        HorizontalPager(state=pager,contentPadding=PaddingValues(horizontal=if(wide)24.dp else 16.dp),pageSpacing=12.dp){
-            val f=films[it]
-            Featured(f,wide,{act(f.id,false)},{act(f.id,true)})
+        HorizontalPager(state=pager,contentPadding=PaddingValues(horizontal=if(wide)24.dp else 16.dp),pageSpacing=12.dp){ page ->
+            val f=films[page]
+            Box(Modifier.then(if(tv)Modifier else Modifier.graphicsLayer{
+                val distance=kotlin.math.abs((pager.currentPage-page)+pager.currentPageOffsetFraction).coerceIn(0f,1f)
+                scaleX=1f-.055f*distance;scaleY=scaleX;alpha=1f-.20f*distance
+            })){Featured(f,wide,{act(f.id,false)},{act(f.id,true)})}
         }
         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.Center,verticalAlignment=Alignment.CenterVertically){
             repeat(films.size){i->
@@ -741,13 +774,17 @@ private fun actionIcon(a:Action):String{
     }
 }
 
-@Composable private fun RailView(rail:Rail,wide:Boolean,act:(String,Boolean)->Unit){
-    val gutter=if(wide)24.dp else 16.dp
-    Column(verticalArrangement=Arrangement.spacedBy(12.dp)){
+@Composable private fun RailView(rail:Rail,wide:Boolean,act:(String,Boolean)->Unit,detail:Boolean=false){
+    val gutter=if(detail){if(wide)40.dp else 20.dp}else if(wide)24.dp else 16.dp
+    val tv=LocalCinemaTv.current
+    var seen by rememberSaveable(rail.id){mutableStateOf(false)}
+    val reveal=remember(rail.id){Animatable(if(seen||tv)1f else .68f)}
+    LaunchedEffect(rail.id){if(!seen&&!tv){reveal.animateTo(1f,tween(250,easing=FastOutSlowInEasing))};seen=true}
+    Column(Modifier.graphicsLayer{if(!tv){alpha=reveal.value;translationY=(1f-reveal.value)*18.dp.toPx()}},verticalArrangement=Arrangement.spacedBy(10.dp)){
         if(rail.title.isNotBlank()||rail.actions.isNotEmpty()){
             Row(Modifier.fillMaxWidth().padding(horizontal=gutter),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
-                Text(rail.title,Modifier.weight(1f),fontWeight=FontWeight.Bold,fontSize=if(wide)26.sp else 22.sp,lineHeight=28.sp,letterSpacing=(-.5).sp,maxLines=3,overflow=TextOverflow.Ellipsis)
-                rail.actions.firstOrNull()?.let{a->FocusTile(Modifier.heightIn(min=42.dp),shape=RoundedCornerShape(14.dp),onClick={act(a.id,false)}){Text(a.title,Modifier.padding(12.dp),fontSize=12.sp,maxLines=2,overflow=TextOverflow.Ellipsis)}}
+                Text(rail.title,Modifier.weight(1f),fontWeight=FontWeight.Bold,fontSize=if(wide)26.sp else 21.sp,lineHeight=if(wide)30.sp else 25.sp,letterSpacing=(-.4).sp,maxLines=2,overflow=TextOverflow.Ellipsis)
+                rail.actions.firstOrNull()?.let{a->FocusTile(Modifier.heightIn(min=44.dp).widthIn(max=120.dp).semantics{contentDescription=a.title},shape=RoundedCornerShape(14.dp),color=Color.Transparent,onClick={act(a.id,false)}){Row(Modifier.padding(horizontal=8.dp,vertical=10.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(3.dp)){Text(a.title,fontSize=12.sp,color=Quiet,maxLines=1,overflow=TextOverflow.Ellipsis);Glyph("next",Quiet,Modifier.size(15.dp))}}}
             }
         }
         LazyRow(contentPadding=PaddingValues(horizontal=gutter),horizontalArrangement=Arrangement.spacedBy(if(wide)14.dp else 10.dp)){
@@ -762,6 +799,7 @@ private fun actionIcon(a:Action):String{
         Column(Modifier.padding(2.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
             Box(Modifier.fillMaxWidth().aspectRatio(when(f.shape){"episode"->16f/9f;"person"->1f;else->2f/3f}).clip(RoundedCornerShape(if(f.shape=="person")48.dp else 13.dp))){
                 Art(f.poster,Modifier.fillMaxSize())
+                if(f.poster.isBlank())Box(Modifier.fillMaxSize(),contentAlignment=Alignment.Center){Glyph(if(f.shape=="person")"account" else "trailer",Quiet.copy(alpha=.55f),Modifier.size(28.dp))}
                 if(f.disabled)Box(Modifier.fillMaxSize().background(Ink.copy(alpha=.65f)),contentAlignment=Alignment.Center){Text("Скоро",color=Ivory,fontSize=12.sp)}
                 if(f.rating.isNotBlank())Surface(color=Ink.copy(alpha=.82f),shape=RoundedCornerShape(7.dp),modifier=Modifier.align(Alignment.TopEnd).padding(6.dp)){
                     Text("★ "+f.rating,Modifier.padding(horizontal=7.dp,vertical=4.dp),fontSize=11.sp,fontWeight=FontWeight.SemiBold,color=Ivory)
@@ -769,7 +807,7 @@ private fun actionIcon(a:Action):String{
             }
             Column(Modifier.padding(horizontal=4.dp)){
                 Text(f.title,Modifier.heightIn(min=38.dp),fontSize=14.sp,fontWeight=FontWeight.Medium,maxLines=2,overflow=TextOverflow.Ellipsis,lineHeight=18.sp)
-                if(f.meta.isNotBlank())Text(f.meta,fontSize=12.sp,color=Quiet,maxLines=2,overflow=TextOverflow.Ellipsis)
+                Text(f.meta,fontSize=12.sp,color=Quiet,maxLines=1,overflow=TextOverflow.Ellipsis,lineHeight=16.sp)
             }
         }
     }
@@ -843,14 +881,14 @@ private fun actionIcon(a:Action):String{
                     }
                 }
                 if(other.isNotEmpty())ActionStrip(other,act,wide)
-                if(s.description.isNotBlank())Column(Modifier.padding(horizontal=gutter),verticalArrangement=Arrangement.spacedBy(7.dp)){
+                if(s.description.isNotBlank())Column(Modifier.padding(horizontal=gutter).then(if(LocalCinemaTv.current)Modifier else Modifier.animateContentSize(tween(280,easing=FastOutSlowInEasing))),verticalArrangement=Arrangement.spacedBy(7.dp)){
                     Text("Описание",color=Ivory,fontSize=22.sp,fontWeight=FontWeight.SemiBold,letterSpacing=(-.4).sp)
                     Text(s.description,color=Quiet,fontSize=15.sp,lineHeight=23.sp,maxLines=if(expanded||wide)Int.MAX_VALUE else 4,overflow=TextOverflow.Ellipsis)
                     if(!wide&&s.description.length>175)FocusTile(Modifier.fillMaxWidth().heightIn(min=42.dp),shape=RoundedCornerShape(12.dp),color=Panel,onClick={expanded=!expanded}){Row(Modifier.fillMaxWidth().padding(12.dp),horizontalArrangement=Arrangement.Center,verticalAlignment=Alignment.CenterVertically){Text(if(expanded)"Свернуть" else "Подробнее",color=Ivory,fontSize=13.sp);Spacer(Modifier.width(7.dp));Glyph("next",Quiet,Modifier.size(14.dp))}}
                 }
             }
         }
-        items(s.rows,key={it.id}){rail->RailView(rail,wide,act)}
+        items(s.rows,key={it.id}){rail->RailView(rail,wide,act,detail=true)}
         if(s.extraActions.isNotEmpty()||s.headerActions.isNotEmpty())item(key="additional-actions"){
             Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
                 Text("Подробнее",Modifier.padding(horizontal=gutter),color=Ivory,fontSize=21.sp,fontWeight=FontWeight.SemiBold)
@@ -902,12 +940,12 @@ private fun actionIcon(a:Action):String{
         groups.forEach{row->
             item(key="section-"+row.id,span={GridItemSpan(maxLineSpan)}){Text(row.title,Modifier.padding(top=14.dp,bottom=4.dp),color=Ivory,fontSize=21.sp,fontWeight=FontWeight.SemiBold,letterSpacing=(-.3).sp)}
             items(row.actions,key={row.id+"-"+it.id}){a->
-                FocusTile(Modifier.fillMaxWidth().heightIn(min=100.dp),shape=RoundedCornerShape(17.dp),color=Panel,onClick={act(a.id,false)}){
+                FocusTile(Modifier.fillMaxWidth().heightIn(min=92.dp),shape=RoundedCornerShape(17.dp),color=Panel,onClick={act(a.id,false)}){
                     Row(Modifier.fillMaxWidth().padding(14.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
                         Box(Modifier.size(49.dp).clip(RoundedCornerShape(15.dp)).background(Raised),contentAlignment=Alignment.Center){Glyph("plugin",if(a.selected)Accent else Quiet,Modifier.size(26.dp))}
                         Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(5.dp)){
                             Text(a.title,color=Ivory,fontSize=16.sp,fontWeight=FontWeight.SemiBold,maxLines=2,overflow=TextOverflow.Ellipsis)
-                            if(a.value.isNotBlank())Text(a.value,color=if(a.selected)Accent else Quiet,fontSize=12.sp,lineHeight=17.sp,maxLines=3,overflow=TextOverflow.Ellipsis)
+                            if(a.value.isNotBlank())Text(a.value,color=if(a.selected)Accent else Quiet,fontSize=12.sp,lineHeight=17.sp,maxLines=2,overflow=TextOverflow.Ellipsis)
                             if(a.description.isNotBlank())Text(a.description,color=Quiet,fontSize=13.sp,lineHeight=18.sp,maxLines=3,overflow=TextOverflow.Ellipsis)
                         }
                         Glyph("next",Quiet,Modifier.size(18.dp))
@@ -921,7 +959,7 @@ private fun actionIcon(a:Action):String{
 @Composable private fun DialogPage(s:Screen,wide:Boolean,act:(String,Boolean)->Unit){
     LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(horizontal=if(wide)64.dp else 22.dp,vertical=26.dp),verticalArrangement=Arrangement.spacedBy(14.dp)){
         if(s.description.isNotBlank())item{
-            Text(s.description,fontSize=18.sp,lineHeight=27.sp,color=Ivory)
+            Text(s.description,fontSize=16.sp,lineHeight=24.sp,color=Ivory)
         }
         items(s.actions,key={it.id}){a->OptionRow(a,act,false)}
     }
@@ -983,7 +1021,11 @@ private fun optionSubtitle(a:Action):String{
             }
             groups.forEach{(group,entries)->
                 item(key="group-"+group){
-                    Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
+                    val tv=LocalCinemaTv.current
+                    var shown by rememberSaveable(group){mutableStateOf(false)}
+                    val reveal=remember(group){Animatable(if(shown||tv)1f else .65f)}
+                    LaunchedEffect(group){if(!shown&&!tv){delay((group*35L).coerceAtMost(105L));reveal.animateTo(1f,tween(260,easing=FastOutSlowInEasing))};shown=true}
+                    Column(Modifier.graphicsLayer{if(!tv){alpha=reveal.value;translationY=(1f-reveal.value)*18.dp.toPx()}},verticalArrangement=Arrangement.spacedBy(8.dp)){
                         Text(titles.getOrElse(group){"Разделы"},Modifier.padding(start=8.dp),color=Quiet,fontSize=13.sp,fontWeight=FontWeight.SemiBold)
                         Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(Panel).padding(4.dp)){
                             if(wide){
@@ -1093,7 +1135,8 @@ private fun clockTime(value:Double):String {
 @Composable private fun NativePlayer(s:Screen,cmd:(String,String)->Unit,act:(String,Boolean)->Unit){
     var options by remember{mutableStateOf(false)}
     BoxWithConstraints(Modifier.fillMaxSize()){
-        val wide=maxWidth>=720.dp
+        val tv=LocalCinemaTv.current
+        val wide=tv||maxWidth>=720.dp
         var visible by remember{mutableStateOf(true)}
         var interaction by remember{mutableIntStateOf(0)}
         var seeking by remember{mutableStateOf(false)}
@@ -1105,7 +1148,7 @@ private fun clockTime(value:Double):String {
         Box(Modifier.fillMaxSize().clickable(interactionSource=remember{MutableInteractionSource()},indication=null){visible=!visible;interaction++})
         if(s.loading&&s.notice.isBlank())CircularProgressIndicator(Modifier.align(Alignment.Center).size(38.dp),color=Accent,strokeWidth=3.dp)
         if(s.notice.isNotBlank())Surface(Modifier.align(Alignment.Center).padding(22.dp),shape=RoundedCornerShape(20.dp),color=Panel,contentColor=Ivory){Column(Modifier.padding(20.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(12.dp)){Text(s.notice,color=Ivory);TextButton(onClick={cmd("back","")}){Text("Назад",color=Accent)}}}
-        AnimatedVisibility(visible,modifier=Modifier.align(Alignment.TopCenter),enter=fadeIn(),exit=fadeOut()){
+        AnimatedVisibility(visible,modifier=Modifier.align(Alignment.TopCenter),enter=if(tv)fadeIn(tween(100)) else fadeIn(tween(210))+slideInVertically(tween(240)){ -it/4 },exit=if(tv)fadeOut(tween(100)) else fadeOut(tween(180))+slideOutVertically(tween(210)){ -it/4 }){
             Row(Modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(Color.Black.copy(alpha=.85f),Color.Transparent))).padding(if(wide)24.dp else 14.dp),
                 verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
                 FocusTile(Modifier.size(48.dp),color=Ink.copy(alpha=.8f),onClick={cmd("back","")}){Box(Modifier.fillMaxSize(),contentAlignment=Alignment.Center){Glyph("back")}}
@@ -1115,7 +1158,7 @@ private fun clockTime(value:Double):String {
                 }
             }
         }
-        AnimatedVisibility(visible,modifier=Modifier.align(Alignment.BottomCenter),enter=fadeIn(),exit=fadeOut()){
+        AnimatedVisibility(visible,modifier=Modifier.align(Alignment.BottomCenter),enter=if(tv)fadeIn(tween(100)) else fadeIn(tween(210))+slideInVertically(tween(240)){ it/4 },exit=if(tv)fadeOut(tween(100)) else fadeOut(tween(180))+slideOutVertically(tween(210)){ it/4 }){
             Column(Modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(Color.Transparent,Color.Black.copy(alpha=.9f)))).padding(horizontal=if(wide)32.dp else 16.dp,vertical=20.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
                 Slider(value=position.coerceIn(0f,maxDuration),onValueChange={seeking=true;position=it;interaction++},valueRange=0f..maxDuration,
                     enabled=s.duration>0,onValueChangeFinished={cmd("seek",position.toDouble().toString());seeking=false;interaction++},
@@ -1168,7 +1211,7 @@ private fun clockTime(value:Double):String {
 @Composable private fun RecoveryPage(s:Screen,cmd:(String,String)->Unit){
     Column(Modifier.fillMaxSize().padding(28.dp),verticalArrangement=Arrangement.Center,horizontalAlignment=Alignment.CenterHorizontally){
         LampMark(Modifier.size(90.dp))
-        Text(s.notice.ifBlank{"Не удалось открыть раздел"},color=Ivory,fontSize=21.sp)
+        Text(s.notice.ifBlank{"Не удалось открыть раздел"},color=Ivory,fontSize=21.sp,textAlign=androidx.compose.ui.text.style.TextAlign.Center)
         Spacer(Modifier.height(20.dp))
         Button(onClick={cmd("reload","")}){Text("Перезапустить",color=Ink)}
         TextButton(onClick={cmd("back","")}){Text("Назад",color=Quiet)}

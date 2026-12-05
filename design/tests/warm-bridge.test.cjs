@@ -3,7 +3,7 @@ const assert=require('node:assert/strict');
 const vm=require('node:vm');
 const fs=require('node:fs');
 const source=fs.readFileSync('index/android-offline/cinema-native.js','utf8');
-function runtime({component='custom_plugin',controller='content',ready=true,hasRoot=true}={}){
+function runtime({component='custom_plugin',controller='content',ready=true,hasRoot=true,style=()=>({display:'block',visibility:'visible'})}={}){
  function el(parent=null){const classes=new Set();return {nodeType:1,isConnected:true,parentElement:parent,children:[],tagName:'DIV',classList:{contains:x=>classes.has(x),toggle:(x,v)=>v?classes.add(x):classes.delete(x),add:x=>classes.add(x),remove:x=>classes.delete(x)},closest:()=>null,querySelector:()=>null,querySelectorAll:()=>[],getAttribute:()=>null,textContent:'',matches:()=>false};}
  const body=el(),root=el(body),sibling=el(body);body.children=[root,sibling];
  const current={component,title:'Plugin',activity:{render:()=>hasRoot?root:null}};
@@ -11,7 +11,7 @@ function runtime({component='custom_plugin',controller='content',ready=true,hasR
  const Lampa={Activity:{active:()=>current},Controller:{enabled:()=>({name:controller})},Player:{opened:()=>false},Lang:{translate:x=>x}};
  window.Lampa=Lampa;
  const document={body,querySelector:()=>null,querySelectorAll:()=>[]};
- const context={window,Lampa,document,navigator:{onLine:true},getComputedStyle:()=>({display:'block',visibility:'visible'})};
+ const context={window,Lampa,document,navigator:{onLine:true},getComputedStyle:style};
  vm.runInNewContext(source,context);
  return {api:window.CinemaNative,body,root,sibling,window,Lampa,document,current};
 }
@@ -172,4 +172,15 @@ test('canonical TMDB poster paths survive a duplicate slash and a proxy prefix',
  const film={...r.sibling,card_data:{id:7,title:'Movie',poster_path:'https://proxy.example/https://image.tmdb.org/t/p/w500//test.jpg'},textContent:'Movie'};
  r.root.querySelectorAll=s=>s==='.card.selector,.full-person,.full-episode'?[film]:[];
  const view=r.api.snapshot();assert.equal(view.rows[0].cards[0].poster,'https://image.tmdb.org/t/p/w342/test.jpg');
+});
+
+test('16 catalogue rails survive inherited legacy viewport visibility',()=>{
+ const r=runtime({component:'main',style:e=>({display:'block',visibility:e.offscreen?'hidden':'visible'})});
+ const lines=Array.from({length:16},(_,i)=>{const line={...r.sibling,parentElement:r.root,offscreen:i>=5};const card={...r.sibling,parentElement:line,offscreen:i>=5,card_data:{id:i+1,title:'Film '+i,poster_path:'/test.jpg'}};line.querySelectorAll=s=>s==='.card.selector,.full-person,.full-episode'?[card]:[];return line});
+ r.root.querySelectorAll=s=>s==='.items-line'?lines:[];
+ let clicked=false;r.Lampa.Utils={trigger:(el,event)=>{if(event==='hover:enter')clicked=true}};
+ const view=r.api.snapshot();assert.equal(view.rows.length,16);assert.equal(view.rows[15].cards[0].title,'Film 15');assert.equal(r.api.activate(view.rows[15].cards[0].id),true);assert.equal(clicked,true);
+});
+test('explicitly hidden catalogue rows remain excluded',()=>{
+ const r=runtime({component:'main'});const line={...r.sibling,closest:()=>({}),querySelectorAll:()=>[]};r.root.querySelectorAll=s=>s==='.items-line'?[line]:[];assert.equal(r.api.snapshot().rows.length,0);
 });
