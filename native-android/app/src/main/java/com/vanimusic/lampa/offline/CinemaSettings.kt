@@ -120,7 +120,7 @@ import javax.net.ssl.HttpsURLConnection
     LazyVerticalGrid(GridCells.Adaptive(if(wide)300.dp else 500.dp),Modifier.fillMaxSize(),contentPadding=PaddingValues(horizontal=gutter,vertical=12.dp),horizontalArrangement=Arrangement.spacedBy(12.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
         item(span={GridItemSpan(maxLineSpan)}){
             Column(Modifier.fillMaxWidth().padding(vertical=12.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
-                CinemaHeading(if(s.customStore)s.title else "Расширения", "Установлено: $count")
+                Text("Установлено: $count",color=Quiet,fontSize=14.sp)
                 if(add!=null)CinemaButton(add.title,"",Modifier.fillMaxWidth(),onClick={act(add.id,false)})
             }
         }
@@ -213,7 +213,6 @@ internal fun optionSubtitle(a:Action):String{
     var expanded by rememberSaveable(s.scope){mutableStateOf(false)}
     LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(horizontal=gutter,vertical=12.dp),verticalArrangement=Arrangement.spacedBy(3.dp)){
         if(s.settingsRoot){
-            item(key="settings-overview"){CinemaHeading("Настройки", "Управление приложением",Modifier.padding(horizontal=12.dp,vertical=10.dp))}
             val titles=listOf("Аккаунт","Интерфейс и воспроизведение","Источники","Прочее")
             groups.forEach{(group,entries)->
                 item(key="group-"+group){Text(titles.getOrElse(group){"Настройки"},Modifier.padding(top=18.dp,bottom=9.dp,start=10.dp),color=Quiet,fontSize=13.sp,fontWeight=FontWeight.SemiBold)}

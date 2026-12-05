@@ -17,8 +17,8 @@ final class CinemaLayout {
     // Give artwork its own space; title/action measurement must never shrink it.
     static int detailArtHeight(float width,float height,boolean wide,boolean portrait){
         if(!Float.isFinite(width)||!Float.isFinite(height)||width<=0||height<=0)return 0;
-        float desired=wide?Math.max(360,width*.48f):portrait?width*1.46f:width*.76f;
-        float ceiling=wide?Math.min(540,height*.88f):portrait?Math.min(720,height*.74f):Math.min(440,height*.52f);
+        float desired=wide?Math.max(360,width*.48f):portrait?width*1.02f:width*.76f;
+        float ceiling=wide?Math.min(540,height*.88f):portrait?Math.min(460,height*.52f):Math.min(440,height*.52f);
         return Math.max(1,Math.round(Math.min(desired,ceiling)));
     }
     int headerActions(float width,boolean back,boolean menu,boolean notification){

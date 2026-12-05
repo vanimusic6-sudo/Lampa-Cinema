@@ -144,7 +144,7 @@ import javax.net.ssl.HttpsURLConnection
         items(s.rows,key={it.id}){rail->RailView(rail,wide,act)}
         if((s.loading||s.pageError)&&s.rows.isNotEmpty())item(key="more-content"){PageStatus(s,nextPage)}
         if(s.rows.isEmpty()&&s.loading)item(key="initial-load"){
-            if(s.route=="home")PageStatus(s,nextPage) else LoadingSkeleton(wide)
+            LoadingSkeleton(wide)
         }
         if(s.rows.isEmpty()&&!s.loading)item{
             Column(Modifier.fillMaxWidth().padding(horizontal=if(wide)64.dp else 24.dp,vertical=if(wide)64.dp else 42.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(12.dp)){
@@ -235,7 +235,7 @@ import javax.net.ssl.HttpsURLConnection
     FocusTile(modifier.then(if(f.shape=="episode")Modifier.widthIn(min=132.dp) else Modifier).semantics{
         contentDescription=listOf(f.title,f.meta,f.rating).filter{it.isNotBlank()}.joinToString(", ")
     },shape=RoundedCornerShape(CinemaGeometry.poster),color=Color.Transparent,onClick={if(!f.disabled)act(f.id,false)},onLong=if(f.disabled)null else ({act(f.id,true)}),enabled=!f.disabled){
-        Column(Modifier.padding(2.dp),verticalArrangement=Arrangement.spacedBy(5.dp)){
+        Column(Modifier.padding(1.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
             Box(Modifier.fillMaxWidth().aspectRatio(when(f.shape){"logo","episode"->16f/9f;"person"->1f;else->2f/3f}).clip(shape).background(Panel)){
                 if(f.shape=="logo"){
                     Art(f.poster,Modifier.fillMaxSize().padding(horizontal=12.dp,vertical=10.dp),ContentScale.Fit,true){Text(f.title,color=Ivory,fontSize=13.sp,fontWeight=FontWeight.Medium,textAlign=androidx.compose.ui.text.style.TextAlign.Center,maxLines=2,overflow=TextOverflow.Ellipsis)}

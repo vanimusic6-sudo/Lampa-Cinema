@@ -122,10 +122,10 @@ import javax.net.ssl.HttpsURLConnection
     val pressed by interaction.collectIsPressedAsState()
     val tv=LocalCinemaTv.current
     val motion=LocalUiPrefs.current.animation
-    val scale by animateFloatAsState(if(tv||!motion||!interactive)1f else if(pressed).965f else 1f,
+    val scale by animateFloatAsState(if(tv||!motion||!interactive)1f else if(pressed).98f else 1f,
         spring(dampingRatio=.92f,stiffness=Spring.StiffnessMedium),label="tileMotion")
     val ring by animateColorAsState(if(focused&&interactive)Ivory else Color.Transparent,tween(if(!motion)0 else if(tv)90 else 170),label="focusRing")
-    val fill=when { focused&&interactive&&color==Color.Transparent -> Ivory.copy(alpha=.09f); focused&&interactive&&color!=Ivory&&color!=Accent -> androidx.compose.ui.graphics.lerp(color,Raised,.35f); else -> color }
+    val fill=when { !enabled&&color!=Color.Transparent -> color.copy(alpha=.45f); focused&&interactive&&color==Color.Transparent -> Ivory.copy(alpha=.09f); focused&&interactive&&color!=Ivory&&color!=Accent -> androidx.compose.ui.graphics.lerp(color,Raised,.35f); else -> color }
     Box(modifier.then(if(tv)Modifier else Modifier.graphicsLayer{scaleX=scale;scaleY=scale})
         .clip(shape).background(fill)
         .focusProperties { canFocus=interactive }
@@ -202,7 +202,7 @@ internal fun actionIcon(a:Action):String{
     val builtin=a.glyph.takeIf{it in setOf("account","display","player","parser","server","database","plugin","shield","settings","channels","home","feed","movie","cartoon","collection","calendar","history","bookmark","download","info","terminal","sort","search")}
     if(a.kind in setOf("play","online","download","trailer","torrent","bookmark","reaction","subscribe","more"))Glyph(if(a.kind=="torrent")"download" else actionIcon(a),tint,modifier)
     else if(builtin!=null)Glyph(builtin,tint,modifier)
-    else if(a.icon.isNotBlank())Art(a.icon,modifier,ContentScale.Fit,true,deferPlaceholder=true){Glyph(actionIcon(a),tint,Modifier.fillMaxSize())}
+    else if(a.icon.isNotBlank())Art(a.icon,modifier,ContentScale.Fit,true,deferPlaceholder=false){Glyph(actionIcon(a),tint,Modifier.fillMaxSize())}
     else Glyph(actionIcon(a),tint,modifier)
 }
 

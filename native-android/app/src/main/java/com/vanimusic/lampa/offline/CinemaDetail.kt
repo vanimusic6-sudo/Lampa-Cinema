@@ -131,15 +131,17 @@ import javax.net.ssl.HttpsURLConnection
     val artHeight=CinemaLayout.detailArtHeight(maxWidth.value,maxHeight.value,wide,portraitArt).dp
     val heroHeight=if(showPoster||showBackdrop)artHeight else 0.dp
     val titleInHero=wide&&heroHeight>=320.dp
+    val posterHeight=(heroHeight-24.dp).coerceAtLeast(1.dp)
     LazyColumn(Modifier.fillMaxSize(),state=scroll,contentPadding=PaddingValues(bottom=40.dp),verticalArrangement=Arrangement.spacedBy(if(wide)24.dp else 18.dp)){
         item(key="film"){
             Column{
                 if(heroHeight>0.dp)Box(Modifier.fillMaxWidth().height(heroHeight).clip(RoundedCornerShape(0.dp)).background(Ink)){
-                    val image=if(portraitArt||!showBackdrop)s.poster else s.backdrop
-                    if(image.isNotBlank())Art(image,Modifier.matchParentSize().graphicsLayer{translationY=drift.coerceAtMost(10.dp.toPx());scaleX=if(tv||!prefs.animation||!prefs.advanced)1f else 1.025f;scaleY=scaleX},if(wide&&!showBackdrop)ContentScale.Fit else ContentScale.Crop){
+                    val image=if(showBackdrop)s.backdrop else s.poster
+                    if(image.isNotBlank()&&(!portraitArt||showBackdrop))Art(image,Modifier.matchParentSize().graphicsLayer{translationY=drift.coerceAtMost(10.dp.toPx());scaleX=if(tv||!prefs.animation||!prefs.advanced)1f else 1.025f;scaleY=scaleX},if(!showBackdrop)ContentScale.Fit else ContentScale.Crop){
                         Text(s.title,Modifier.padding(24.dp),color=Quiet,fontSize=22.sp,textAlign=androidx.compose.ui.text.style.TextAlign.Center,maxLines=4,overflow=TextOverflow.Ellipsis)
                     }
-                    Box(Modifier.matchParentSize().background(Brush.verticalGradient(0f to Ink.copy(alpha=.16f),.16f to Color.Transparent,.70f to Color.Transparent,.87f to Ink.copy(alpha=.35f),1f to Ink)))
+                    Box(Modifier.matchParentSize().background(Brush.verticalGradient(0f to Ink.copy(alpha=if(portraitArt).70f else .16f),.24f to Ink.copy(alpha=if(portraitArt).50f else 0f),.70f to Ink.copy(alpha=if(portraitArt).72f else 0f),1f to Ink)))
+                    if(portraitArt)Art(s.poster,Modifier.align(Alignment.BottomCenter).padding(bottom=8.dp).height(posterHeight).aspectRatio(2f/3f).clip(RoundedCornerShape(12.dp)),ContentScale.Fit)
                     if(wide)Box(Modifier.matchParentSize().background(Brush.horizontalGradient(0f to Ink,.34f to Ink.copy(alpha=.72f),.78f to Color.Transparent)))
                     if(titleInHero)Row(Modifier.align(Alignment.BottomStart).fillMaxWidth(.76f).padding(horizontal=gutter,vertical=20.dp),verticalAlignment=Alignment.Bottom,horizontalArrangement=Arrangement.spacedBy(24.dp)){
                         if(showPoster&&showBackdrop)Art(s.poster,Modifier.width((heroHeight*.48f).coerceIn(150.dp,240.dp)).aspectRatio(2f/3f).clip(RoundedCornerShape(12.dp)))
@@ -148,26 +150,26 @@ import javax.net.ssl.HttpsURLConnection
                         }
                     }
                 }
-                if(!titleInHero)Column(Modifier.fillMaxWidth().padding(top=if(heroHeight==0.dp)72.dp else 10.dp,bottom=10.dp,start=gutter,end=gutter),horizontalAlignment=if(wide)Alignment.Start else Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(10.dp)){
+                if(!titleInHero)Column(Modifier.fillMaxWidth().padding(top=if(heroHeight==0.dp)72.dp else 6.dp,bottom=8.dp,start=gutter,end=gutter),horizontalAlignment=if(wide)Alignment.Start else Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(10.dp)){
                     DetailTitle(s,wide,center=!wide)
                 }
-                Column(Modifier.fillMaxWidth().padding(horizontal=gutter,vertical=8.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
+                Column(Modifier.fillMaxWidth().padding(horizontal=gutter,vertical=6.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
                     Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(10.dp)){
-                        if(primary!=null)FocusTile(Modifier.weight(1f).heightIn(min=54.dp),shape=RoundedCornerShape(CinemaGeometry.control),color=Ivory,onClick={act(primary.id,false)},onLong={act(primary.id,true)}){
+                        if(primary!=null)FocusTile(Modifier.weight(1f).heightIn(min=52.dp),shape=RoundedCornerShape(CinemaGeometry.control),color=Ivory,onClick={act(primary.id,false)},onLong={act(primary.id,true)}){
                             Row(Modifier.fillMaxWidth().padding(horizontal=12.dp,vertical=15.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.Center){
                                 Glyph("play",Ink,Modifier.size(22.dp));Spacer(Modifier.width(8.dp))
-                                Text(primary.title,color=Ink,fontWeight=FontWeight.Bold,fontSize=16.sp,maxLines=2,overflow=TextOverflow.Ellipsis)
+                                Text(primary.title,Modifier.weight(1f,fill=false),color=Ink,fontWeight=FontWeight.SemiBold,fontSize=15.sp,maxLines=2,overflow=TextOverflow.Ellipsis)
                             }
                         }
-                        if(download!=null)FocusTile((if(primary==null)Modifier.weight(1f) else Modifier.widthIn(min=64.dp,max=if(wide)230.dp else 140.dp)).heightIn(min=54.dp),shape=RoundedCornerShape(9.dp),color=Raised,onClick={act(download.id,false)},onLong={act(download.id,true)}){
-                            Row(Modifier.padding(horizontal=12.dp,vertical=15.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(7.dp)){Glyph("download",Ivory,Modifier.size(21.dp));Text(download.title,color=Ivory,fontSize=13.sp,fontWeight=FontWeight.Medium,maxLines=2,overflow=TextOverflow.Ellipsis)}
+                        if(download!=null)FocusTile((if(primary==null)Modifier.weight(1f) else Modifier.widthIn(min=64.dp,max=if(wide)230.dp else 140.dp)).heightIn(min=52.dp),shape=RoundedCornerShape(CinemaGeometry.control),color=Raised,onClick={act(download.id,false)},onLong={act(download.id,true)}){
+                            Row(Modifier.padding(horizontal=12.dp,vertical=15.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(7.dp)){Glyph("download",Ivory,Modifier.size(21.dp));Text(download.title,Modifier.weight(1f,fill=false),color=Ivory,fontSize=13.sp,fontWeight=FontWeight.Medium,maxLines=2,overflow=TextOverflow.Ellipsis)}
                         }
                     }
                     if(primary==null&&s.notice.isNotBlank())Text(s.notice,color=Quiet,fontSize=14.sp)
                 }
                 if(quick.isNotEmpty()||other.isNotEmpty())Row(Modifier.fillMaxWidth().padding(horizontal=gutter,vertical=6.dp),horizontalArrangement=Arrangement.spacedBy(8.dp)){
                     quick.forEach{a->
-                        FocusTile(Modifier.weight(1f).heightIn(min=64.dp).semantics{contentDescription=a.title},shape=RoundedCornerShape(15.dp),color=if(a.selected)Raised else Color.Transparent,onClick={act(a.id,false)},onLong={act(a.id,true)}){
+                        FocusTile(Modifier.weight(1f).heightIn(min=64.dp).semantics{contentDescription=a.title},shape=RoundedCornerShape(CinemaGeometry.control),color=if(a.selected)Raised else Color.Transparent,onClick={act(a.id,false)},onLong={act(a.id,true)}){
                             Column(Modifier.fillMaxWidth().padding(horizontal=3.dp,vertical=4.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(4.dp)){
                                 ActionGlyph(a,if(a.selected)Accent else Ivory,Modifier.size(23.dp))
                                 Text(when(a.kind){"bookmark"->"Список";"reaction"->"Оценка";"subscribe"->"Следить";"trailer"->"Трейлер";else->a.title},fontSize=11.sp,color=Quiet,maxLines=1,overflow=TextOverflow.Ellipsis)
@@ -203,7 +205,7 @@ import javax.net.ssl.HttpsURLConnection
 
 @Composable private fun DetailTitle(s:Screen,wide:Boolean,center:Boolean=false){
     val alignment=if(center)androidx.compose.ui.text.style.TextAlign.Center else androidx.compose.ui.text.style.TextAlign.Start
-    Text(s.title,color=Ivory,fontSize=if(wide)44.sp else 30.sp,fontWeight=FontWeight.Bold,lineHeight=if(wide)47.sp else 34.sp,maxLines=4,overflow=TextOverflow.Ellipsis,letterSpacing=(-.8).sp,textAlign=alignment)
+    Text(s.title,color=Ivory,fontSize=if(wide)40.sp else 28.sp,fontWeight=FontWeight.Bold,lineHeight=if(wide)44.sp else 32.sp,maxLines=3,overflow=TextOverflow.Ellipsis,letterSpacing=(-.8).sp,textAlign=alignment)
     Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=if(center)Arrangement.Center else Arrangement.Start){
         if(s.rating.isNotBlank())Text("★ "+s.rating,color=Accent,fontSize=15.sp,fontWeight=FontWeight.Bold)
         if(s.rating.isNotBlank()&&s.meta.isNotBlank())Spacer(Modifier.width(10.dp))

@@ -199,7 +199,7 @@ private fun navSelected(s:Screen,id:String)=(s.route=="home"&&id=="home")||(s.ro
     val back=s.route !in setOf("home","search")&&s.scope!="language"
     val menu=wide&&s.route in setOf("home","catalog","search")
     val interactive=LocalCinemaInteractive.current
-    LaunchedEffect(s.route,wide,interactive){if(wide&&interactive&&back)runCatching{focus.requestFocus()}}
+    LaunchedEffect(s.route,wide){if(wide&&interactive&&back)runCatching{focus.requestFocus()}}
     val onCommand by rememberUpdatedState(cmd)
     val swipe=if(!wide&&interactive&&s.route in setOf("home","catalog","search"))Modifier.pointerInput(s.scope){var travel=0f;detectHorizontalDragGestures(onDragStart={travel=0f},onDragEnd={if(travel < -48.dp.toPx())onCommand("menu","")},onDragCancel={travel=0f}){change,amount->travel+=amount;change.consume()}}else Modifier
     BoxWithConstraints(Modifier.fillMaxWidth()){
@@ -234,6 +234,7 @@ private fun navSelected(s:Screen,id:String)=(s.route=="home"&&id=="home")||(s.ro
             }
         }
     }
+    LaunchedEffect(interactive){if(!interactive)more=false}
     if(more&&interactive) CinemaSheet(dismiss={more=false}) {
             LazyColumn(Modifier.fillMaxWidth().heightIn(max=440.dp).padding(12.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
                 item{CinemaHeading("Действия",modifier=Modifier.padding(12.dp))}
