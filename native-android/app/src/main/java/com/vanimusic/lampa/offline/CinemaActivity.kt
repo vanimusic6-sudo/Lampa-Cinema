@@ -162,7 +162,7 @@ class CinemaActivity : MainActivity() {
                         val elapsed = android.os.SystemClock.elapsedRealtime() - start
                         if ((screen.ready && screen.route!="pending" && elapsed > 500L) || screen.route=="error") starting = false
                         else if(starting&&elapsed>100000L){screen=Screen(route="error",notice="Не удалось завершить запуск кинотеки");starting=false}
-                        delay(if(starting||screen.route=="pending")150L else if(screen.route=="player"||screen.loading)240L else if(screen.route=="home"||screen.route=="catalog")400L else 400L)
+                        delay(if(starting||screen.route=="pending")150L else if(screen.route in setOf("player","offline_player")||screen.loading)240L else if(screen.route=="home"||screen.route=="catalog")400L else 400L)
                     }
                 }
                 val local = !starting && screen.route == "surface"
@@ -173,7 +173,7 @@ class CinemaActivity : MainActivity() {
                     AndroidView(factory = { root }, modifier = Modifier.fillMaxSize().then(
                         if(local) Modifier.padding(top=70.dp,bottom=8.dp,start=8.dp,end=8.dp).clip(RoundedCornerShape(20.dp)) else Modifier
                     ), update = {
-                        val blocked = !local && !offlinePlayer
+                        val blocked = !local && (!offlinePlayer || screen.onlineMode=="offline-native")
                         val wasBlocked = it.descendantFocusability == ViewGroup.FOCUS_BLOCK_DESCENDANTS
                         it.alpha = if (covered) 0f else 1f
                         it.descendantFocusability = if (blocked) ViewGroup.FOCUS_BLOCK_DESCENDANTS else ViewGroup.FOCUS_AFTER_DESCENDANTS
@@ -193,7 +193,7 @@ class CinemaActivity : MainActivity() {
                                         LampMark(Modifier.size(40.dp))
                                     }
                                 }
-                                offlinePlayer -> Unit // The actual fullscreen local player owns video and controls.
+                                offlinePlayer -> if(screen.onlineMode=="offline-native")NativePlayer(screen,::command,::activate) else Unit
                                 player -> NativePlayer(screen,::command,::activate)
                                 screen.route=="input" -> NativeInput(screen,::command)
                                 screen.route=="error" -> RecoveryPage(screen,::command)
@@ -301,7 +301,7 @@ class CinemaActivity : MainActivity() {
     }
 
     private fun command(name: String, value: String = "") {
-        if (name !in setOf("home","menu","search","settings","query","back","playpause","skipback","skipforward","seek","playeroptions","nextpage","inputSubmit","inputCancel","inputLinks","reload","refresh","menuclose","menu_settings","cancel_online","close_player") || value.length > (if(name=="inputSubmit")4096 else 256)) return
+        if (name !in setOf("home","menu","search","settings","query","back","playpause","skipback","skipforward","seek","playeroptions","nextpage","inputSubmit","inputCancel","inputLinks","reload","refresh","menuclose","menu_settings","cancel_online","close_player","offline_previous","offline_next","offline_fit","offline_speed","offline_auto") || value.length > (if(name=="inputSubmit")4096 else 256)) return
         if(name=="reload"){if(trustedOrigin()){generation++;forceFrame=true;queryPending=null;lastGoodFrame=android.os.SystemClock.elapsedRealtime();screen=Screen();Artwork.clearSession();web?.reload()};return}
         if(name=="nextpage"){
             val target=value.toIntOrNull()?.takeIf{it in 1..400}?:0

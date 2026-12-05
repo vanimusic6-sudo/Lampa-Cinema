@@ -211,6 +211,10 @@ internal fun actionIcon(a:Action):String{
                 "info"->{drawCircle(tint,9f,Offset(12f,12f),style=stroke);drawCircle(tint,1.3f,Offset(12f,7f));line(12f,11f,12f,17f)}
                 "reaction"->{drawPath(Path().apply{moveTo(3f,4f);lineTo(21f,4f);lineTo(21f,17f);lineTo(11f,17f);lineTo(7f,21f);lineTo(7f,17f);lineTo(3f,17f);close()},tint,style=stroke);drawCircle(tint,1f,Offset(8f,9f));drawCircle(tint,1f,Offset(16f,9f));drawArc(tint,0f,180f,false,topLeft=Offset(8f,9f),size=Size(8f,5f),style=stroke)}
                 "subscribe"->{drawPath(Path().apply{moveTo(5f,17f);lineTo(7f,13f);lineTo(7f,8f);quadraticBezierTo(12f,0f,17f,8f);lineTo(17f,13f);lineTo(19f,17f);close()},tint,style=stroke);line(10f,21f,14f,21f)}
+                "previous","episode_next"->{val start=if(name=="previous")19f else 5f;val end=if(name=="previous")5f else 19f;drawPath(Path().apply{moveTo(start,5f);lineTo(end,12f);lineTo(start,19f);close()},tint);line(end,5f,end,19f)}
+                "skip10back","skip10forward"->{val back=name=="skip10back";drawArc(tint,if(back)-75f else -105f,290f,false,topLeft=Offset(4f,4f),size=Size(16f,16f),style=stroke);if(back){line(4f,9f,4f,3f);line(4f,9f,10f,9f)}else{line(20f,9f,20f,3f);line(20f,9f,14f,9f)};line(10f,11f,10f,16f);drawRoundRect(tint,Offset(12.5f,11f),Size(3.5f,5f),androidx.compose.ui.geometry.CornerRadius(1f),style=Stroke(1.4f))}
+                "speed"->{drawArc(tint,180f,180f,false,topLeft=Offset(3f,5f),size=Size(18f,18f),style=stroke);line(12f,14f,17f,8f);drawCircle(tint,1.5f,Offset(12f,14f))}
+                "check"->{line(5f,12f,10f,17f);line(10f,17f,20f,7f)}
                 "rewind","forward"->{val start=if(name=="rewind")19f else 5f;val end=if(name=="rewind")5f else 19f;drawPath(Path().apply{moveTo(start,5f);lineTo(end,12f);lineTo(start,19f);close()},tint,style=stroke);line(end,5f,end,19f)}
                 "close"->{line(5f,5f,19f,19f);line(19f,5f,5f,19f)}
                 "menu"->{for(y in listOf(6f,12f,18f))line(4f,y,20f,y)}

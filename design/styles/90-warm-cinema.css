@@ -119,3 +119,7 @@ body .full-start-new__buttons .full-start__button:not(.hide):not(.offline-action
 
 /* A complex header widget stays in its original DOM; only its own controls are visible. */
 body.cinema-scoped .cinema-local-surface.cinema-header-widget{position:fixed!important;top:1em!important;left:1em!important;right:1em!important;width:auto!important;max-width:calc(100% - 2em)!important;height:auto!important;min-height:3em;z-index:100!important;background:var(--cin-raised);border-radius:1em;padding:.75em;pointer-events:auto!important}
+
+/* A negotiated local player exposes only its video, with Compose drawing the chrome. */
+body.cinema-offline-native .cso-op[data-cinema-offline="1"] > :not(video){visibility:hidden!important;pointer-events:none!important}
+body.cinema-offline-native .cso-op[data-cinema-offline="1"]{background:#000!important}

@@ -116,7 +116,7 @@ import javax.net.ssl.HttpsURLConnection
     val prefs=LocalUiPrefs.current
     val remaining=s.actions.filter{it.id!=primary?.id&&it.id!=download?.id&&(prefs.reactions||it.kind!="reaction")}
     val quick=remaining.filter{it.kind in setOf("bookmark","reaction","subscribe")}.distinctBy{it.kind}.take(3)
-    val other=(remaining.filter{a->quick.none{it.id==a.id}}+s.extraActions).distinctBy{it.id}
+    val other=(remaining.filter{a->quick.none{it.id==a.id}}+s.extraActions).distinctBy{it.id}.filterNot{a->a.id==primary?.id||a.id==download?.id||quick.any{it.id==a.id}}
     var moreActions by remember(s.scope){mutableStateOf(false)}
     val gutter=if(wide)36.dp else 18.dp
     val scroll=rememberLazyListState()
@@ -170,7 +170,7 @@ import javax.net.ssl.HttpsURLConnection
                             }
                         }
                     }
-                    if(other.isNotEmpty())FocusTile(Modifier.weight(1f).height(48.dp).semantics{contentDescription="Другие действия"},shape=RoundedCornerShape(15.dp),color=Panel,onClick={moreActions=true}){
+                    if(other.isNotEmpty())FocusTile(Modifier.weight(1f).height(48.dp).semantics{contentDescription="Другие действия"},shape=RoundedCornerShape(15.dp),color=Panel,onClick={if(other.size==1&&other[0].kind=="more")act(other[0].id,false) else moreActions=true}){
                         Row(Modifier.padding(horizontal=8.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)){Glyph("more",Ivory);if(quick.size<=2||wide)Text("Ещё",color=Ivory,fontSize=12.sp,maxLines=1)}
                     }
                 }
@@ -199,12 +199,56 @@ import javax.net.ssl.HttpsURLConnection
         }
     }
     }
-    if(moreActions)androidx.compose.ui.window.Dialog(onDismissRequest={moreActions=false}){
-        Surface(shape=RoundedCornerShape(24.dp),color=Panel,contentColor=Ivory){
-            LazyColumn(Modifier.fillMaxWidth().heightIn(max=480.dp).padding(12.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
-                item{Text("Другие действия",Modifier.padding(14.dp),fontSize=21.sp,fontWeight=FontWeight.SemiBold)}
-                items(other,key={it.id}){a->OptionRow(a,{id,longPress->moreActions=false;act(id,longPress)},false)}
+    if(moreActions)DetailMoreMenu(s.title,other,wide,{moreActions=false}){id,longPress->moreActions=false;act(id,longPress)}
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable private fun DetailMoreMenu(title:String,actions:List<Action>,wide:Boolean,dismiss:()->Unit,act:(String,Boolean)->Unit){
+    if(wide)androidx.compose.ui.window.Dialog(onDismissRequest=dismiss){
+        Surface(shape=RoundedCornerShape(20.dp),color=Panel,contentColor=Ivory,border=androidx.compose.foundation.BorderStroke(1.dp,Hairline)){
+            DetailMoreContent(title,actions,act,dismiss)
+        }
+    }else ModalBottomSheet(onDismissRequest=dismiss,containerColor=Panel,contentColor=Ivory,shape=RoundedCornerShape(topStart=24.dp,topEnd=24.dp),dragHandle={Box(Modifier.padding(top=12.dp,bottom=8.dp).size(36.dp,4.dp).clip(RoundedCornerShape(2.dp)).background(Quiet.copy(alpha=.4f)))}){
+        DetailMoreContent(title,actions,act,dismiss)
+    }
+}
+@Composable private fun DetailMoreContent(title:String,actions:List<Action>,act:(String,Boolean)->Unit,dismiss:()->Unit){
+    val playback=actions.filter{it.kind in setOf("play","online","torrent","trailer","download")}
+    val card=actions.filter{it.kind in setOf("more","bookmark","reaction","subscribe")}
+    val extensions=actions.filter{a->playback.none{it.id==a.id}&&card.none{it.id==a.id}}
+    var expanded by remember{mutableStateOf(false)}
+    LazyColumn(Modifier.fillMaxWidth().heightIn(max=460.dp),contentPadding=PaddingValues(start=16.dp,end=16.dp,top=4.dp,bottom=20.dp),verticalArrangement=Arrangement.spacedBy(2.dp)){
+        item(key="heading"){
+            Row(Modifier.fillMaxWidth().padding(horizontal=6.dp,vertical=10.dp),verticalAlignment=Alignment.CenterVertically){
+                Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(3.dp)){Text("Ещё",fontSize=23.sp,fontWeight=FontWeight.SemiBold,color=Ivory);Text(title,color=Quiet,fontSize=13.sp,maxLines=1,overflow=TextOverflow.Ellipsis)}
+                TextButton(onClick=dismiss){Text("Закрыть",color=Accent)}
             }
+        }
+        if(playback.isNotEmpty()){
+            item(key="viewing"){Text("Просмотр",Modifier.padding(start=10.dp,top=8.dp,bottom=5.dp),color=Quiet,fontSize=12.sp,fontWeight=FontWeight.Medium)}
+            items(playback,key={it.id}){a->DetailMenuRow(a,act)}
+        }
+        if(card.isNotEmpty()){
+            item(key="card"){Text("Карточка",Modifier.padding(start=10.dp,top=14.dp,bottom=5.dp),color=Quiet,fontSize=12.sp,fontWeight=FontWeight.Medium)}
+            items(card,key={it.id}){a->DetailMenuRow(if(a.kind=="more")a.copy(title="Действия карточки",description="",glyph="settings") else a,act)}
+        }
+        if(extensions.isNotEmpty()){
+            item(key="extensions"){FocusTile(Modifier.fillMaxWidth().heightIn(min=52.dp).padding(top=6.dp),shape=RoundedCornerShape(10.dp),color=Color.Transparent,onClick={expanded=!expanded}){
+                Row(Modifier.fillMaxWidth().padding(horizontal=10.dp,vertical=10.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){Glyph("plugin",Quiet);Text("Дополнения",Modifier.weight(1f),color=Ivory,fontSize=15.sp,fontWeight=FontWeight.Medium);Text(extensions.size.toString(),color=Quiet,fontSize=12.sp);Glyph(if(expanded)"back" else "next",Quiet,Modifier.size(16.dp))}
+            }}
+            if(expanded)items(extensions,key={it.id}){a->DetailMenuRow(a,act)}
+        }
+    }
+}
+@Composable private fun DetailMenuRow(a:Action,act:(String,Boolean)->Unit){
+    FocusTile(Modifier.fillMaxWidth().heightIn(min=50.dp),shape=RoundedCornerShape(11.dp),color=if(a.selected)Raised else Color.Transparent,onClick={act(a.id,false)},onLong={act(a.id,true)}){
+        Row(Modifier.fillMaxWidth().padding(horizontal=10.dp,vertical=10.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
+            if(a.kind=="more")Glyph("settings",Quiet,Modifier.size(22.dp)) else ActionGlyph(a,if(a.selected)Accent else Quiet,Modifier.size(22.dp))
+            Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(3.dp)){
+                Text(a.title,color=Ivory,fontSize=15.sp,fontWeight=FontWeight.Medium,maxLines=2,overflow=TextOverflow.Ellipsis)
+                if(a.value.isNotBlank())Text(a.value,color=Quiet,fontSize=12.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
+            }
+            if(a.selected)Glyph("check",Accent,Modifier.size(17.dp))
         }
     }
 }
