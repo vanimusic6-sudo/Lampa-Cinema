@@ -74,6 +74,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -127,8 +128,9 @@ import javax.net.ssl.HttpsURLConnection
     val fill=if(focused&&interactive&&color!=Ivory&&color!=Accent&&color!=Color.Transparent)Raised else color
     Box(modifier.then(if(tv)Modifier else Modifier.graphicsLayer{scaleX=scale;scaleY=scale})
         .clip(shape).background(fill)
+        .focusProperties { canFocus=interactive }
         .onFocusChanged { focused=it.isFocused }
-        .border(2.dp,ring,shape)
+        .border(if(tv)2.dp else 1.5.dp,ring,shape)
         .combinedClickable(enabled=interactive,interactionSource=interaction,indication=null,onClick=onClick,onLongClick=onLong),
         contentAlignment=Alignment.Center) { content() }
 }

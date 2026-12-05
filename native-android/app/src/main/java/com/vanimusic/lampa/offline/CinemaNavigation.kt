@@ -44,6 +44,10 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -112,7 +116,7 @@ import javax.net.ssl.HttpsURLConnection
 
 internal val mobileNavigation=listOf("home" to "Главная","search" to "Поиск","settings" to "Настройки")
 @Composable internal fun NavigationRailContent(s:Screen,layout:CinemaLayout,cmd:(String,String)->Unit){
-    Column(Modifier.width(layout.railWidth.dp).fillMaxHeight().background(Ink).padding(horizontal=8.dp,vertical=16.dp),
+    Column(Modifier.width(layout.railWidth.dp).fillMaxHeight().background(Ink).verticalScroll(rememberScrollState()).padding(horizontal=8.dp,vertical=16.dp),
         horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(8.dp)){
         LampMark(Modifier.size(48.dp));Spacer(Modifier.height(8.dp))
         (mobileNavigation.take(2)+listOf("menu" to "Разделы")+mobileNavigation.drop(2)).forEach{(id,title)->
@@ -132,8 +136,9 @@ private fun navSelected(s:Screen,id:String)=(s.route=="home"&&id=="home")||(s.ro
 @Composable internal fun NavItem(id:String,title:String,selected:Boolean,modifier:Modifier,cmd:(String,String)->Unit){
     val tv=LocalCinemaTv.current
     val tint by animateColorAsState(if(selected)Ivory else Quiet.copy(alpha=.72f),tween(if(tv)90 else 150),label="navigationTint")
-    val directional=if(tv)Modifier.onPreviewKeyEvent{event->if(event.type==KeyEventType.KeyDown&&event.key==Key.DirectionLeft){cmd("menu","");true}else false}else Modifier
-    FocusTile(modifier.then(directional).heightIn(min=58.dp).semantics{contentDescription=title},shape=RoundedCornerShape(10.dp),color=Color.Transparent,onClick={cmd(id,"")}){
+    val interactive=LocalCinemaInteractive.current
+    val directional=if(tv&&interactive)Modifier.onPreviewKeyEvent{event->if(event.type==KeyEventType.KeyUp&&event.key==Key.DirectionLeft){cmd("menu","");true}else event.type==KeyEventType.KeyDown&&event.key==Key.DirectionLeft}else Modifier
+    FocusTile(modifier.then(directional).heightIn(min=58.dp).semantics{contentDescription=title;this.selected=selected},shape=RoundedCornerShape(10.dp),color=Color.Transparent,onClick={cmd(id,"")}){
         Column(Modifier.fillMaxWidth().padding(vertical=6.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(5.dp)){
             Glyph(id,tint,Modifier.size(24.dp))
             Text(title,fontSize=11.sp,fontWeight=if(selected)FontWeight.SemiBold else FontWeight.Normal,color=tint,maxLines=1,overflow=TextOverflow.Ellipsis,lineHeight=13.sp)
@@ -144,12 +149,13 @@ private fun navSelected(s:Screen,id:String)=(s.route=="home"&&id=="home")||(s.ro
     val tv=LocalCinemaTv.current
     val focus=remember{FocusRequester()}
     val motion=LocalUiPrefs.current.animation
+    val currentCmd by rememberUpdatedState(cmd)
     val progress=remember(s.scope,motion){Animatable(if(tv||!motion)1f else 0f)}
-    LaunchedEffect(s.scope,motion){if(!tv&&motion)progress.animateTo(1f,tween(200,easing=FastOutSlowInEasing));runCatching{focus.requestFocus()}}
+    LaunchedEffect(s.scope,motion){if(tv)runCatching{focus.requestFocus()};if(!tv&&motion)progress.animateTo(1f,tween(200,easing=FastOutSlowInEasing))}
     BoxWithConstraints(Modifier.fillMaxSize().background(Ink).semantics{contentDescription="Cinema screen: menu"}){
         val drawerWidth=CinemaLayout.from(maxWidth.value,maxHeight.value,tv).drawerWidth.dp
         background()
-        Box(Modifier.fillMaxSize().drawBehind{drawRect(Color.Black.copy(alpha=.68f*progress.value))}.clickable(onClick={cmd("menuclose","")}))
+        Box(Modifier.fillMaxSize().drawBehind{drawRect(Color.Black.copy(alpha=.68f*progress.value))}.pointerInput(s.scope){detectTapGestures{currentCmd("menuclose","")}})
         Column(Modifier.width(drawerWidth).fillMaxHeight().graphicsLayer{translationX=if(tv)0f else -(1f-progress.value)*size.width}.background(Ink).padding(horizontal=14.dp,vertical=12.dp)){
             Row(Modifier.fillMaxWidth().padding(start=10.dp,bottom=12.dp),verticalAlignment=Alignment.CenterVertically){
                 LampMark(Modifier.size(36.dp));Spacer(Modifier.width(10.dp))
@@ -184,8 +190,8 @@ private fun navSelected(s:Screen,id:String)=(s.route=="home"&&id=="home")||(s.ro
     val onCommand by rememberUpdatedState(cmd)
     val swipe=if(!wide&&interactive&&s.route in setOf("home","catalog","search"))Modifier.pointerInput(s.scope){var travel=0f;detectHorizontalDragGestures(onDragStart={travel=0f},onDragEnd={if(travel < -48.dp.toPx())onCommand("menu","")},onDragCancel={travel=0f}){change,amount->travel+=amount;change.consume()}}else Modifier
     BoxWithConstraints(Modifier.fillMaxWidth()){
-    val layout=CinemaLayout.from(maxWidth.value,if(wide)0f else Float.MAX_VALUE,wide)
-    val showNotification=notification!=null&&(wide||maxWidth>=390.dp)
+    val layout=CinemaLayout.from(maxWidth.value,if(wide)0f else 100000f,wide)
+    val showNotification=notification!=null&&maxWidth>=(if(back&&menu)440.dp else 390.dp)
     val direct=plugins.take(layout.headerActions(maxWidth.value,back,menu,showNotification))
     val overflow=s.headerActions.filter{p->direct.none{it.id==p.id}&&(!showNotification||p.id!=notification?.id)}
     Row(Modifier.fillMaxWidth().then(swipe).heightIn(min=layout.headerHeight.dp).padding(horizontal=layout.gutter.dp,vertical=8.dp),
@@ -199,8 +205,8 @@ private fun navSelected(s:Screen,id:String)=(s.route=="home"&&id=="home")||(s.ro
         Column(Modifier.weight(1f)){
             if(s.route=="home"){
                 Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(5.dp)){
-                    LampMark(Modifier.size(32.dp))
-                    Text("Lampa",fontSize=26.sp,fontWeight=FontWeight.SemiBold,letterSpacing=(-1.2).sp,color=Ivory,maxLines=1)
+                    if(!layout.compact)LampMark(Modifier.size(32.dp))
+                    Text("Lampa",fontSize=if(layout.compact)23.sp else 26.sp,fontWeight=FontWeight.SemiBold,letterSpacing=(-1.2).sp,color=Ivory,maxLines=1)
                 }
             } else Text(s.title.ifBlank{"Lampa"},fontSize=if(wide)27.sp else 22.sp,fontWeight=FontWeight.SemiBold,color=Ivory,maxLines=1,overflow=TextOverflow.Ellipsis,lineHeight=27.sp,letterSpacing=(-.5).sp)
         }
