@@ -110,15 +110,26 @@ import java.io.ByteArrayOutputStream
 import java.net.URL
 import javax.net.ssl.HttpsURLConnection
 
-internal val Ink = Color(0xff171513)
-internal val Panel = Color(0xff24211e)
-internal val Raised = Color(0xff332d27)
-internal val Ivory = Color(0xfff4eee4)
-internal val Quiet = Color(0xffb9ada0)
-internal val Accent = Color(0xffefb96e)
-internal val Hairline = Color(0xff453b31)
+internal val Ink = Color(0xff100f0e)
+internal val Panel = Color(0xff1d1b19)
+internal val Raised = Color(0xff2a2723)
+internal val Ivory = Color(0xfff7f3ed)
+internal val Quiet = Color(0xffb7afa6)
+internal val Accent = Color(0xffefb878)
+internal val Hairline = Color(0xff38332e)
 // Device capabilities, not orientation, select the motion profile.
 internal val LocalCinemaTv=staticCompositionLocalOf{false}
+internal object CinemaGeometry {
+    val poster = 9.dp
+    val control = 12.dp
+    val focus = 2.dp
+}
+internal val CinemaTypography = androidx.compose.material3.Typography(
+    headlineLarge=androidx.compose.ui.text.TextStyle(fontSize=32.sp,lineHeight=36.sp,fontWeight=FontWeight.SemiBold,letterSpacing=(-.9).sp),
+    titleLarge=androidx.compose.ui.text.TextStyle(fontSize=24.sp,lineHeight=29.sp,fontWeight=FontWeight.SemiBold,letterSpacing=(-.5).sp),
+    titleMedium=androidx.compose.ui.text.TextStyle(fontSize=16.sp,lineHeight=22.sp,fontWeight=FontWeight.Medium),
+    bodyMedium=androidx.compose.ui.text.TextStyle(fontSize=14.sp,lineHeight=20.sp)
+)
 internal val LocalCinemaInteractive=staticCompositionLocalOf{true}
 internal data class UiPrefs(val animation:Boolean=true,val advanced:Boolean=true,val size:String="normal",val poster:Boolean=true,val cover:Boolean=true,val reactions:Boolean=true)
 internal val LocalUiPrefs=staticCompositionLocalOf{UiPrefs()}

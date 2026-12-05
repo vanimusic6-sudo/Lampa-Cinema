@@ -141,7 +141,7 @@ internal fun clockTime(value:Double):String {
     LaunchedEffect(s.paused,s.notice,s.loading){if(s.paused||s.loading||s.notice.isNotBlank())visible=true}
     LaunchedEffect(s.offlineRevision){visible=true;panel=""}
     LaunchedEffect(s.scope,visible,panel){if(tv&&visible&&panel.isEmpty())runCatching{playFocus.requestFocus()}}
-    val fadeDuration=if(motion&&!tv)180 else 0
+    val fadeDuration=if(motion&&!tv)220 else 0
     fun touch(){visible=true;interaction++}
     BoxWithConstraints(Modifier.fillMaxSize()){
         val wide=tv||maxWidth>=720.dp
@@ -176,9 +176,9 @@ internal fun clockTime(value:Double):String {
             }
         }
         AnimatedVisibility(visible,modifier=Modifier.align(Alignment.BottomCenter),enter=fadeIn(tween(fadeDuration)),exit=fadeOut(tween(fadeDuration))){
-            Column(Modifier.fillMaxWidth().background(Brush.verticalGradient(0f to Color.Transparent,.32f to Color.Black.copy(alpha=.52f),1f to Color.Black.copy(alpha=.92f))).padding(horizontal=gutter,vertical=if(compact)7.dp else if(wide)20.dp else 15.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
-                Slider(value=position.coerceIn(0f,maxDuration),onValueChange={scrub.drag(it.toDouble());position=scrub.position().toFloat();seeking=scrub.dragging();touch()},valueRange=0f..maxDuration,enabled=s.duration>0,onValueChangeFinished={val target=scrub.release(android.os.SystemClock.elapsedRealtime());seeking=false;if(target.isFinite()){cmd("seek",target.toString());seekTicket++};touch()},colors=SliderDefaults.colors(thumbColor=Accent,activeTrackColor=Accent,inactiveTrackColor=Color.White.copy(alpha=.25f)))
-                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){Text(clockTime(position.toDouble()),fontSize=12.sp,color=Ivory);Text(clockTime(s.duration),fontSize=12.sp,color=Ivory)}
+            Column(Modifier.fillMaxWidth().background(Brush.verticalGradient(0f to Color.Transparent,.36f to Color.Black.copy(alpha=.45f),1f to Color.Black.copy(alpha=.94f))).padding(horizontal=gutter,vertical=if(compact)7.dp else if(wide)20.dp else 15.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
+                Slider(value=position.coerceIn(0f,maxDuration),onValueChange={scrub.drag(it.toDouble());position=scrub.position().toFloat();seeking=scrub.dragging();touch()},valueRange=0f..maxDuration,enabled=s.duration>0,onValueChangeFinished={val target=scrub.release(android.os.SystemClock.elapsedRealtime());seeking=false;if(target.isFinite()){cmd("seek",target.toString());seekTicket++};touch()},colors=SliderDefaults.colors(thumbColor=Ivory,activeTrackColor=Accent,inactiveTrackColor=Color.White.copy(alpha=.24f)))
+                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){Text(clockTime(position.toDouble()),fontSize=12.sp,color=Ivory);Text(clockTime(s.duration),fontSize=12.sp,color=Quiet)}
                 Box(Modifier.fillMaxWidth().padding(top=if(compact)2.dp else if(wide)12.dp else 8.dp)){
                     Row(Modifier.align(Alignment.Center),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(if(wide&&!compact)18.dp else 6.dp)){
                         if(episodeButtons)PlayerIcon("previous","Предыдущая серия",buttonSize,{cmd("offline_previous","");touch()},enabled=s.offlinePrevious)
@@ -215,7 +215,7 @@ internal fun clockTime(value:Double):String {
     }
 }
 @Composable private fun PlayerIcon(glyph:String,label:String,size:androidx.compose.ui.unit.Dp,onClick:()->Unit,enabled:Boolean=true){
-    FocusTile(Modifier.size(size).semantics{contentDescription=label},shape=RoundedCornerShape(50),color=Color.Black.copy(alpha=.36f),onClick=onClick,enabled=enabled){Glyph(glyph,if(enabled)Ivory else Quiet.copy(alpha=.38f),Modifier.size(if(size>50.dp)26.dp else 22.dp))}
+    FocusTile(Modifier.size(size).semantics{contentDescription=label},shape=RoundedCornerShape(50),color=Color.Black.copy(alpha=.18f),onClick=onClick,enabled=enabled){Glyph(glyph,if(enabled)Ivory else Quiet.copy(alpha=.38f),Modifier.size(if(size>50.dp)26.dp else 22.dp))}
 }
 @Composable private fun PlayerMenuRow(title:String,value:String,glyph:String,selected:Boolean,onClick:()->Unit){
     FocusTile(Modifier.fillMaxWidth().heightIn(min=52.dp),shape=RoundedCornerShape(12.dp),color=if(selected)Raised else Color.Transparent,onClick=onClick){

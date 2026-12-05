@@ -138,7 +138,7 @@ import javax.net.ssl.HttpsURLConnection
             items(rail.actions,key={"action:"+it.id}){a->FocusTile(Modifier.fillMaxWidth().heightIn(min=90.dp),onClick={act(a.id,false)}){Text(a.title,Modifier.padding(12.dp),maxLines=3,overflow=TextOverflow.Ellipsis)}}
             if(s.loading||s.pageError)item(span={GridItemSpan(maxLineSpan)}){PageStatus(s,nextPage)}
         }
-    } else LazyColumn(Modifier.fillMaxSize(),state=listState,contentPadding=PaddingValues(top=topInset,bottom=bottomInset),verticalArrangement=Arrangement.spacedBy(if(wide)30.dp else 23.dp)){
+    } else LazyColumn(Modifier.fillMaxSize(),state=listState,contentPadding=PaddingValues(top=topInset,bottom=bottomInset),verticalArrangement=Arrangement.spacedBy(if(wide)34.dp else 25.dp)){
         if(heroes.isNotEmpty())item(key="hero"){
             HeroDeck(heroes,wide,act)
         }
@@ -174,11 +174,11 @@ import javax.net.ssl.HttpsURLConnection
     val motion=LocalUiPrefs.current.let{it.animation&&it.advanced}
     val pager=rememberPagerState(pageCount={films.size})
     Column(verticalArrangement=Arrangement.spacedBy(12.dp)){
-        HorizontalPager(state=pager,contentPadding=PaddingValues(horizontal=if(wide)24.dp else 16.dp),pageSpacing=12.dp){ page ->
+        HorizontalPager(state=pager,contentPadding=PaddingValues(horizontal=if(wide)28.dp else 12.dp),pageSpacing=10.dp){ page ->
             val f=films.getOrNull(page)?:return@HorizontalPager
             Box(Modifier.then(if(tv||!motion)Modifier else Modifier.graphicsLayer{
                 val distance=kotlin.math.abs((pager.currentPage-page)+pager.currentPageOffsetFraction).coerceIn(0f,1f)
-                scaleX=1f-.055f*distance;scaleY=scaleX;alpha=1f-.20f*distance
+                scaleX=1f-.025f*distance;scaleY=scaleX;alpha=1f-.10f*distance
             })){Featured(f,wide,{act(f.id,false)},{act(f.id,true)})}
         }
         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.Center,verticalAlignment=Alignment.CenterVertically){
@@ -192,18 +192,23 @@ import javax.net.ssl.HttpsURLConnection
 }
 
 @Composable internal fun Featured(f:Film,wide:Boolean,onClick:()->Unit,onLong:()->Unit){
-    FocusTile(Modifier.fillMaxWidth(),shape=RoundedCornerShape(16.dp),onClick=onClick,onLong=onLong){
-        Box(Modifier.fillMaxWidth().heightIn(min=if(wide)355.dp else 365.dp).background(Ink)){
-            Art(f.backdrop,Modifier.matchParentSize())
-            Box(Modifier.matchParentSize().background(if(wide)Brush.horizontalGradient(0f to Ink.copy(alpha=.96f),.45f to Ink.copy(alpha=.65f),1f to Color.Transparent) else Brush.verticalGradient(0f to Color.Transparent,.38f to Ink.copy(alpha=.03f),.72f to Ink.copy(alpha=.78f),1f to Ink)))
-
-            Column(Modifier.align(Alignment.BottomStart).fillMaxWidth(if(wide).64f else 1f).padding(if(wide)32.dp else 20.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
-
-                Text(f.title,fontSize=if(wide)44.sp else 34.sp,fontWeight=FontWeight.Bold,lineHeight=if(wide)47.sp else 37.sp,maxLines=3,overflow=TextOverflow.Ellipsis,letterSpacing=(-1.1).sp)
-                Text(listOf(f.meta,f.rating.takeIf{it.isNotBlank()}?.let{"★ "+it}.orEmpty()).filter{it.isNotBlank()}.joinToString("  ·  "),color=Quiet,fontSize=13.sp,fontWeight=FontWeight.Medium)
-                if(f.description.isNotBlank())Text(f.description,color=Ivory.copy(alpha=.85f),fontSize=14.sp,lineHeight=20.sp,maxLines=if(wide)3 else 2,overflow=TextOverflow.Ellipsis)
-                Row(Modifier.fillMaxWidth(if(wide).70f else 1f).clip(RoundedCornerShape(14.dp)).background(Accent).padding(horizontal=16.dp,vertical=13.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.Center){
-                    Glyph("info",Ink,Modifier.size(19.dp));Spacer(Modifier.width(8.dp));Text("Подробнее",color=Ink,fontWeight=FontWeight.Bold,fontSize=15.sp)
+    FocusTile(Modifier.fillMaxWidth(),shape=RoundedCornerShape(16.dp),color=Ink,onClick=onClick,onLong=onLong){
+        BoxWithConstraints(Modifier.fillMaxWidth().heightIn(min=380.dp).background(Ink)){
+            val compact=maxWidth<360.dp
+            Art(f.backdrop.ifBlank{f.poster},Modifier.matchParentSize())
+            Box(Modifier.matchParentSize().background(Brush.verticalGradient(0f to Ink.copy(alpha=.10f),.30f to Color.Transparent,.54f to Ink.copy(alpha=.20f),.80f to Ink.copy(alpha=.82f),1f to Ink)))
+            if(wide)Box(Modifier.matchParentSize().background(Brush.horizontalGradient(0f to Ink,.42f to Ink.copy(alpha=.72f),.82f to Color.Transparent)))
+            Column(Modifier.align(Alignment.BottomStart).fillMaxWidth(if(wide).62f else 1f).padding(horizontal=if(wide)32.dp else 20.dp,vertical=22.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
+                Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(7.dp)){
+                    Box(Modifier.size(6.dp).clip(RoundedCornerShape(50)).background(Accent))
+                    Text("В центре внимания",color=Accent,fontSize=12.sp,fontWeight=FontWeight.Medium)
+                }
+                Text(f.title,color=Ivory,fontSize=if(wide)46.sp else if(compact)30.sp else 36.sp,fontWeight=FontWeight.SemiBold,lineHeight=if(wide)49.sp else if(compact)34.sp else 39.sp,maxLines=3,overflow=TextOverflow.Ellipsis,letterSpacing=(-1).sp)
+                val metadata=listOf(f.rating,f.meta).filter{it.isNotBlank()}.joinToString("  ·  ")
+                if(metadata.isNotBlank())Text(metadata,color=Ivory.copy(alpha=.78f),fontSize=13.sp,maxLines=2,overflow=TextOverflow.Ellipsis)
+                if(f.description.isNotBlank())Text(f.description,color=Ivory.copy(alpha=.74f),fontSize=14.sp,lineHeight=20.sp,maxLines=if(wide)3 else 2,overflow=TextOverflow.Ellipsis)
+                Row(Modifier.padding(top=4.dp).heightIn(min=48.dp).clip(RoundedCornerShape(CinemaGeometry.control)).background(Ivory).padding(horizontal=24.dp,vertical=12.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
+                    Glyph("info",Ink,Modifier.size(19.dp));Text("Подробнее",color=Ink,fontWeight=FontWeight.SemiBold,fontSize=15.sp)
                 }
             }
         }
@@ -217,7 +222,7 @@ import javax.net.ssl.HttpsURLConnection
     Column(verticalArrangement=Arrangement.spacedBy(10.dp)){
         if(rail.title.isNotBlank()||rail.actions.isNotEmpty()){
             Row(Modifier.fillMaxWidth().padding(horizontal=gutter),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
-                Text(rail.title,Modifier.weight(1f),fontWeight=FontWeight.Bold,fontSize=if(wide)25.sp else 19.sp,lineHeight=if(wide)29.sp else 23.sp,letterSpacing=(-.4).sp,maxLines=2,overflow=TextOverflow.Ellipsis)
+                Text(rail.title,Modifier.weight(1f),fontWeight=FontWeight.SemiBold,fontSize=if(wide)27.sp else 21.sp,lineHeight=if(wide)31.sp else 25.sp,letterSpacing=(-.4).sp,maxLines=2,overflow=TextOverflow.Ellipsis)
                 rail.actions.firstOrNull()?.let{a->FocusTile(Modifier.heightIn(min=44.dp).widthIn(max=120.dp).semantics{contentDescription=a.title},shape=RoundedCornerShape(14.dp),color=Color.Transparent,onClick={act(a.id,false)}){Row(Modifier.padding(horizontal=8.dp,vertical=10.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(3.dp)){Text(a.title,fontSize=12.sp,color=Quiet,maxLines=1,overflow=TextOverflow.Ellipsis);Glyph("next",Quiet,Modifier.size(15.dp))}}}
             }
         }
@@ -229,9 +234,9 @@ import javax.net.ssl.HttpsURLConnection
 }
 
 @Composable internal fun FilmTile(f:Film,wide:Boolean,act:(String,Boolean)->Unit,modifier:Modifier=Modifier.width(if(wide)148.dp else 122.dp)){
-    FocusTile(modifier.then(if(f.shape=="episode")Modifier.widthIn(min=132.dp) else Modifier),shape=RoundedCornerShape(13.dp),color=Ink,onClick={if(!f.disabled)act(f.id,false)},onLong=if(f.disabled)null else ({act(f.id,true)}),enabled=!f.disabled){
-        Column(Modifier.padding(2.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
-            Box(Modifier.fillMaxWidth().aspectRatio(when(f.shape){"logo","episode"->16f/9f;"person"->1f;else->2f/3f}).clip(RoundedCornerShape(if(f.shape=="person")48.dp else 13.dp))){
+    FocusTile(modifier.then(if(f.shape=="episode")Modifier.widthIn(min=132.dp) else Modifier),shape=RoundedCornerShape(CinemaGeometry.poster),color=Ink,onClick={if(!f.disabled)act(f.id,false)},onLong=if(f.disabled)null else ({act(f.id,true)}),enabled=!f.disabled){
+        Column(Modifier.padding(1.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
+            Box(Modifier.fillMaxWidth().aspectRatio(when(f.shape){"logo","episode"->16f/9f;"person"->1f;else->2f/3f}).clip(RoundedCornerShape(if(f.shape=="person")48.dp else CinemaGeometry.poster))){
                 if(f.shape=="logo"){
                     Box(Modifier.fillMaxSize().background(Panel),contentAlignment=Alignment.Center){
                         Art(f.poster,Modifier.fillMaxSize().padding(horizontal=16.dp,vertical=12.dp),ContentScale.Fit,true){Text(f.title,color=Ivory,fontSize=13.sp,fontWeight=FontWeight.SemiBold,textAlign=androidx.compose.ui.text.style.TextAlign.Center,maxLines=2,overflow=TextOverflow.Ellipsis)}
@@ -240,7 +245,7 @@ import javax.net.ssl.HttpsURLConnection
                 if(f.poster.isBlank()&&f.shape!="logo")Box(Modifier.fillMaxSize(),contentAlignment=Alignment.Center){Glyph(if(f.shape=="person")"account" else "trailer",Quiet.copy(alpha=.55f),Modifier.size(28.dp))}
                 if(f.disabled)Box(Modifier.fillMaxSize().background(Ink.copy(alpha=.65f)),contentAlignment=Alignment.Center){Text("Скоро",color=Ivory,fontSize=12.sp)}
                 if(f.rating.isNotBlank())Surface(color=Ink.copy(alpha=.82f),shape=RoundedCornerShape(7.dp),modifier=Modifier.align(Alignment.TopEnd).padding(6.dp)){
-                    Text("★ "+f.rating,Modifier.padding(horizontal=7.dp,vertical=4.dp),fontSize=11.sp,fontWeight=FontWeight.SemiBold,color=Ivory)
+                    Text(f.rating,Modifier.padding(horizontal=7.dp,vertical=4.dp),fontSize=11.sp,fontWeight=FontWeight.SemiBold,color=Accent)
                 }
             }
             Column(Modifier.padding(horizontal=4.dp)){

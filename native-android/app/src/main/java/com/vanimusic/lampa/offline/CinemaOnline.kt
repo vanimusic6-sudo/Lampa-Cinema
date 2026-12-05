@@ -151,7 +151,7 @@ import javax.net.ssl.HttpsURLConnection
         Row(Modifier.fillMaxWidth().padding(horizontal=gutter,vertical=12.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
             FocusTile(Modifier.size(44.dp).semantics{contentDescription="Назад"},shape=RoundedCornerShape(12.dp),color=Panel,onClick=back){Glyph("back")}
             Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(3.dp)){
-                Text(if(library)"Загрузки" else "Capsule Online",color=Accent,fontSize=11.sp,fontWeight=FontWeight.Medium)
+                Text(if(library)"Загрузки" else "Capsule Online",color=Accent,fontSize=12.sp,fontWeight=FontWeight.Medium)
                 Text(s.title.ifBlank{"Видео"},color=Ivory,fontSize=20.sp,fontWeight=FontWeight.SemiBold,maxLines=2,overflow=TextOverflow.Ellipsis)
                 if(s.meta.isNotBlank())Text(s.meta,color=Quiet,fontSize=12.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
             }
@@ -165,9 +165,9 @@ import javax.net.ssl.HttpsURLConnection
     LazyRow(state=state,horizontalArrangement=Arrangement.spacedBy(8.dp)){items(entries,key={it.id}){item->OnlineControl(item,act)}}
 }
 @Composable private fun OnlineEntry(item:OnlineItem,wide:Boolean,downloading:Boolean,library:Boolean,act:(String,Boolean)->Unit){
-    FocusTile(Modifier.fillMaxWidth().heightIn(min=if(wide)100.dp else 84.dp),shape=RoundedCornerShape(12.dp),color=if(item.selected)Raised else Panel,onClick={act(item.id,false)},onLong=if(item.disabled)null else ({act(item.id,true)}),enabled=!item.disabled){
+    FocusTile(Modifier.fillMaxWidth().heightIn(min=if(wide)104.dp else 88.dp),shape=RoundedCornerShape(CinemaGeometry.control),color=if(item.selected)Raised else Color.Transparent,onClick={act(item.id,false)},onLong=if(item.disabled)null else ({act(item.id,true)}),enabled=!item.disabled){
         Row(Modifier.fillMaxWidth().padding(10.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
-            Box(Modifier.width(if(wide)140.dp else 94.dp).aspectRatio(16f/9f).clip(RoundedCornerShape(8.dp)),contentAlignment=Alignment.Center){
+            Box(Modifier.width(if(wide)160.dp else 108.dp).aspectRatio(16f/9f).clip(RoundedCornerShape(8.dp)),contentAlignment=Alignment.Center){
                 Art(item.art,Modifier.fillMaxSize()){Glyph(if(library)"download" else "trailer",Quiet)}
                 if(item.disabled)Box(Modifier.fillMaxSize().background(Ink.copy(alpha=.40f)))
             }

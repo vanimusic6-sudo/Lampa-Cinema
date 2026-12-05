@@ -114,13 +114,14 @@ import javax.net.ssl.HttpsURLConnection
     var query by remember(s.scope){mutableStateOf(s.query)}
     var lastSent by remember(s.scope){mutableStateOf(normalizedQuery(s.query))}
     val currentCmd by rememberUpdatedState(cmd)
+    val interactive=LocalCinemaInteractive.current
     val normalized=normalizedQuery(query)
     val pending=normalized!=normalizedQuery(s.query)
     val waiting=pending&&normalized.length>=3
     val keyboard=LocalSoftwareKeyboardController.current
     val focus=remember{FocusRequester()}
-    LaunchedEffect(s.scope){if(!wide){delay(100);runCatching{focus.requestFocus()};keyboard?.show()}}
-    LaunchedEffect(normalized,s.scope){delay(250);if(normalized!=lastSent){lastSent=normalized;currentCmd("query",normalized)}}
+    LaunchedEffect(s.scope){if(!wide&&interactive){delay(100);runCatching{focus.requestFocus()};keyboard?.show()}}
+    LaunchedEffect(normalized,s.scope,interactive){if(!interactive)return@LaunchedEffect;delay(250);if(normalized!=lastSent){lastSent=normalized;currentCmd("query",normalized)}}
     val sources=s.actions.filter{it.kind=="source"}
     val history=s.actions.filter{it.kind=="history"}
     val other=s.actions.filter{it.kind!="source"&&it.kind!="history"&&it.kind!="heading"}
@@ -129,10 +130,10 @@ import javax.net.ssl.HttpsURLConnection
     val gutter=if(wide)30.dp else 16.dp
     Column(Modifier.fillMaxSize()){
         OutlinedTextField(query,{query=it.take(256)},Modifier.fillMaxWidth().padding(horizontal=gutter,vertical=8.dp).focusRequester(focus),
-            placeholder={Text("Фильм, сериал, актёр",color=Quiet)},singleLine=true,shape=RoundedCornerShape(16.dp),
+            placeholder={Text("Фильм, сериал, актёр",color=Quiet)},singleLine=true,enabled=interactive,shape=RoundedCornerShape(14.dp),
             leadingIcon={Glyph("search",Quiet)},trailingIcon={if(query.isNotEmpty())IconButton(onClick={query=""}){Glyph("close",Quiet)}},
             keyboardOptions=KeyboardOptions(imeAction=ImeAction.Search),keyboardActions=KeyboardActions(onSearch={lastSent=normalized;currentCmd("query",normalized);keyboard?.hide()}),
-            colors=OutlinedTextFieldDefaults.colors(focusedTextColor=Ivory,unfocusedTextColor=Ivory,focusedBorderColor=Accent,unfocusedBorderColor=Hairline,cursorColor=Accent,focusedContainerColor=Panel,unfocusedContainerColor=Panel))
+            colors=OutlinedTextFieldDefaults.colors(focusedTextColor=Ivory,unfocusedTextColor=Ivory,focusedBorderColor=Accent,unfocusedBorderColor=Color.Transparent,cursorColor=Accent,focusedContainerColor=Panel,unfocusedContainerColor=Panel))
         if(sources.isNotEmpty())LazyRow(contentPadding=PaddingValues(horizontal=gutter,vertical=6.dp),horizontalArrangement=Arrangement.spacedBy(8.dp)){
             items(sources,key={it.id}){a->FocusTile(Modifier.heightIn(min=42.dp),shape=RoundedCornerShape(22.dp),color=if(a.selected)Accent else Panel,onClick={act(a.id,false)}){Text(listOf(a.title,a.value.takeIf{query.length>=3&&it!="0"}.orEmpty()).filter{it.isNotBlank()}.joinToString(" · "),Modifier.padding(horizontal=14.dp,vertical=10.dp),color=if(a.selected)Ink else Ivory,fontSize=13.sp,fontWeight=FontWeight.Medium)}}
         }

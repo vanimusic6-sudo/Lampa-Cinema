@@ -140,7 +140,7 @@ class CinemaActivity : MainActivity() {
                 primary = Accent, onPrimary = Ink, background = Ink,
                 surface = Panel, onSurface = Ivory, surfaceVariant = Raised,
                 onSurfaceVariant = Quiet
-            )) {
+            ), typography = CinemaTypography) {
                 val mode=LocalConfiguration.current.uiMode
                 val isTv=remember(mode){(mode and Configuration.UI_MODE_TYPE_MASK)==Configuration.UI_MODE_TYPE_TELEVISION || packageManager.hasSystemFeature("android.software.leanback")}
                 val density=androidx.compose.ui.platform.LocalDensity.current
@@ -149,7 +149,7 @@ class CinemaActivity : MainActivity() {
                 var starting by remember { mutableStateOf(true) }
                 val screenStates=rememberSaveableStateHolder()
                 var lastCatalogue by remember{mutableStateOf<Screen?>(null)}
-                SideEffect{if(screen.route=="home"||screen.route=="catalog")lastCatalogue=screen;Artwork.tmdbProxy=screen.tmdbProxy}
+                SideEffect{if(screen.route in setOf("home","catalog","search"))lastCatalogue=screen;Artwork.tmdbProxy=screen.tmdbProxy}
                 val retained=remember{linkedSetOf<String>()}
                 LaunchedEffect(screen.route,screen.scope){
                     val id=screen.route+":"+screen.scope
@@ -170,6 +170,8 @@ class CinemaActivity : MainActivity() {
                 val player = !starting && screen.route == "player"
                 val offlinePlayer = !starting && screen.route == "offline_player"
                 val covered = !local && !player && !offlinePlayer
+                val drawerOpen = screen.route=="menu"
+                val contentScreen = if(drawerOpen)lastCatalogue ?: screen else screen
                 Box(Modifier.fillMaxSize().background(Ink).windowInsetsPadding(WindowInsets.safeDrawing)) {
                     AndroidView(factory = { root }, modifier = Modifier.fillMaxSize().then(
                         if(local) Modifier.padding(top=70.dp,bottom=8.dp,start=8.dp,end=8.dp).clip(RoundedCornerShape(20.dp)) else Modifier
@@ -183,7 +185,7 @@ class CinemaActivity : MainActivity() {
                         if (!blocked && wasBlocked) view.requestFocus()
                     })
                     if(!starting) {
-                        key(screen.route, screen.scope) {
+                        key(contentScreen.route, contentScreen.scope) {
                             when {
                                 local -> Surface(Modifier.align(Alignment.TopCenter).fillMaxWidth().height(64.dp),color=Ink,contentColor=Ivory) {
                                     Row(Modifier.padding(horizontal=16.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
@@ -198,16 +200,18 @@ class CinemaActivity : MainActivity() {
                                 player -> NativePlayer(screen,::command,::activate)
                                 screen.route=="input" -> NativeInput(screen,::command)
                                 screen.route=="error" -> RecoveryPage(screen,::command)
-                                screen.route=="menu" -> SectionsDrawer(screen,::activate,::command){
-                                    lastCatalogue?.takeIf{it.scope.substringBefore(":")==screen.scope.substringBefore(":")}?.let{previous->
-                                        CompositionLocalProvider(LocalCinemaInteractive provides false){
-                                            screenStates.SaveableStateProvider(previous.route+":"+previous.scope){CinemaScreen(previous,{_,_->},{_,_->})}
+                                else -> if(contentScreen.route!="menu"){
+                                    CompositionLocalProvider(LocalCinemaInteractive provides !drawerOpen){
+                                        screenStates.SaveableStateProvider(contentScreen.route+":"+contentScreen.scope){
+                                            ScreenEntrance(contentScreen.route,contentScreen.scope){CinemaScreen(contentScreen, ::activate, ::command)}
                                         }
                                     }
                                 }
-                                else -> screenStates.SaveableStateProvider(screen.route+":"+screen.scope){ScreenEntrance(screen.route,screen.scope){CinemaScreen(screen, ::activate, ::command)}}
                             }
                         }
+                    }
+                    if(!starting && drawerOpen) key(screen.scope){
+                        SectionsDrawer(screen,::activate,::command){}
                     }
                     AnimatedVisibility(starting, enter = fadeIn(tween(120)), exit = fadeOut(tween(180))) { Startup() }
                 }

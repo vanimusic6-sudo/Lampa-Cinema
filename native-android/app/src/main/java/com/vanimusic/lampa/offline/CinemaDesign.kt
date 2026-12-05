@@ -113,7 +113,7 @@ import javax.net.ssl.HttpsURLConnection
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable internal fun FocusTile(
-    modifier:Modifier=Modifier, shape:RoundedCornerShape=RoundedCornerShape(20.dp),
+    modifier:Modifier=Modifier, shape:RoundedCornerShape=RoundedCornerShape(CinemaGeometry.control),
     color:Color=Panel,onClick:()->Unit,onLong:(()->Unit)?=null,enabled:Boolean=true, content:@Composable ()->Unit
 ){
     var focused by remember { mutableStateOf(false) }
@@ -122,15 +122,15 @@ import javax.net.ssl.HttpsURLConnection
     val pressed by interaction.collectIsPressedAsState()
     val tv=LocalCinemaTv.current
     val motion=LocalUiPrefs.current.animation
-    val scale by animateFloatAsState(if(tv||!motion||!interactive)1f else if(pressed).98f else 1f,
-        spring(dampingRatio=.83f,stiffness=Spring.StiffnessMedium),label="tileMotion")
+    val scale by animateFloatAsState(if(tv||!motion||!interactive)1f else if(pressed).965f else 1f,
+        spring(dampingRatio=.92f,stiffness=Spring.StiffnessMediumHigh),label="tileMotion")
     val ring by animateColorAsState(if(focused&&interactive)Accent else Color.Transparent,tween(if(!motion)0 else if(tv)90 else 170),label="focusRing")
-    val fill=if(focused&&interactive&&color!=Ivory&&color!=Accent&&color!=Color.Transparent)Raised else color
+    val fill=if(focused&&interactive&&color!=Ivory&&color!=Accent&&color!=Color.Transparent)androidx.compose.ui.graphics.lerp(color,Raised,.35f) else color
     Box(modifier.then(if(tv)Modifier else Modifier.graphicsLayer{scaleX=scale;scaleY=scale})
         .clip(shape).background(fill)
         .focusProperties { canFocus=interactive }
         .onFocusChanged { focused=it.isFocused }
-        .border(if(tv)2.dp else 1.5.dp,ring,shape)
+        .border(if(tv)CinemaGeometry.focus else 1.dp,ring,shape)
         .combinedClickable(enabled=interactive,interactionSource=interaction,indication=null,onClick=onClick,onLongClick=onLong),
         contentAlignment=Alignment.Center) { content() }
 }
@@ -265,7 +265,7 @@ internal fun actionIcon(a:Action):String{
 
 @Composable internal fun LoadingSkeleton(wide:Boolean){
     val tv=LocalCinemaTv.current
-    val pulse:State<Float> = if(tv)remember{mutableStateOf(.60f)} else {
+    val pulse:State<Float> = if(tv||!LocalUiPrefs.current.animation)remember{mutableStateOf(.60f)} else {
         val transition=androidx.compose.animation.core.rememberInfiniteTransition(label="skeleton")
         transition.animateFloat(initialValue=.2f,targetValue=.85f,animationSpec=androidx.compose.animation.core.infiniteRepeatable(tween(900),androidx.compose.animation.core.RepeatMode.Reverse),label="pulse")
     }

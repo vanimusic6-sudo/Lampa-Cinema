@@ -119,8 +119,8 @@ import javax.net.ssl.HttpsURLConnection
     }
     Box(Modifier.fillMaxSize().graphicsLayer{
         val p=progress.value
-        alpha=.90f+.10f*p
-        if(!tv)translationY=(1f-p)*6.dp.toPx()
+        alpha=.96f+.04f*p
+        if(!tv)translationY=(1f-p)*3.dp.toPx()
     }){content()}
 }
 

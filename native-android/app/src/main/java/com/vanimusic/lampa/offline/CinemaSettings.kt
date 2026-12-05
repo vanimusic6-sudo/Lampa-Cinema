@@ -197,12 +197,12 @@ internal fun optionSubtitle(a:Action):String{
     }
 }
 @Composable internal fun SettingsGroupTile(a:Action,wide:Boolean,act:(String,Boolean)->Unit){
-    val accent=Ivory
+    val accent=Accent
     FocusTile(Modifier.fillMaxWidth().heightIn(min=if(wide)58.dp else 54.dp),shape=RoundedCornerShape(12.dp),color=Color.Transparent,onClick={act(a.id,false)},onLong={act(a.id,true)}){
         Row(Modifier.fillMaxWidth().padding(horizontal=12.dp,vertical=12.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(13.dp)){
-            Box(Modifier.size(32.dp),contentAlignment=Alignment.Center){ActionGlyph(a,accent,Modifier.size(23.dp))}
+            Box(Modifier.size(42.dp).clip(RoundedCornerShape(12.dp)).background(Raised),contentAlignment=Alignment.Center){ActionGlyph(a,accent,Modifier.size(23.dp))}
             Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(3.dp)){
-                Text(a.title,color=Ivory,fontSize=if(wide)18.sp else 16.sp,fontWeight=FontWeight.Medium,lineHeight=21.sp)
+                Text(a.title,color=Ivory,fontSize=if(wide)19.sp else 16.sp,fontWeight=FontWeight.SemiBold,lineHeight=21.sp)
                 val subtitle=optionSubtitle(a)
                 if(subtitle.isNotBlank())Text(subtitle,color=Quiet,fontSize=12.sp,lineHeight=16.sp,maxLines=2,overflow=TextOverflow.Ellipsis)
             }
@@ -212,11 +212,11 @@ internal fun optionSubtitle(a:Action):String{
 }
 @Composable internal fun OptionsPage(s:Screen,wide:Boolean,act:(String,Boolean)->Unit,cmd:(String,String)->Unit){
     val groups=remember(s.actions){s.actions.filter{it.kind!="heading"}.distinctBy{it.id}.groupBy{optionGroup(it,false)}.toSortedMap()}
-    val gutter=if(wide)36.dp else 18.dp
+    val gutter=if(wide)42.dp else 20.dp
     val advanced=remember(s.actions){settingSections(s.actions,true)}
     val simple=remember(s.actions){settingSections(s.actions,false)}
     var expanded by rememberSaveable(s.scope){mutableStateOf(false)}
-    LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(horizontal=gutter,vertical=12.dp),verticalArrangement=Arrangement.spacedBy(0.dp)){
+    LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(horizontal=gutter,vertical=12.dp),verticalArrangement=Arrangement.spacedBy(3.dp)){
         if(s.settingsRoot){
             val titles=listOf("Аккаунт","Интерфейс и воспроизведение","Источники","Прочее")
             groups.forEach{(group,entries)->
@@ -271,4 +271,4 @@ internal fun optionSubtitle(a:Action):String{
     }
 }
 
-@Composable private fun SettingHeading(title:String){Text(title,Modifier.padding(top=20.dp,bottom=8.dp,start=12.dp),color=Quiet,fontSize=12.sp,fontWeight=FontWeight.SemiBold)}
+@Composable private fun SettingHeading(title:String){Text(title,Modifier.padding(top=24.dp,bottom=8.dp,start=12.dp),color=Accent,fontSize=12.sp,fontWeight=FontWeight.SemiBold)}
