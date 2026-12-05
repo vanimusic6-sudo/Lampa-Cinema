@@ -9,10 +9,14 @@ import Socket from '../socket'
 import Api from '../account/api'
 
 let listener = Subscribe();
-let readed   = {}
-let workers  = {}
-let reserve  = {}
-let early    = {}
+let readed=Object.create(null)
+let workers=Object.create(null)
+let reserve=Object.create(null)
+let early=Object.create(null)
+const revisions=new Map()
+let resetGeneration=0
+const own=(map,key)=>Object.prototype.hasOwnProperty.call(map,key)
+function touch(name){const revision=(revisions.get(name)||0)+1;revisions.set(name,revision);return revision}
 let loaded   = false
 
 function init(){
@@ -41,15 +45,16 @@ function init(){
  */
 function task(next){
     // Замер свободного места мог прерваться и оставить ключ в localStorage
-    window.localStorage.removeItem('testsize')
-
+    try{window.localStorage.removeItem('testsize')}catch(e){}
+    const startRevisions=new Map(revisions),generation=resetGeneration
     Cache.getData('storage').then((result)=>{
         if(result){
             console.log('Storage', 'load cache:', result.length)
 
             result.forEach(data=>{
-                // Значение в localStorage новее, значит запись в резерве устарела
-                if(window.localStorage.getItem(data.key) === null) reserve[data.key] = data.value
+                if(generation!==resetGeneration||!data||typeof data.key!=='string'||revisions.get(data.key)!==startRevisions.get(data.key))return
+                // Newer local or in-memory writes always win over an old reserve snapshot.
+                if(window.localStorage.getItem(data.key)===null&&!own(readed,data.key))reserve[data.key]=data.value
                 else removeReserve(data.key)
             })
         }
@@ -73,10 +78,10 @@ function ready(){
     let names = Object.keys(early)
 
     loaded = true
-    early  = {}
+    early=Object.create(null)
 
     names.forEach(name=>{
-        if(reserve.hasOwnProperty(name) && typeof readed[name] == 'undefined'){
+        if(own(reserve,name) && typeof readed[name] == 'undefined'){
             listener.send('change', {name: name, value: get(name)})
         }
     })
@@ -87,6 +92,7 @@ function ready(){
  * @param {string} name название
  */
 function removeReserve(name){
+    touch(name)
     delete reserve[name]
 
     Cache.deleteData('storage', name).catch(e=>{
@@ -101,11 +107,11 @@ function removeReserve(name){
  * @returns {Promise<boolean>} удалось ли записать
  */
 function writeReserve(name, write){
-    reserve[name] = write
-
-    return Cache.rewriteData('storage', name, {key: name, value: write}).then(()=>{
-        // Старое значение удаляем только после записи, если его не успели обновить
-        if(reserve[name] === write) window.localStorage.removeItem(name)
+    const revision=touch(name),generation=resetGeneration
+    reserve[name]=write
+    return Cache.rewriteData('storage',name,{key:name,value:write}).then(()=>{
+        // Commit first; don't delete a newer local value, even when its bytes are identical.
+        if(resetGeneration===generation&&revisions.get(name)===revision&&own(reserve,name))window.localStorage.removeItem(name)
 
         return true
     }).catch(e=>{
@@ -142,7 +148,7 @@ function get(name, empty){
         item  = window.localStorage.getItem(name)
         value = item
 
-        if(item == null && reserve.hasOwnProperty(name)){
+        if(item == null && own(reserve,name)){
             value = reserve[name]
         }
     }
@@ -189,7 +195,7 @@ function get(name, empty){
 function value(name,empty){
     let item = window.localStorage.getItem(name)
 
-    if(item === null && reserve.hasOwnProperty(name)) item = reserve[name] + ''
+    if(item === null && own(reserve,name)) item = reserve[name] + ''
 
     return item || empty || '';
 }
@@ -206,32 +212,29 @@ function value(name,empty){
  */
 
 function set(name, value, nolisten, callerror){
-    readed[name] = value
-
     let write
 
     try{
         write = Arrays.isObject(value) || Arrays.isArray(value) ? JSON.stringify(value) : value
     }
     catch(e){
-        console.log('Storage', name, 'JSON.stringify error:', e, value)
+        console.log('Storage','JSON.stringify error:',e.message)
 
         // Записывать нечего, прежнее значение остаётся на месте
         if(callerror) callerror(e)
 
-        if(!nolisten) listener.send('change', {name: name, value: value})
-
         return
     }
 
+    touch(name)
+    readed[name]=value
     try{
         window.localStorage.setItem(name, write)
-
-        if(reserve.hasOwnProperty(name)) removeReserve(name)
+        if(own(reserve,name))removeReserve(name)
     }
     catch(e){
         if(isQuotaError(e)){
-            console.log('Storage', 'QuotaExceededError:', name, value)
+            console.log('Storage','QuotaExceededError')
 
             writeReserve(name, write)
 
@@ -326,7 +329,7 @@ function cache(name, max, empty){
  */
 
 function sync(field_name, class_type){
-    if(Workers[class_type] && !workers[field_name]){
+    if(own(Workers,class_type)&&typeof Workers[class_type]==='function'&&!workers[field_name]){
         workers[field_name] = new Workers[class_type](field_name)
         workers[field_name].init(class_type)
     }
@@ -373,7 +376,10 @@ function clear(full){
 
         localStorage.clear()
 
-        reserve = {}
+        resetGeneration++
+        revisions.clear()
+        reserve=Object.create(null)
+        readed=Object.create(null)
 
         Cache.clearTable('storage').catch(e=>{
             console.log('Storage', 'Cache error:', e.message, e.stack, e)
@@ -390,6 +396,7 @@ function clear(full){
         })
 
         need.forEach(a=>{
+            touch(a);delete readed[a]
             // Новый ключ может не влезть в заполненное хранилище
             try{
                 localStorage.setItem(a, '')
@@ -398,7 +405,7 @@ function clear(full){
                 localStorage.removeItem(a)
             }
 
-            if(reserve.hasOwnProperty(a)) removeReserve(a)
+            if(own(reserve,a)) removeReserve(a)
         })
     }
 
@@ -434,10 +441,11 @@ function keys(){
 function restore(name, value){
     let write = value + ''
 
+    touch(name)
+    delete readed[name]
     try{
         window.localStorage.setItem(name, write)
-
-        if(reserve.hasOwnProperty(name)) removeReserve(name)
+        if(own(reserve,name))removeReserve(name)
 
         return Promise.resolve(true)
     }
@@ -455,6 +463,7 @@ function restore(name, value){
  */
 
 function erase(name){
+    touch(name)
     delete readed[name]
 
     window.localStorage.removeItem(name)

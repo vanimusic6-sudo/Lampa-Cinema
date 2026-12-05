@@ -36,6 +36,7 @@ export default class IndexedDB {
                 settled=true
                 this.db=db
                 db.onversionchange=()=>{db.close();if(this.db===db)this.db=null}
+                db.onclose=()=>{if(this.db===db)this.db=null}
                 resolve()
             }
         })
@@ -74,7 +75,7 @@ export default class IndexedDB {
                 const entry=event.target.result
                 if(!entry)return result(null)
                 if(!key)return result(return_meta?entry:entry.map(r=>r.value))
-                const fresh=life_time===-1||Date.now()<entry.time+life_time*60000
+                const fresh=Number(life_time)===-1||Date.now()<entry.time+life_time*60000
                 result(fresh?(return_meta?entry:entry.value):null)
             })
         })
