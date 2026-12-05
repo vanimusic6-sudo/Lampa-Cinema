@@ -84,6 +84,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -131,16 +132,16 @@ import javax.net.ssl.HttpsURLConnection
     val artHeight=CinemaLayout.detailArtHeight(maxWidth.value,maxHeight.value,wide,portraitArt).dp
     val heroHeight=if(showPoster||showBackdrop)artHeight else 0.dp
     val titleInHero=wide&&heroHeight>=320.dp
-    val posterHeight=(heroHeight-24.dp).coerceAtLeast(1.dp)
+    val posterHeight=(heroHeight-28.dp).coerceAtLeast(1.dp)
     LazyColumn(Modifier.fillMaxSize(),state=scroll,contentPadding=PaddingValues(bottom=40.dp),verticalArrangement=Arrangement.spacedBy(if(wide)24.dp else 18.dp)){
         item(key="film"){
             Column{
                 if(heroHeight>0.dp)Box(Modifier.fillMaxWidth().height(heroHeight).clip(RoundedCornerShape(0.dp)).background(Ink)){
                     val image=if(showBackdrop)s.backdrop else s.poster
-                    if(image.isNotBlank()&&(!portraitArt||showBackdrop))Art(image,Modifier.matchParentSize().graphicsLayer{translationY=drift.coerceAtMost(10.dp.toPx());scaleX=if(tv||!prefs.animation||!prefs.advanced)1f else 1.025f;scaleY=scaleX},if(!showBackdrop)ContentScale.Fit else ContentScale.Crop){
+                    if(image.isNotBlank())Art(image,Modifier.matchParentSize().then(if(portraitArt)Modifier.blur(24.dp) else Modifier).graphicsLayer{translationY=drift.coerceAtMost(10.dp.toPx());scaleX=if(tv||!prefs.animation||!prefs.advanced)1f else 1.025f;scaleY=scaleX},if(wide&&!showBackdrop)ContentScale.Fit else ContentScale.Crop){
                         Text(s.title,Modifier.padding(24.dp),color=Quiet,fontSize=22.sp,textAlign=androidx.compose.ui.text.style.TextAlign.Center,maxLines=4,overflow=TextOverflow.Ellipsis)
                     }
-                    Box(Modifier.matchParentSize().background(Brush.verticalGradient(0f to Ink.copy(alpha=if(portraitArt).70f else .16f),.24f to Ink.copy(alpha=if(portraitArt).50f else 0f),.70f to Ink.copy(alpha=if(portraitArt).72f else 0f),1f to Ink)))
+                    Box(Modifier.matchParentSize().background(Brush.verticalGradient(0f to Ink.copy(alpha=if(portraitArt).46f else .16f),.24f to Ink.copy(alpha=if(portraitArt).32f else 0f),.70f to Ink.copy(alpha=if(portraitArt).65f else 0f),1f to Ink)))
                     if(portraitArt)Art(s.poster,Modifier.align(Alignment.BottomCenter).padding(bottom=8.dp).height(posterHeight).aspectRatio(2f/3f).clip(RoundedCornerShape(12.dp)),ContentScale.Fit)
                     if(wide)Box(Modifier.matchParentSize().background(Brush.horizontalGradient(0f to Ink,.34f to Ink.copy(alpha=.72f),.78f to Color.Transparent)))
                     if(titleInHero)Row(Modifier.align(Alignment.BottomStart).fillMaxWidth(.76f).padding(horizontal=gutter,vertical=20.dp),verticalAlignment=Alignment.Bottom,horizontalArrangement=Arrangement.spacedBy(24.dp)){
@@ -150,8 +151,8 @@ import javax.net.ssl.HttpsURLConnection
                         }
                     }
                 }
-                if(!titleInHero)Column(Modifier.fillMaxWidth().padding(top=if(heroHeight==0.dp)72.dp else 6.dp,bottom=8.dp,start=gutter,end=gutter),horizontalAlignment=if(wide)Alignment.Start else Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(10.dp)){
-                    DetailTitle(s,wide,center=!wide)
+                if(!titleInHero)Column(Modifier.fillMaxWidth().padding(top=if(heroHeight==0.dp)72.dp else 6.dp,bottom=8.dp,start=gutter,end=gutter),horizontalAlignment=Alignment.Start,verticalArrangement=Arrangement.spacedBy(6.dp)){
+                    DetailTitle(s,wide)
                 }
                 Column(Modifier.fillMaxWidth().padding(horizontal=gutter,vertical=6.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
                     Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(10.dp)){
@@ -169,19 +170,19 @@ import javax.net.ssl.HttpsURLConnection
                 }
                 if(quick.isNotEmpty()||other.isNotEmpty())Row(Modifier.fillMaxWidth().padding(horizontal=gutter,vertical=6.dp),horizontalArrangement=Arrangement.spacedBy(8.dp)){
                     quick.forEach{a->
-                        FocusTile(Modifier.weight(1f).heightIn(min=64.dp).semantics{contentDescription=a.title},shape=RoundedCornerShape(CinemaGeometry.control),color=if(a.selected)Raised else Color.Transparent,onClick={act(a.id,false)},onLong={act(a.id,true)}){
+                        FocusTile(Modifier.weight(1f).heightIn(min=64.dp).semantics{contentDescription=a.title},shape=RoundedCornerShape(CinemaGeometry.control),color=if(a.selected)Accent.copy(alpha=.16f) else Panel,onClick={act(a.id,false)},onLong={act(a.id,true)}){
                             Column(Modifier.fillMaxWidth().padding(horizontal=3.dp,vertical=4.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(4.dp)){
                                 ActionGlyph(a,if(a.selected)Accent else Ivory,Modifier.size(23.dp))
-                                Text(when(a.kind){"bookmark"->"Список";"reaction"->"Оценка";"subscribe"->"Следить";"trailer"->"Трейлер";else->a.title},fontSize=11.sp,color=Quiet,maxLines=1,overflow=TextOverflow.Ellipsis)
+                                Text(when(a.kind){"bookmark"->"Список";"reaction"->"Оценка";"subscribe"->"Следить";"trailer"->"Трейлер";else->a.title},fontSize=12.sp,color=Ivory,maxLines=1,overflow=TextOverflow.Ellipsis)
                             }
                         }
                     }
-                    if(other.isNotEmpty())FocusTile(Modifier.weight(1f).heightIn(min=64.dp).semantics{contentDescription="Другие действия"},shape=RoundedCornerShape(15.dp),color=Color.Transparent,onClick={if(other.size==1&&other[0].kind=="more")act(other[0].id,false) else moreActions=true}){
-                        Column(Modifier.fillMaxWidth(),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(4.dp)){Glyph("more",Ivory);Text("Ещё",color=Quiet,fontSize=11.sp,maxLines=1)}
+                    if(other.isNotEmpty())FocusTile(Modifier.weight(1f).heightIn(min=64.dp).semantics{contentDescription="Другие действия"},shape=RoundedCornerShape(CinemaGeometry.control),color=Panel,onClick={if(other.size==1&&other[0].kind=="more")act(other[0].id,false) else moreActions=true}){
+                        Column(Modifier.fillMaxWidth(),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(4.dp)){Glyph("more",Ivory);Text("Ещё",color=Ivory,fontSize=12.sp,maxLines=1)}
                     }
                 }
                 if(s.description.isNotBlank())Column(Modifier.padding(horizontal=gutter).then(if(LocalCinemaTv.current)Modifier else Modifier.animateContentSize(tween(280,easing=FastOutSlowInEasing))),verticalArrangement=Arrangement.spacedBy(7.dp)){
-                    CinemaHeading("Описание")
+                    Text("Описание",color=Ivory,fontSize=20.sp,fontWeight=FontWeight.SemiBold)
                     Text(s.description,color=Quiet,fontSize=15.sp,lineHeight=23.sp,maxLines=if(expanded||wide)Int.MAX_VALUE else 4,overflow=TextOverflow.Ellipsis,onTextLayout={if(!expanded&&!wide)truncated=it.hasVisualOverflow})
                     if(!wide&&(truncated||expanded))FocusTile(Modifier.fillMaxWidth().heightIn(min=42.dp),shape=RoundedCornerShape(12.dp),color=Color.Transparent,onClick={expanded=!expanded}){Row(Modifier.fillMaxWidth().padding(12.dp),horizontalArrangement=Arrangement.Center,verticalAlignment=Alignment.CenterVertically){Text(if(expanded)"Свернуть" else "Подробнее",color=Ivory,fontSize=13.sp);Spacer(Modifier.width(7.dp));Glyph("next",Quiet,Modifier.size(14.dp))}}
                 }
@@ -206,12 +207,11 @@ import javax.net.ssl.HttpsURLConnection
 @Composable private fun DetailTitle(s:Screen,wide:Boolean,center:Boolean=false){
     val alignment=if(center)androidx.compose.ui.text.style.TextAlign.Center else androidx.compose.ui.text.style.TextAlign.Start
     Text(s.title,color=Ivory,fontSize=if(wide)40.sp else 28.sp,fontWeight=FontWeight.Bold,lineHeight=if(wide)44.sp else 32.sp,maxLines=3,overflow=TextOverflow.Ellipsis,letterSpacing=(-.8).sp,textAlign=alignment)
-    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=if(center)Arrangement.Center else Arrangement.Start){
-        if(s.rating.isNotBlank())Text("★ "+s.rating,color=Accent,fontSize=15.sp,fontWeight=FontWeight.Bold)
-        if(s.rating.isNotBlank()&&s.meta.isNotBlank())Spacer(Modifier.width(10.dp))
-        if(s.meta.isNotBlank())Text(s.meta,Modifier.weight(1f,fill=false),color=Quiet,fontSize=13.sp,lineHeight=18.sp,maxLines=3,overflow=TextOverflow.Ellipsis,textAlign=alignment)
-    }
-    if(s.tagline.isNotBlank())Text(s.tagline,color=Quiet,fontSize=14.sp,lineHeight=20.sp,maxLines=2,overflow=TextOverflow.Ellipsis,textAlign=alignment)
+    val parts=remember(s.meta){detailMetadata(s.meta)}
+    val lead=listOf(s.rating.takeIf{it.isNotBlank()}?.let{"★ "+it}.orEmpty(),parts.first).filter{it.isNotBlank()}.joinToString("  ·  ")
+    if(lead.isNotBlank())Text(lead,color=Ivory.copy(alpha=.86f),fontSize=14.sp,fontWeight=FontWeight.Medium,lineHeight=19.sp,maxLines=2,overflow=TextOverflow.Ellipsis)
+    if(parts.second.isNotBlank())Text(parts.second,color=Quiet,fontSize=13.sp,lineHeight=18.sp,maxLines=3,overflow=TextOverflow.Ellipsis)
+    if(s.tagline.isNotBlank())Text(s.tagline,color=Quiet,fontSize=13.sp,lineHeight=18.sp,maxLines=2,overflow=TextOverflow.Ellipsis)
 }
 
 @Composable private fun DetailMoreMenu(title:String,actions:List<Action>,wide:Boolean,dismiss:()->Unit,act:(String,Boolean)->Unit){

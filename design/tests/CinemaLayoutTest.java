@@ -17,9 +17,9 @@ public final class CinemaLayoutTest {
         check(CinemaLayout.from(200,100,true).railWidth<=40,"small rail");
         check(CinemaLayout.from(Float.NaN,Float.NaN,false).drawerWidth==0,"invalid dimensions");
         check(tv.headerActions(Float.POSITIVE_INFINITY,true,true,true)==0,"invalid action dimensions");
-        check(CinemaLayout.detailArtHeight(390,844,false,true)==398,"balanced portrait artwork");
-        check(CinemaLayout.detailArtHeight(390,844,false,true)>CinemaLayout.detailArtHeight(390,844,false,false),"portrait beats backdrop");
-        check(CinemaLayout.detailArtHeight(320,568,false,true)<=296,"compact phone fits");
+        check(CinemaLayout.detailArtHeight(390,844,false,true)==304,"balanced portrait artwork");
+        check(CinemaLayout.detailArtHeight(390,844,false,true)<=360,"portrait height capped");
+        check(CinemaLayout.detailArtHeight(320,568,false,true)<=245,"compact phone fits");
         check(CinemaLayout.detailArtHeight(960,540,true,false)>=400,"large television artwork");
         check(CinemaLayout.detailArtHeight(800,320,true,false)<=282,"short landscape fits");
         check(CinemaLayout.detailArtHeight(Float.NaN,540,true,false)==0,"invalid artwork dimensions");

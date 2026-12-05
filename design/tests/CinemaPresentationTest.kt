@@ -18,5 +18,8 @@ fun main(){
     check(normalizedQuery("x".repeat(300)).length==256)
     check(catalogueTarget(-1,2,0)==4)
     check(catalogueTarget(Int.MAX_VALUE,0,Int.MAX_VALUE)==400)
-    println("12 presentation policy checks passed")
+    check(detailMetadata("2019, Испания · 01:36 · Комедия · 6+")==("2019, Испания · 01:36" to "Комедия · 6+"))
+    check(detailMetadata("")==("" to ""))
+    check(extensionActionTitle(a("1","unknown").copy(title="friends"),0)=="Друзья")
+    println("15 presentation policy checks passed")
 }

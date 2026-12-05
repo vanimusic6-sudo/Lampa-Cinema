@@ -193,9 +193,9 @@ internal fun optionSubtitle(a:Action):String{
 }
 @Composable internal fun SettingsGroupTile(a:Action,wide:Boolean,act:(String,Boolean)->Unit){
     val accent=Ivory
-    FocusTile(Modifier.fillMaxWidth().heightIn(min=if(wide)58.dp else 54.dp),shape=RoundedCornerShape(12.dp),color=Color.Transparent,onClick={act(a.id,false)},onLong={act(a.id,true)}){
-        Row(Modifier.fillMaxWidth().padding(horizontal=12.dp,vertical=12.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(13.dp)){
-            Box(Modifier.size(38.dp),contentAlignment=Alignment.Center){ActionGlyph(a,accent,Modifier.size(23.dp))}
+    FocusTile(Modifier.fillMaxWidth().heightIn(min=if(wide)58.dp else 54.dp),shape=RoundedCornerShape(CinemaGeometry.control),color=Panel,onClick={act(a.id,false)},onLong={act(a.id,true)}){
+        Row(Modifier.fillMaxWidth().padding(horizontal=12.dp,vertical=8.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(13.dp)){
+            Box(Modifier.size(34.dp).background(Raised,RoundedCornerShape(9.dp)),contentAlignment=Alignment.Center){ActionGlyph(a,accent,Modifier.size(20.dp))}
             Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(3.dp)){
                 Text(a.title,color=Ivory,fontSize=if(wide)19.sp else 16.sp,fontWeight=FontWeight.SemiBold,lineHeight=21.sp)
                 val subtitle=optionSubtitle(a)
@@ -207,18 +207,17 @@ internal fun optionSubtitle(a:Action):String{
 }
 @Composable internal fun OptionsPage(s:Screen,wide:Boolean,act:(String,Boolean)->Unit,cmd:(String,String)->Unit){
     val groups=remember(s.actions){s.actions.filter{it.kind!="heading"}.distinctBy{it.id}.groupBy{optionGroup(it,false)}.toSortedMap()}
-    val gutter=if(wide)42.dp else 20.dp
+    val gutter=if(wide)36.dp else 16.dp
     val advanced=remember(s.actions){settingSections(s.actions,true)}
     val simple=remember(s.actions){settingSections(s.actions,false)}
     var expanded by rememberSaveable(s.scope){mutableStateOf(false)}
-    LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(horizontal=gutter,vertical=12.dp),verticalArrangement=Arrangement.spacedBy(3.dp)){
+    LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(horizontal=gutter,vertical=6.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
         if(s.settingsRoot){
             val titles=listOf("Аккаунт","Интерфейс и воспроизведение","Источники","Прочее")
             groups.forEach{(group,entries)->
-                item(key="group-"+group){Text(titles.getOrElse(group){"Настройки"},Modifier.padding(top=18.dp,bottom=9.dp,start=10.dp),color=Quiet,fontSize=13.sp,fontWeight=FontWeight.SemiBold)}
+                item(key="group-"+group){Text(titles.getOrElse(group){"Настройки"},Modifier.padding(top=12.dp,bottom=2.dp,start=4.dp),color=Quiet,fontSize=13.sp,fontWeight=FontWeight.SemiBold)}
                 items(entries,key={it.id}){a->
                     SettingsGroupTile(a,wide,act)
-                    HorizontalDivider(Modifier.padding(start=52.dp),color=Hairline.copy(alpha=.45f))
                 }
             }
         }else{

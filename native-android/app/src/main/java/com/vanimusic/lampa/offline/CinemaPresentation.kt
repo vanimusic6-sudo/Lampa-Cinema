@@ -30,3 +30,17 @@ internal fun catalogueTarget(lastVisible:Int,headerItems:Int,rowCount:Int):Int {
     val visible=(lastVisible.toLong()+1-headerItems.coerceAtLeast(0)).coerceIn(0L,rowCount.coerceIn(0,400).toLong()).toInt()
     return ((visible+5)/2*2).coerceIn(4,400)
 }
+
+// Preserve source metadata but split at actual separators rather than assigning the rating a separate column.
+internal fun detailMetadata(meta:String):Pair<String,String>{
+    val parts=meta.split('·','•').map{it.trim()}.filter{it.isNotEmpty()}
+    return parts.take(2).joinToString(" · ") to parts.drop(2).joinToString(" · ")
+}
+internal fun extensionActionTitle(a:Action,index:Int):String {
+    val title=a.title.trim()
+    return when {
+        title.equals("friends",true)->"Друзья"
+        title.isEmpty()||title=="Действие расширения"||title=="Панель расширения"->"Расширение "+(index+1)
+        else->title
+    }
+}

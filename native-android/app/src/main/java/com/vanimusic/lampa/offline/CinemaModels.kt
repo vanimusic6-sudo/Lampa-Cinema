@@ -120,10 +120,11 @@ internal val Hairline = Color(0xff38332e)
 // Device capabilities, not orientation, select the motion profile.
 internal val LocalCinemaTv=staticCompositionLocalOf{false}
 internal object CinemaGeometry {
-    val poster = 9.dp
-    val control = 10.dp
+    val poster = 12.dp
+    val control = 14.dp
     val sheet = 20.dp
-    val posterGap = 8.dp
+    val posterGap = 12.dp
+    val sectionGap = 26.dp
     val focus = 2.dp
 }
 internal val CinemaTypography = androidx.compose.material3.Typography(

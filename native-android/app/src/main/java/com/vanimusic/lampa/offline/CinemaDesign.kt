@@ -148,7 +148,7 @@ import javax.net.ssl.HttpsURLConnection
 }
 @Composable internal fun CinemaHeading(title:String,subtitle:String="",modifier:Modifier=Modifier){
     Column(modifier,verticalArrangement=Arrangement.spacedBy(4.dp)){
-        Text(title,color=Ivory,fontSize=24.sp,fontWeight=FontWeight.SemiBold,letterSpacing=(-.5).sp,maxLines=3,overflow=TextOverflow.Ellipsis)
+        Text(title,color=Ivory,fontSize=22.sp,fontWeight=FontWeight.SemiBold,letterSpacing=(-.5).sp,maxLines=3,overflow=TextOverflow.Ellipsis)
         if(subtitle.isNotBlank())Text(subtitle,color=Quiet,fontSize=13.sp,lineHeight=18.sp)
     }
 }
