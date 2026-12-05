@@ -268,3 +268,13 @@ test('look-ahead is limited to the main catalogue and valid row targets',()=>{
  assert.equal(r.api.command('nextpage','8'),true);assert.equal(calls[0][1],8);
  assert.equal(r.api.command('nextpage','401'),false);assert.equal(r.api.command('nextpage','1e2'),false);r.current.component='category';assert.equal(r.api.command('nextpage','8'),false);assert.equal(r.api.command('nextpage',''),true);assert.equal(calls.length,2);
 });
+
+
+test('online model uses data only, scoped revision checked actions, no stream URLs',()=>{
+ const r=runtime({component:'capsuleamedia'});let revision=1,clicks=[];
+ r.current.activity.component={cinemaOnlineSnapshot:()=>({version:1,revision,title:'Series',mode:'series',seasons:[{key:'s:1',title:'Season 1'}],entries:[{key:'ep:1',title:'Episode',art:'/still.jpg',url:'https://secret.test/token',progress:30},{key:'ep:2',title:'Future',disabled:true}]}),cinemaOnlineAction:(...args)=>{clicks.push(args);return true}};
+ let view=r.api.snapshot();assert.equal(view.route,'online');assert.equal(view.onlineEntries.length,2);assert.equal(view.onlineEntries[0].progress,30);assert.equal(JSON.stringify(view).includes('secret.test'),false);assert.equal(r.api.activate(view.onlineEntries[1].id),false);revision++;assert.equal(r.api.activate(view.onlineEntries[0].id),false);view=r.api.snapshot();assert.equal(r.api.activate(view.onlineEntries[0].id),true);assert.deepEqual(clicks,[['ep:1',2,false]]);view=r.api.snapshot();r.current.component='main';assert.equal(r.api.activate(view.onlineEntries[0].id),false);
+});
+
+
+test('film cancel is scoped to its original activity',()=>{const r=runtime({component:'full'});let canceled=0;r.window.__capsuleCinemaFilmState={activity:r.current,progress:30,cancel:()=>canceled++};assert.equal(r.api.command('cancel_online',''),true);r.current.component='main';assert.equal(r.api.command('cancel_online',''),false);assert.equal(canceled,1);});
