@@ -113,15 +113,14 @@ import javax.net.ssl.HttpsURLConnection
 @Composable internal fun ScreenEntrance(route:String,scope:String,content:@Composable ()->Unit){
     val tv=LocalCinemaTv.current
     val motion=LocalUiPrefs.current.animation
-    val progress=remember(route,scope,motion){Animatable(if(tv||!motion||route=="pending")1f else .88f)}
-    val forward=route in setOf("detail","settings","extensions","choice","dialog","menu")
+    val progress=remember(route,scope,motion){Animatable(if(tv||!motion||route=="pending"||route=="home")1f else 0f)}
     LaunchedEffect(route,scope,tv,motion){
-        if(motion)progress.animateTo(1f,tween(if(tv)90 else if(forward)210 else 180,easing=FastOutSlowInEasing)) else progress.snapTo(1f)
+        if(motion)progress.animateTo(1f,tween(if(tv)90 else 180,easing=FastOutSlowInEasing)) else progress.snapTo(1f)
     }
     Box(Modifier.fillMaxSize().graphicsLayer{
         val p=progress.value
-        alpha=p
-        if(!tv){translationX=if(forward)(1f-p)*48.dp.toPx() else 0f;translationY=if(forward)0f else (1f-p)*32.dp.toPx();scaleX=.97f+.03f*p;scaleY=scaleX}
+        alpha=.84f+.16f*p
+        if(!tv)translationY=(1f-p)*8.dp.toPx()
     }){content()}
 }
 

@@ -172,7 +172,7 @@ internal fun actionIcon(a:Action):String{
 @Composable internal fun ActionGlyph(a:Action,tint:Color,modifier:Modifier=Modifier.size(23.dp)){
     val builtin=a.glyph.takeIf{it in setOf("account","display","player","parser","server","database","plugin","shield","settings","channels","home","feed","movie","cartoon","collection","calendar","history","bookmark","download","info","terminal","sort","search")}
     if(builtin!=null)Glyph(builtin,tint,modifier)
-    else if(a.icon.isNotBlank())Art(a.icon,modifier,ContentScale.Fit,true){Glyph(actionIcon(a),tint,Modifier.fillMaxSize())}
+    else if(a.icon.isNotBlank())Art(a.icon,modifier,ContentScale.Fit,true,deferPlaceholder=true){Glyph(actionIcon(a),tint,Modifier.fillMaxSize())}
     else Glyph(actionIcon(a),tint,modifier)
 }
 
@@ -238,22 +238,19 @@ internal fun actionIcon(a:Action):String{
 }
 
 @Composable internal fun Startup(){
-    var lit by remember { mutableStateOf(false) }
-    var pulled by remember { mutableStateOf(false) }
-    val light by animateFloatAsState(if(lit)1f else 0f,tween(480,easing=FastOutSlowInEasing),label="lampLight")
-    val pull by animateFloatAsState(if(pulled)1f else 0f,spring(dampingRatio=.55f,stiffness=Spring.StiffnessMedium),label="lampCord")
-    LaunchedEffect(Unit){
-        delay(100);pulled=true;delay(125);lit=true;pulled=false
-    }
+    val motion=LocalUiPrefs.current.animation
+    val reveal=remember{Animatable(if(motion)0f else 1f)}
+    LaunchedEffect(Unit){reveal.animateTo(1f,tween(if(motion)340 else 0,easing=FastOutSlowInEasing))}
+    val light=reveal.value
     Box(Modifier.fillMaxSize().background(Ink).pointerInput(Unit){awaitPointerEventScope{while(true)awaitPointerEvent().changes.forEach{it.consume()}}},contentAlignment=Alignment.Center){
         Canvas(Modifier.fillMaxSize()){
             drawCircle(Brush.radialGradient(listOf(Color(0xffcf8637).copy(alpha=.23f*light),Color.Transparent),center=Offset(size.width*.5f,size.height*.43f),radius=size.minDimension*.6f),radius=size.minDimension*.6f,center=Offset(size.width*.5f,size.height*.43f))
         }
         Column(horizontalAlignment=Alignment.CenterHorizontally){
-            LampMark(Modifier.size(150.dp),light,pull)
+            LampMark(Modifier.size(112.dp),light,0f)
             Text("Lampa",fontSize=36.sp,fontWeight=FontWeight.SemiBold,letterSpacing=(-1.4).sp,color=Ivory)
             Spacer(Modifier.height(8.dp))
-            Text("КИНО У СЕБЯ ДОМА",fontSize=10.sp,color=Quiet,letterSpacing=2.6.sp)
+            Text("Cinema",fontSize=13.sp,color=Quiet,letterSpacing=2.2.sp)
         }
     }
 }

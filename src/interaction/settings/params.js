@@ -24,10 +24,11 @@ function init(){
             'android': 'Android'
         }
         select('player', players, 'inner')
-        select('player_launch_trailers', players, 'inner')
+        select('player_launch_trailers', {...players,youtube:'YouTube'}, 'inner')
+        select('player_torrent', players, 'inner')
     }
 
-    if(Platform.is('tizen')){
+    else if(Platform.is('tizen')){
         select('player',{
             'inner': '#{settings_param_player_inner}',
             'tizen': 'Tizen',
@@ -354,6 +355,7 @@ function bind(elems, elems_html){
         }
 
         if(type == 'button'){
+            if(name==='reset_player'&&OfflinePlayer.available()){OfflinePlayer.reset();return}
             listener.send('button',{
                 name: name
             })

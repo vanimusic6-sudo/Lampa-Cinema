@@ -3,6 +3,11 @@ package com.vanimusic.lampa.offline;
 import androidx.activity.ComponentActivity;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
+import android.content.ComponentName;
+import android.content.pm.ResolveInfo;
+import android.app.AlertDialog;
+import java.util.ArrayList;
+import java.util.List;
 import android.content.res.AssetManager;
 import android.graphics.Bitmap;
 import android.graphics.Insets;
@@ -195,7 +200,7 @@ public class MainActivity extends ComponentActivity {
                     long now = System.currentTimeMillis();
                     long expires = request.getLong("expires");
                     boolean opened = hasWindowFocus() && expires >= now && expires - now <= 3000
-                            && openPlayer(request);
+                            && ("reset".equals(request.optString("action")) ? resetPlayer() : openPlayer(request));
                     port.postMessage(new WebMessage(new JSONObject().put("id", id)
                             .put("opened", opened).toString()));
                 } catch (JSONException | IllegalStateException ignored) {
@@ -211,6 +216,44 @@ public class MainActivity extends ComponentActivity {
         if (playerPort == null) return;
         playerPort.close();
         playerPort = null;
+    }
+
+    private boolean resetPlayer() {
+        getSharedPreferences("cinema_player", MODE_PRIVATE).edit().remove("component").apply();
+        return true;
+    }
+
+    private boolean launchVideoPlayer(Intent intent, ComponentName component) {
+        try {
+            startActivity(new Intent(intent).setComponent(component));
+            getSharedPreferences("cinema_player", MODE_PRIVATE).edit().putString("component", component.flattenToString()).apply();
+            return true;
+        } catch (ActivityNotFoundException | SecurityException ignored) { return false; }
+    }
+
+    private boolean chooseVideoPlayer(Intent intent) {
+        List<ResolveInfo> candidates = getPackageManager().queryIntentActivities(intent, android.content.pm.PackageManager.MATCH_DEFAULT_ONLY);
+        List<ComponentName> components = new ArrayList<>();
+        List<CharSequence> labels = new ArrayList<>();
+        for (ResolveInfo candidate : candidates) {
+            if (candidate.activityInfo == null || !candidate.activityInfo.exported || getPackageName().equals(candidate.activityInfo.packageName)) continue;
+            ComponentName component = new ComponentName(candidate.activityInfo.packageName, candidate.activityInfo.name);
+            if (components.contains(component)) continue;
+            components.add(component);
+            labels.add(candidate.loadLabel(getPackageManager()));
+        }
+        if (components.isEmpty()) return false;
+        String saved = getSharedPreferences("cinema_player", MODE_PRIVATE).getString("component", "");
+        ComponentName previous = ComponentName.unflattenFromString(saved);
+        if (previous != null && components.contains(previous) && launchVideoPlayer(intent, previous)) return true;
+        resetPlayer();
+        if (components.size() == 1) return launchVideoPlayer(intent, components.get(0));
+        new AlertDialog.Builder(this).setTitle("Выберите Android-плеер")
+                .setItems(labels.toArray(new CharSequence[0]), (dialog, which) -> {
+                    if (!isFinishing() && which >= 0 && which < components.size() && !launchVideoPlayer(intent, components.get(which)))
+                        android.widget.Toast.makeText(this, "Не удалось открыть плеер", android.widget.Toast.LENGTH_SHORT).show();
+                }).setNegativeButton("Отмена", null).show();
+        return true;
     }
 
     private boolean openPlayer(JSONObject request) {
@@ -241,8 +284,7 @@ public class MainActivity extends ComponentActivity {
             intent.putExtra(Intent.EXTRA_TITLE, title.substring(0, Math.min(160, title.length())));
             int position = request.optInt("position");
             if (position > 0) intent.putExtra("position", position);
-            if (intent.resolveActivity(getPackageManager()) == null) return false;
-            intent = Intent.createChooser(intent, null);
+            return chooseVideoPlayer(intent);
         }
         try {
             startActivity(intent);

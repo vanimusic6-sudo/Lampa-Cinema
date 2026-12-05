@@ -206,7 +206,7 @@ class CinemaActivity : MainActivity() {
                             }
                         }
                     }
-                    AnimatedVisibility(starting, enter = fadeIn(), exit = fadeOut(tween(340))) { Startup() }
+                    AnimatedVisibility(starting, enter = fadeIn(tween(120)), exit = fadeOut(tween(180))) { Startup() }
                 }
                 }
             }
@@ -299,7 +299,7 @@ class CinemaActivity : MainActivity() {
     }
 
     private fun command(name: String, value: String = "") {
-        if (name !in setOf("home","menu","search","settings","query","back","playpause","skipback","skipforward","seek","playeroptions","nextpage","inputSubmit","inputCancel","inputLinks","reload","refresh","menuclose","menu_settings","cancel_online") || value.length > (if(name=="inputSubmit")4096 else 256)) return
+        if (name !in setOf("home","menu","search","settings","query","back","playpause","skipback","skipforward","seek","playeroptions","nextpage","inputSubmit","inputCancel","inputLinks","reload","refresh","menuclose","menu_settings","cancel_online","close_player") || value.length > (if(name=="inputSubmit")4096 else 256)) return
         if(name=="reload"){if(trustedOrigin()){generation++;forceFrame=true;queryPending=null;lastGoodFrame=android.os.SystemClock.elapsedRealtime();screen=Screen();Artwork.clearSession();web?.reload()};return}
         if(name=="nextpage"){
             val target=value.toIntOrNull()?.takeIf{it in 1..400}?:0
@@ -320,6 +320,7 @@ class CinemaActivity : MainActivity() {
 
     @Deprecated("Existing Lampa back-stack integration")
     override fun onBackPressed() {
+        if(screen.route=="player"){command("close_player");return}
         if(screen.route=="detail"&&screen.onlineMode=="film"){command("cancel_online");return}
         if(screen.route=="input"){command("inputCancel","");return}
         if(screen.route=="surface"&&screen.widget){send("window.CinemaNative && window.CinemaNative.command(\"back\",\"\")");return}

@@ -169,7 +169,8 @@ function action(el,c){
  var settingName=el.getAttribute('data-name')||'', toggle=null;
  var settingRow=el.matches('.settings-param,.settings-folder'), menuRow=el.matches('.menu__item');
  var nativeGlyph='';
- if(el.getAttribute('data-cin-builtin')==='true'&&Object.prototype.hasOwnProperty.call(settingsGlyphs,kind))nativeGlyph=settingsGlyphs[kind];
+ if(settingRow&&Object.prototype.hasOwnProperty.call(settingsGlyphs,kind))nativeGlyph=settingsGlyphs[kind];
+ if(settingRow&&!nativeGlyph&&el.matches('.settings-folder'))nativeGlyph=/capsule/i.test(kind)?'movie':'plugin';
  if(menuRow&&Object.prototype.hasOwnProperty.call(menuGlyphs,kind))nativeGlyph=menuGlyphs[kind];
  var value=label(el,'.settings-param__value,.search-source__count',300);
  if(settingName&&(kind==='toggle'||kind==='select')){
@@ -198,8 +199,8 @@ function action(el,c){
  if(el.classList.contains('selectbox-item--checkbox'))kind='checkbox';
  }
  var description=label(el,'.settings-param__descr,.settings-param__description,.selectbox-item__subtitle',400);
- if(settingRow&&['background','background_type','black_style','glass_style','glass_opacity','mask','scroll_type','menu_always'].includes(settingName))description='Оформление HTML-экранов Lampa и расширений';
- return {id:remember(el,c),title:title.slice(0,300),value:value,description:description,kind:kind,glyph:nativeGlyph,icon:nativeGlyph?'':elementArt(el),selected:toggle!==null?toggle:el.classList.contains('active')||el.classList.contains('selected')||el.classList.contains('picked')||el.classList.contains('selectbox-item--checked')};
+ if(settingRow&&['background','background_type','black_style','glass_style','glass_opacity','mask','scroll_type','menu_always'].includes(settingName))description='Только HTML-экраны';
+ return {id:remember(el,c),title:title.slice(0,300),value:value,description:description,kind:kind,glyph:nativeGlyph,settingKey:settingRow?settingName:'',icon:nativeGlyph?'':elementArt(el),selected:toggle!==null?toggle:el.classList.contains('active')||el.classList.contains('selected')||el.classList.contains('picked')||el.classList.contains('selectbox-item--checked')};
 }
 function card(el,c){
  var d=el.card_data||el.cinema_card_data||{}, tile=el.classList.contains('surs-tile')||el.classList.contains('card--button-compact')||d.source==='custom'&&!!q(el,'.card__view'), title=label(el,'.card__title',400)||String(d.title||d.name||'').slice(0,400);
@@ -547,7 +548,8 @@ function command(name,value){
   var entry=q(document,'.head .open--settings');if(entry){Lampa.Utils.trigger(entry,'hover:enter');return true;}return false;
  }
  if(name==='cancel_online'){var film=onlineFilm(c);if(!film)return false;film.cancel();return true;}
- if(name==='back'){if(headerWidget){headerWidget=null;return true;}Lampa.Controller.back();return true;}
+ if(name==='back'){if(headerWidget){headerWidget=null;return true;}if(Lampa.Player&&Lampa.Player.opened()&&normal.indexOf(c.ctl)>=0&&typeof Lampa.Player.close==='function'){Lampa.Player.close();return true;}Lampa.Controller.back();return true;}
+ if(name==='close_player'){if(!Lampa.Player||!Lampa.Player.opened()||typeof Lampa.Player.close!=='function')return false;Lampa.Player.close();return true;}
  var v=playerVideo(c);
  if(v){
   if(name==='playpause'){Lampa.PlayerVideo.playpause();return true;}

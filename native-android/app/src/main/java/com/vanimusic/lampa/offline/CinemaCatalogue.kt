@@ -256,10 +256,10 @@ import javax.net.ssl.HttpsURLConnection
 @Composable internal fun ActionStrip(actions:List<Action>,act:(String,Boolean)->Unit,wide:Boolean){
     LazyRow(contentPadding=PaddingValues(horizontal=if(wide)24.dp else 16.dp),horizontalArrangement=Arrangement.spacedBy(8.dp)){
         items(actions,key={it.id}){a->
-            FocusTile(Modifier.widthIn(max=240.dp).heightIn(min=46.dp),shape=RoundedCornerShape(16.dp),color=if(a.selected)Raised else Panel,onClick={act(a.id,false)},onLong={act(a.id,true)}){
+            FocusTile(Modifier.width(if(wide)200.dp else 162.dp).height(52.dp),shape=RoundedCornerShape(12.dp),color=if(a.selected)Raised else Panel,onClick={act(a.id,false)},onLong={act(a.id,true)}){
                 Row(Modifier.padding(horizontal=12.dp,vertical=10.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
-                    if(a.icon.isNotBlank())ActionGlyph(a,Quiet,Modifier.size(22.dp))
-                    Text(listOf(a.title,a.value).filter{it.isNotBlank()}.joinToString(" · "),maxLines=2,overflow=TextOverflow.Ellipsis,fontSize=14.sp,fontWeight=FontWeight.Medium)
+                    ActionGlyph(a,Quiet,Modifier.size(20.dp))
+                    Text(listOf(a.title,a.value).filter{it.isNotBlank()}.joinToString(" · "),Modifier.weight(1f,fill=false),maxLines=2,overflow=TextOverflow.Ellipsis,fontSize=14.sp,fontWeight=FontWeight.Medium)
                 }
             }
         }

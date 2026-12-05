@@ -35,7 +35,7 @@ function open(data, youtube = false){
     if(url.protocol !== 'https:' || url.origin === origin || url.username || url.password)
         return Promise.resolve(false)
 
-    if(pending) return pending.promise
+    if(pending) return Promise.resolve(false)
 
     const id = ++nextId
     let resolve
@@ -64,4 +64,8 @@ function open(data, youtube = false){
     return promise
 }
 
-export default {available, open}
+function reset(){
+    if(!port)return false
+    try{port.postMessage(JSON.stringify({id:++nextId,expires:Date.now()+1500,action:'reset'}));return true}catch(e){return false}
+}
+export default {available, open, reset}

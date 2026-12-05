@@ -123,7 +123,7 @@ internal val LocalCinemaInteractive=staticCompositionLocalOf{true}
 internal data class UiPrefs(val animation:Boolean=true,val advanced:Boolean=true,val size:String="normal",val poster:Boolean=true,val cover:Boolean=true,val reactions:Boolean=true)
 internal val LocalUiPrefs=staticCompositionLocalOf{UiPrefs()}
 
-internal data class Action(val id:String,val title:String,val value:String,val description:String,val kind:String,val selected:Boolean,val icon:String="",val glyph:String="")
+internal data class Action(val id:String,val title:String,val value:String,val description:String,val kind:String,val selected:Boolean,val icon:String="",val glyph:String="",val settingKey:String="")
 internal data class Film(val id:String,val title:String,val meta:String,val poster:String,val backdrop:String,val description:String,val rating:String,val shape:String="poster",val disabled:Boolean=false)
 internal data class Rail(val id:String,val title:String,val cards:List<Film>,val actions:List<Action>,val media:String="")
 internal data class OnlineItem(val id:String,val title:String,val value:String,val description:String,val kind:String,val selected:Boolean,val disabled:Boolean,val art:String,val progress:Float)
@@ -142,7 +142,7 @@ internal fun art(value:String) = value.takeIf { directArt(it)||webArtRule.matche
 internal fun JSONArray?.objects(max:Int):List<JSONObject> = if(this==null) emptyList() else (0 until minOf(length(),max)).mapNotNull { optJSONObject(it) }
 internal fun parseActions(a:JSONArray?) = a.objects(500).mapNotNull {
     val id=it.optString("id")
-    if(!token.matches(id)) null else Action(id,it.optString("title").take(300),it.optString("value").take(300),it.optString("description").take(400),it.optString("kind").take(64),it.optBoolean("selected"),art(it.optString("icon")),it.optString("glyph").take(32))
+    if(!token.matches(id)) null else Action(id,it.optString("title").take(300),it.optString("value").take(300),it.optString("description").take(400),it.optString("kind").take(64),it.optBoolean("selected"),art(it.optString("icon")),it.optString("glyph").take(32),it.optString("settingKey").take(100))
 }.distinctBy { it.id }
 internal fun parseOnline(a:JSONArray?,limit:Int):List<OnlineItem> = a.objects(limit).mapNotNull { o ->
     val id=o.optString("id")

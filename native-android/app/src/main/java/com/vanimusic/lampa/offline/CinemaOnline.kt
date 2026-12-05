@@ -115,16 +115,18 @@ import javax.net.ssl.HttpsURLConnection
     val downloading=s.onlineMode=="download"||s.onlineMode=="manage"
     val library=s.onlineMode=="library"||s.onlineMode=="manage"
     Column(Modifier.fillMaxSize().background(Ink)){
-        Box(Modifier.fillMaxWidth().heightIn(min=if(wide)144.dp else 126.dp)){
+        Box(Modifier.fillMaxWidth().heightIn(min=if(wide)104.dp else 92.dp)){
             if(s.backdrop.isNotBlank())Art(s.backdrop,Modifier.matchParentSize())
             Box(Modifier.matchParentSize().background(Brush.horizontalGradient(listOf(Ink,Ink.copy(alpha=.94f),Ink.copy(alpha=.45f)))))
-            Column(Modifier.fillMaxWidth().padding(horizontal=gutter,vertical=12.dp),verticalArrangement=Arrangement.spacedBy(9.dp)){
+            Column(Modifier.fillMaxWidth().padding(horizontal=gutter,vertical=10.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
                 Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
                     FocusTile(Modifier.size(44.dp).semantics{contentDescription="Назад"},color=Panel,onClick=back){Glyph("back")}
-                    Text("CAPSULE ONLINE",color=Accent,fontSize=11.sp,fontWeight=FontWeight.Bold,letterSpacing=1.7.sp)
+                    Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(3.dp)){
+                        Text(if(library)"Загрузки" else "Capsule Online",color=Accent,fontSize=11.sp,fontWeight=FontWeight.Medium)
+                        Text(s.title,fontSize=if(wide)25.sp else 21.sp,fontWeight=FontWeight.Bold,maxLines=2,overflow=TextOverflow.Ellipsis)
+                    }
                 }
-                Text(s.title,fontSize=if(wide)32.sp else 25.sp,fontWeight=FontWeight.Bold,maxLines=2,overflow=TextOverflow.Ellipsis)
-                if(s.meta.isNotBlank())Text(s.meta,color=Quiet,fontSize=13.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
+                if(s.meta.isNotBlank())Text(s.meta,Modifier.padding(start=56.dp),color=Quiet,fontSize=12.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
             }
         }
         if(s.onlineControls.isNotEmpty())LazyRow(contentPadding=PaddingValues(horizontal=gutter,vertical=8.dp),horizontalArrangement=Arrangement.spacedBy(9.dp)){
@@ -136,14 +138,14 @@ import javax.net.ssl.HttpsURLConnection
             items(s.onlineSeasons,key={it.id}){item->OnlineControl(item,act)}
         }
         Row(Modifier.weight(1f).fillMaxWidth()){
-            if(wide&&s.onlineSeasons.isNotEmpty())LazyColumn(Modifier.width(200.dp).fillMaxHeight().padding(start=gutter,end=14.dp),contentPadding=PaddingValues(vertical=12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
+            if(wide&&s.onlineSeasons.isNotEmpty())LazyColumn(Modifier.width(164.dp).fillMaxHeight().padding(start=gutter,end=10.dp),contentPadding=PaddingValues(vertical=12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
                 items(s.onlineSeasons,key={it.id}){item->OnlineControl(item,act,Modifier.fillMaxWidth())}
             }
             LazyColumn(Modifier.weight(1f).fillMaxHeight(),contentPadding=PaddingValues(start=if(wide&&s.onlineSeasons.isNotEmpty())12.dp else gutter,end=gutter,top=10.dp,bottom=24.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
                 items(s.onlineEntries,key={it.id}){item->
-                    FocusTile(Modifier.fillMaxWidth().heightIn(min=if(wide)98.dp else 90.dp),shape=RoundedCornerShape(13.dp),color=if(item.selected)Raised else Panel,onClick={if(!item.disabled)act(item.id,false)},onLong=if(item.disabled)null else ({act(item.id,true)}),enabled=!item.disabled){
+                    FocusTile(Modifier.fillMaxWidth().heightIn(min=if(wide)104.dp else 84.dp),shape=RoundedCornerShape(13.dp),color=if(item.selected)Raised else if(item.disabled)Ink else Panel,onClick={if(!item.disabled)act(item.id,false)},onLong=if(item.disabled)null else ({act(item.id,true)}),enabled=!item.disabled){
                         Row(Modifier.fillMaxWidth().padding(10.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
-                            Box(Modifier.width(if(wide)146.dp else 102.dp).aspectRatio(16f/9f).clip(RoundedCornerShape(9.dp)),contentAlignment=Alignment.Center){
+                            Box(Modifier.width(if(wide)150.dp else 108.dp).aspectRatio(16f/9f).clip(RoundedCornerShape(9.dp)),contentAlignment=Alignment.Center){
                                 Art(item.art,Modifier.fillMaxSize()){Glyph(if(library)"download" else "trailer",Quiet)}
                                 if(item.disabled)Box(Modifier.fillMaxSize().background(Ink.copy(alpha=.42f)))
                             }
@@ -151,8 +153,9 @@ import javax.net.ssl.HttpsURLConnection
                                 Text(item.title,color=if(item.disabled)Quiet else Ivory,fontSize=if(wide)18.sp else 15.sp,fontWeight=FontWeight.SemiBold,maxLines=2,overflow=TextOverflow.Ellipsis)
                                 if(item.value.isNotBlank())Text(item.value,color=if(item.selected)Accent else Quiet,fontSize=12.sp,maxLines=2,overflow=TextOverflow.Ellipsis)
                                 if(wide&&item.description.isNotBlank())Text(item.description,color=Quiet,fontSize=12.sp,maxLines=2,overflow=TextOverflow.Ellipsis)
-                                if(item.progress>=0f)LinearProgressIndicator(progress={item.progress/100f},modifier=Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(3.dp)),color=if(item.progress>=100f)Color(0xff56c995) else if(item.progress<35f)Color(0xffe35a59) else Accent,trackColor=Hairline)
+                                if(item.progress>0f)LinearProgressIndicator(progress={item.progress/100f},modifier=Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(3.dp)),color=if(item.progress>=100f)Color(0xff56c995) else if(item.progress<35f)Color(0xffe35a59) else Accent,trackColor=Hairline)
                             }
+                            if(item.disabled&&item.value.contains("Загружено"))Glyph("download",Color(0xff56c995),Modifier.size(21.dp))
                             if(!item.disabled){
                                 if(downloading)Box(Modifier.size(24.dp).clip(RoundedCornerShape(7.dp)).border(1.dp,if(item.selected)Accent else Quiet,RoundedCornerShape(7.dp)).background(if(item.selected)Accent else Color.Transparent),contentAlignment=Alignment.Center){if(item.selected)Text("✓",color=Ink,fontWeight=FontWeight.Bold)}
                                 else Glyph(if(library)"next" else "play",if(item.selected)Accent else Ivory,Modifier.size(23.dp))

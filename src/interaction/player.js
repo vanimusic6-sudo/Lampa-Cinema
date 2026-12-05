@@ -47,6 +47,8 @@ let launch_player
 let wait_for_loading_url = false
 let wait_loading = false
 let is_opened = false
+let cinemaEpoch=0,cinemaOwner=null
+function cinemaGuard(epoch,owner){return !window.CinemaNative||(epoch===cinemaEpoch&&owner===Lampa.Activity.active())}
 
 let viewing = {
     time: 0,
@@ -61,6 +63,12 @@ let viewing = {
 function init(){
     Panel.init()
     Video.init()
+    if(window.CinemaNative)Lampa.Listener.follow('activity',e=>{
+        if(e.type==='start'&&cinemaOwner&&e.object!==cinemaOwner){
+            cinemaEpoch++;cinemaOwner=null;launch_player='';callback=false
+            if(is_opened)destroy()
+        }
+    })
     Info.init()
     PlaybackInfo.init()
     GstAudio.init()
@@ -218,7 +226,9 @@ function init(){
     /** Событие на переключение серии */
     Playlist.listener.follow('select',(e)=>{
         let type = typeof e.item.url
+        const epoch=cinemaEpoch,owner=cinemaOwner
         let call = ()=>{
+            if(window.CinemaNative&&(!is_opened||!cinemaGuard(epoch,owner)))return
             let params = Video.saveParams()
             let keepPip = document.pictureInPictureElement === Video.video() && typeof e.item.url == 'string' && !Video.verifyTube(e.item.url)
 
@@ -621,10 +631,10 @@ function launchExternalPlayer(data, player_need, players, infuseCallbacks, onFal
 /**
  * Запустить нужный плеер в зависимости от условий
  */
-function start(data, need, inner){
+function start(data, need, inner, valid=()=>true){
     let player_need = 'player' + (need ? '_' + need : '')
     let launchInner = (withPreroll = true)=>{
-        const playInside = ()=>inner(withPreroll)
+        const playInside = ()=>{if(valid())inner(withPreroll)}
         if(Disclaimer.needs(player_need, launch_player)) Disclaimer.show(playInside, player_need)
         else if(Disclaimer.needsTorrent(player_need, launch_player, data)) Disclaimer.show(playInside, player_need, true)
         else playInside()
@@ -633,16 +643,18 @@ function start(data, need, inner){
     if(data.launch_player) launch_player = data.launch_player
 
     if(launch_player == 'lampa' || launch_player == 'inner' || Video.verifyTube(data.url)) launchInner()
-    else if(!need && OfflinePlayer.available() &&
+    else if(need!=='iptv' && OfflinePlayer.available() &&
             (launch_player == 'android' || Storage.field(player_need) == 'android')){
         if(launch_player == 'android') launch_player = ''
 
         Preroll.show(data, ()=>{
+            if(!valid())return
             OfflinePlayer.open(data).then(opened=>{
+                if(!valid())return
                 if(opened) listener.send('external', data)
                 else{
                     Noty.show(Lang.translate('player_android_open_failed'))
-                    launchInner(false)
+                    if(!window.CinemaNative)launchInner(false)
                 }
             })
         })
@@ -806,6 +818,9 @@ function getUrlQuality(quality, set_better = true){
  */
 
 function play(data){
+    const epoch=++cinemaEpoch,owner=window.CinemaNative?Lampa.Activity.active():null
+    if(window.CinemaNative)cinemaOwner=owner
+    const valid=()=>cinemaGuard(epoch,owner)
     let run = true
 
     listener.send('create', {data, abort: () => run = false})
@@ -813,8 +828,7 @@ function play(data){
     if(!run) return console.log('Player','play aborted by callback')
 
     console.log('Player','start play')
-    console.log('Player','item url', data.url)
-    console.log('Player','play data', data)
+    // Never log signed media URLs, request headers or playback credentials.
 
     // Если это торрент, то увеличиваем таймаут для HLS манифеста, чтобы не было проблем с буферизацией
     if(data.torrent_hash && Torserver.gstWork()) data.hls_manifest_timeout = 60000
@@ -838,20 +852,20 @@ function play(data){
                 // Меняем ссылку на видео на выбранное качество, чтобы плеер сразу начал воспроизведение с нужного качества
                 data.url = quality_url
 
-                console.log('Player','quality selected url', quality_url)
+                console.log('Player','quality selected')
             } 
         }
     }
 
     let launch = (withPreroll = true)=>{
+        if(!valid())return
         // Запоминаем текущий объект, чтобы потом можно было получить его в других методах
         work = data
 
         // Если есть реклама, то показываем её, затем запускаем плеер
         const begin = ()=>{
+            if(!valid())return
             listener.send('start', data)
-
-            console.log('Player','play url', data.url)
 
             Video.url(Torserver.toPlayUrl(data.url))
 
@@ -868,7 +882,8 @@ function play(data){
 
     if(launch_player && !data.launch_player) data.launch_player = launch_player
 
-    start(data, data.torrent_hash ? 'torrent' : '', launch)
+    start(data, data.torrent_hash ? 'torrent' : '', launch,valid)
+    if(window.CinemaNative)launch_player=''
 }
 
 function iptv(data){
@@ -1002,9 +1017,10 @@ function loading(status){
  * Уничтожить плеер
  */
 function destroy(keepPip){
+    if(window.CinemaNative){cinemaEpoch++;cinemaOwner=null}
     Timeline.destroy()
 
-    if(work.viewed) work.viewed(
+    if(work&&work.viewed) work.viewed(
         Storage.field('torrserver_tracktimecode') ? Math.round(Video.video().currentTime) : viewing.time
     )
 

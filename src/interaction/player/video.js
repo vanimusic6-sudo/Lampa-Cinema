@@ -894,6 +894,7 @@ function destroy(savemeta, keepPip){
 
     clearTimeout(click_timer)
 
+    if(!keepPip&&video&&typeof video.pause==='function')try{video.pause()}catch(e){}
     let hls_destroyed  = HlsStream.destroy()
     let dash_destroyed = DashStream.destroy()
 

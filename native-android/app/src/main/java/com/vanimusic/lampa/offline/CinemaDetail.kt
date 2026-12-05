@@ -115,7 +115,7 @@ import javax.net.ssl.HttpsURLConnection
     val download=s.actions.firstOrNull{it.kind=="download"}
     val prefs=LocalUiPrefs.current
     val remaining=s.actions.filter{it.id!=primary?.id&&it.id!=download?.id&&(prefs.reactions||it.kind!="reaction")}
-    val quick=remaining.filter{it.kind in setOf("bookmark","reaction","subscribe","more")}.distinctBy{it.kind}
+    val quick=remaining.filter{it.kind in setOf("bookmark","reaction","subscribe","more")}.distinctBy{it.kind}.take(4)
     val other=remaining.filter{a->quick.none{it.id==a.id}}
     val gutter=if(wide)40.dp else 20.dp
     val scroll=rememberLazyListState()
@@ -164,12 +164,12 @@ import javax.net.ssl.HttpsURLConnection
                         FocusTile(Modifier.weight(1f).height(48.dp).semantics{contentDescription=a.title},shape=RoundedCornerShape(15.dp),color=if(a.selected)Raised else Panel,onClick={act(a.id,false)},onLong={act(a.id,true)}){
                             Row(Modifier.fillMaxWidth().padding(vertical=10.dp,horizontal=6.dp),horizontalArrangement=Arrangement.Center,verticalAlignment=Alignment.CenterVertically){
                                 ActionGlyph(a,if(a.selected)Accent else Ivory,Modifier.size(23.dp))
-                                if(wide){Spacer(Modifier.width(8.dp));Text(a.title,fontSize=13.sp,color=Ivory,maxLines=1,overflow=TextOverflow.Ellipsis)}
+                                if(wide){Spacer(Modifier.width(6.dp));Text(a.title,Modifier.weight(1f,fill=false),fontSize=12.sp,color=Ivory,maxLines=1,overflow=TextOverflow.Ellipsis)}
                             }
                         }
                     }
                 }
-                if(other.isNotEmpty())ActionStrip(other,act,wide)
+                if(other.isNotEmpty())DetailActionGrid(other,act,wide,gutter)
                 if(s.description.isNotBlank())Column(Modifier.padding(horizontal=gutter).then(if(LocalCinemaTv.current)Modifier else Modifier.animateContentSize(tween(280,easing=FastOutSlowInEasing))),verticalArrangement=Arrangement.spacedBy(7.dp)){
                     Text("Описание",color=Ivory,fontSize=22.sp,fontWeight=FontWeight.SemiBold,letterSpacing=(-.4).sp)
                     Text(s.description,color=Quiet,fontSize=15.sp,lineHeight=23.sp,maxLines=if(expanded||wide)Int.MAX_VALUE else 4,overflow=TextOverflow.Ellipsis)
@@ -194,5 +194,17 @@ import javax.net.ssl.HttpsURLConnection
             AnimatedVisibility(collapsed,enter=fadeIn(),exit=fadeOut()){Text(s.title,color=Ivory,fontSize=18.sp,fontWeight=FontWeight.SemiBold,maxLines=1,overflow=TextOverflow.Ellipsis)}
         }
     }
+    }
+}
+
+@Composable private fun DetailActionGrid(actions:List<Action>,act:(String,Boolean)->Unit,wide:Boolean,gutter:androidx.compose.ui.unit.Dp){
+    Column(Modifier.fillMaxWidth().padding(horizontal=gutter,vertical=8.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
+        val count=if(wide)3 else 2
+        actions.chunked(count).forEach{group->
+            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                group.forEach{a->FocusTile(Modifier.weight(1f).height(58.dp),shape=RoundedCornerShape(12.dp),color=Panel,onClick={act(a.id,false)},onLong={act(a.id,true)}){Row(Modifier.fillMaxWidth().padding(horizontal=10.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){ActionGlyph(a,Quiet,Modifier.size(21.dp));Text(a.title,Modifier.weight(1f),fontSize=13.sp,color=Ivory,maxLines=2,overflow=TextOverflow.Ellipsis)}}}
+                repeat(count-group.size){Spacer(Modifier.weight(1f))}
+            }
+        }
     }
 }

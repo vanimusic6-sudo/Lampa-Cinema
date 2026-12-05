@@ -45,7 +45,7 @@ function Component(name, component_params = {}){
         }
 
         if(!Platform.is('apple') && !Platform.is('apple_tv') && !Platform.macOS()){
-            comp.find('.is--infuse').remove()
+            comp.find('.is--infuse,[data-name="infuse_launch_mode"]').remove()
         }
 
         if(!Platform.desktop() || Platform.macOS()){

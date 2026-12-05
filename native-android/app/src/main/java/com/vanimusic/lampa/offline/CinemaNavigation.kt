@@ -165,7 +165,7 @@ import javax.net.ssl.HttpsURLConnection
     var more by remember{mutableStateOf(false)}
     val focus=remember{FocusRequester()}
     val plugins=s.headerActions.filter{it.kind!="notification"}
-    val direct=if(wide)plugins.take(2) else if(plugins.size==1&&s.headerActions.none{it.kind=="notification"})plugins else emptyList()
+    val direct=if(wide)plugins.take(2) else emptyList()
     val overflow=plugins.filter{p->direct.none{it.id==p.id}}
     val interactive=LocalCinemaInteractive.current
     LaunchedEffect(s.route,wide,interactive){if(wide&&interactive)runCatching{focus.requestFocus()}}
@@ -178,6 +178,7 @@ import javax.net.ssl.HttpsURLConnection
                 Box(Modifier.fillMaxSize(),contentAlignment=Alignment.Center){Glyph("back")}
             }
         }
+        if(s.route in setOf("home","catalog","search"))FocusTile(Modifier.size(42.dp).semantics{contentDescription="Разделы"},shape=RoundedCornerShape(12.dp),color=Panel,onClick={cmd("menu","")}){Glyph("menu",Ivory)}
         Column(Modifier.weight(1f)){
             if(s.route=="home"){
                 Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(5.dp)){

@@ -278,3 +278,6 @@ test('online model uses data only, scoped revision checked actions, no stream UR
 
 
 test('film cancel is scoped to its original activity',()=>{const r=runtime({component:'full'});let canceled=0;r.window.__capsuleCinemaFilmState={activity:r.current,progress:30,cancel:()=>canceled++};assert.equal(r.api.command('cancel_online',''),true);r.current.component='main';assert.equal(r.api.command('cancel_online',''),false);assert.equal(canceled,1);});
+
+
+test('explicit native player close cannot navigate out of the activity while playing',()=>{const r=runtime({component:'full',controller:'content'});let closed=0,backs=0;r.Lampa.Player={opened:()=>true,close:()=>closed++};r.Lampa.Controller.back=()=>backs++;assert.equal(r.api.command('close_player',''),true);assert.equal(r.api.command('back',''),true);assert.equal(closed,2);assert.equal(backs,0);r.Lampa.Player.opened=()=>false;assert.equal(r.api.command('close_player',''),false);});

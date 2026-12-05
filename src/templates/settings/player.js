@@ -11,7 +11,7 @@ let html = `<div>
         <div class="settings-param__descr">#{settings_player_iptv_type_descr}</div>
     </div>
 
-    <div class="settings-param selector is--player" data-type="select" data-name="player_torrent">
+    <div class="settings-param selector is--player is--offline-player" data-type="select" data-name="player_torrent">
         <div class="settings-param__name">#{settings_player_torrent_type}</div>
         <div class="settings-param__value"></div>
         <div class="settings-param__descr">#{settings_player_torrent_type_descr}</div>
@@ -36,7 +36,7 @@ let html = `<div>
         <div class="settings-param__value"></div>
     </div>
     
-    <div class="settings-param selector is--android" data-type="button" data-name="reset_player" data-static="true">
+    <div class="settings-param selector is--android is--offline-player" data-type="button" data-name="reset_player" data-static="true">
         <div class="settings-param__name">#{settings_player_reset}</div>
         <div class="settings-param__value"></div>
         <div class="settings-param__descr">#{settings_player_reset_descr}</div>

@@ -203,7 +203,7 @@ internal fun optionSubtitle(a:Action):String{
             Box(Modifier.size(32.dp),contentAlignment=Alignment.Center){ActionGlyph(a,accent,Modifier.size(23.dp))}
             Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(3.dp)){
                 Text(a.title,color=Ivory,fontSize=if(wide)18.sp else 16.sp,fontWeight=FontWeight.Medium,lineHeight=21.sp)
-                val subtitle=a.description.ifBlank{a.value}
+                val subtitle=optionSubtitle(a)
                 if(subtitle.isNotBlank())Text(subtitle,color=Quiet,fontSize=12.sp,lineHeight=16.sp,maxLines=2,overflow=TextOverflow.Ellipsis)
             }
             Glyph("next",Quiet,Modifier.size(16.dp))
@@ -213,6 +213,10 @@ internal fun optionSubtitle(a:Action):String{
 @Composable internal fun OptionsPage(s:Screen,wide:Boolean,act:(String,Boolean)->Unit,cmd:(String,String)->Unit){
     val groups=remember(s.actions){s.actions.groupBy{optionGroup(it,false)}.toSortedMap()}
     val gutter=if(wide)36.dp else 18.dp
+    val advancedKeys=setOf("light_version","menu_always","background","background_type","black_style","glass_style","glass_opacity","mask","scroll_type","player_scale_method","player_hls_method","subtitles_ass_mode","subtitles_ass_fonts","subtitles_ass_readable","infuse_launch_mode","player_external_fullscreen","player_torrent_gst_warning")
+    val advanced=s.actions.filter{it.settingKey in advancedKeys}
+    val simple=s.actions.filterNot{it.kind=="heading"||it.settingKey in advancedKeys}
+    var expanded by rememberSaveable(s.scope){mutableStateOf(false)}
     LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(horizontal=gutter,vertical=12.dp),verticalArrangement=Arrangement.spacedBy(0.dp)){
         if(s.settingsRoot){
             val titles=listOf("Аккаунт","Интерфейс и воспроизведение","Источники","Прочее")
@@ -224,7 +228,11 @@ internal fun optionSubtitle(a:Action):String{
                 }
             }
         }else{
-            items(s.actions,key={it.id}){item->
+            if(s.route=="settings"&&advanced.isNotEmpty()){
+                items(simple,key={it.id}){item->OptionRow(item,act,false);HorizontalDivider(color=Hairline.copy(alpha=.30f))}
+                item(key="advanced-toggle"){FocusTile(Modifier.fillMaxWidth().padding(top=12.dp).heightIn(min=52.dp),shape=RoundedCornerShape(12.dp),color=Panel,onClick={expanded=!expanded}){Row(Modifier.fillMaxWidth().padding(14.dp),verticalAlignment=Alignment.CenterVertically){Glyph("settings",Accent);Spacer(Modifier.width(12.dp));Text(if(expanded)"Скрыть дополнительные" else "Дополнительные настройки",Modifier.weight(1f),fontWeight=FontWeight.Medium);Glyph("next",Quiet)}}}
+                if(expanded)items(advanced,key={it.id}){item->OptionRow(item,act,false)}
+            }else items(s.actions,key={it.id}){item->
                 if(item.kind=="heading")Text(item.title,Modifier.padding(top=20.dp,bottom=8.dp,start=12.dp),color=Quiet,fontSize=13.sp,fontWeight=FontWeight.Medium)
                 else OptionRow(item,act,s.route=="choice")
             }
@@ -243,10 +251,10 @@ internal fun optionSubtitle(a:Action):String{
             Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(4.dp)){
                 Text(a.title,color=Ivory,fontWeight=FontWeight.Medium,fontSize=16.sp,lineHeight=21.sp)
                 if(a.value.isNotBlank()&&a.kind!="switch")Text(a.value,color=Quiet,fontSize=13.sp,lineHeight=18.sp)
-                if(a.description.isNotBlank())Text(a.description,color=Quiet,fontSize=13.sp,lineHeight=18.sp)
+                if(a.description.isNotBlank())Text(a.description,color=Quiet,fontSize=12.sp,lineHeight=17.sp,maxLines=3,overflow=TextOverflow.Ellipsis)
             }
             if(a.kind=="switch"){
-                Switch(checked=a.selected,onCheckedChange=if(LocalCinemaTv.current)null else { _ -> act(a.id,false) },colors=SwitchDefaults.colors(checkedThumbColor=Ink,checkedTrackColor=Accent,uncheckedThumbColor=Quiet,uncheckedTrackColor=Raised,uncheckedBorderColor=Hairline))
+                Switch(checked=a.selected,onCheckedChange=null,colors=SwitchDefaults.colors(checkedThumbColor=Ink,checkedTrackColor=Accent,uncheckedThumbColor=Quiet,uncheckedTrackColor=Raised,uncheckedBorderColor=Hairline))
             } else if(choice||a.kind=="checkbox"){
                 Box(Modifier.size(22.dp).clip(RoundedCornerShape(if(a.kind=="checkbox")6.dp else 11.dp)).background(if(a.selected)Ivory else Raised).border(1.dp,if(a.selected)Ivory else Hairline,RoundedCornerShape(if(a.kind=="checkbox")6.dp else 11.dp)),contentAlignment=Alignment.Center){
                     if(a.selected)Canvas(Modifier.size(14.dp)){drawLine(Ink,Offset(size.width*.15f,size.height*.52f),Offset(size.width*.42f,size.height*.79f),2.dp.toPx(),cap=StrokeCap.Round);drawLine(Ink,Offset(size.width*.42f,size.height*.79f),Offset(size.width*.86f,size.height*.23f),2.dp.toPx(),cap=StrokeCap.Round)}
