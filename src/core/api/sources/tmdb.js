@@ -505,7 +505,7 @@ function main(params = {}, oncomplete, onerror){
     })
 
     function loadPart(partLoaded, partEmpty){
-        Api.partNext(parts_data, parts_limit, partLoaded, partEmpty)
+        Api.partNext(parts_data, parts_limit, partLoaded, partEmpty, !!window.CinemaNative)
     }
 
     loadPart.cancel=()=>Api.partCancel(parts_data)
@@ -677,7 +677,7 @@ function category(params = {}, oncomplete, onerror){
     Arrays.shuffleArrayFromIndex(parts_data, start_shuffle)
 
     function loadPart(partLoaded, partEmpty){
-        Api.partNext(parts_data, parts_limit, partLoaded, partEmpty)
+        Api.partNext(parts_data, parts_limit, partLoaded, partEmpty, !!window.CinemaNative)
     }
 
     loadPart(oncomplete, onerror)

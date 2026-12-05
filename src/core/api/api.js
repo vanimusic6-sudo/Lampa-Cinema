@@ -415,12 +415,12 @@ function partPersons(parts, parts_limit, type, shift = 0){
 const cinemaFeeds=new WeakMap()
 function nativePartNext(parts,limit,loaded,empty){
     let feed=cinemaFeeds.get(parts)
-    if(!feed){feed={ready:[],pending:0,waiter:null,scheduled:false,closed:false,timers:new Set(),retries:new WeakMap(),failed:new Set()};cinemaFeeds.set(parts,feed)}
+    if(!feed){feed={ready:[],pending:0,waiter:null,scheduled:false,closed:false,timers:new Set(),failures:0,failed:new Set()};cinemaFeeds.set(parts,feed)}
     if(feed.closed||feed.waiter)return
     const available=()=>parts.filter(p=>typeof p==='function'&&!p.part_taken || p&&typeof p==='object'&&!p.part_loaded&&Array.isArray(p.results))
-    if(!feed.pending&&!feed.ready.length&&!available().length&&feed.failed.size){
-        for(const piece of feed.failed){feed.retries.delete(piece);piece.part_taken=false;parts.push(piece)}
-        feed.failed.clear()
+    if(!feed.pending&&feed.failed.size&&(feed.failures>=3||(!feed.ready.length&&!available().length))){
+        for(const piece of feed.failed){piece.part_taken=false;parts.push(piece)}
+        feed.failed.clear();feed.failures=0
     }
     feed.waiter={loaded,empty}
     const schedule=()=>{
@@ -433,8 +433,9 @@ function nativePartNext(parts,limit,loaded,empty){
         const waiter=feed.waiter
         if(feed.closed||!waiter)return
         if(feed.ready.length){feed.waiter=null;waiter.loaded([feed.ready.shift()]);return}
+        if(feed.failures>=3&&!feed.pending){feed.waiter=null;waiter.empty({end:false});return}
         const capacity=Math.max(1,Math.min(Number(limit)||1,3))
-        const pieces=available().slice(0,Math.max(0,capacity-feed.pending))
+        const pieces=feed.failures>=3?[]:available().slice(0,Math.max(0,capacity-feed.pending))
         if(!pieces.length){
             if(feed.pending)return
             feed.waiter=null;waiter.empty({end:feed.failed.size===0});return
@@ -450,11 +451,9 @@ function nativePartNext(parts,limit,loaded,empty){
                 const index=parts.indexOf(piece)
                 if(index>=0)parts[index]={part_loaded:true,row_name:piece.row_name}
                 if(row&&Array.isArray(row.results)&&row.results.length){
-                    feed.ready.push(piece.row_name?{...row,row_name:piece.row_name}:row)
+                    feed.failures=0;feed.ready.push(piece.row_name?{...row,row_name:piece.row_name}:row)
                 }else if(row&&row.cinemaFailure&&typeof piece==='function'){
-                    const attempt=feed.retries.get(piece)||0
-                    if(attempt<1){feed.retries.set(piece,attempt+1);piece.part_taken=false;parts.push(piece)}
-                    else feed.failed.add(piece)
+                    feed.failures++;feed.failed.add(piece)
                 }
                 feed.pending--;schedule()
             }
@@ -471,8 +470,8 @@ function partCancel(parts){
     feed.timers.forEach(clearTimeout);feed.timers.clear();feed.failed.clear()
     cinemaFeeds.delete(parts)
 }
-function partNext(parts, parts_limit, partLoaded, partEmpty){
-    if(window.CinemaNative)return nativePartNext(parts,parts_limit,partLoaded,partEmpty)
+function partNext(parts, parts_limit, partLoaded, partEmpty, nativeFeed=false){
+    if(nativeFeed)return nativePartNext(parts,parts_limit,partLoaded,partEmpty)
     let pieces = parts.filter(p=>typeof p == 'function').slice(0,0 + parts_limit)
 
     if(pieces.length){

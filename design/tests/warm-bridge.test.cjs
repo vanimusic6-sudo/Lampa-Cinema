@@ -236,3 +236,13 @@ test('sidebar close uses the original menu rather than popping the activity',()=
  const r=runtime({controller:'menu'});let closed=0;r.Lampa.Menu={close:()=>closed++};
  assert.equal(r.api.command('menuclose',''),true);assert.equal(closed,1);
 });
+
+
+test('native preferences reflect live Lampa storage values',()=>{
+ const r=runtime({component:'main'});const values={animation:true,advanced_animation:false,interface_size:'bigger',card_interfice_poster:true,card_interfice_cover:false,card_interfice_reactions:true,poster_size:'w500'};
+ r.Lampa.Storage={field:name=>values[name]};
+ const film={...r.sibling,card_data:{id:7,title:'Movie',poster_path:'/test.jpg'}};
+ r.root.querySelectorAll=s=>s==='.card.selector,.full-person,.full-episode'?[film]:[];
+ let frame=r.api.snapshot();assert.equal(frame.ui.animation,true);assert.equal(frame.ui.cover,false);assert.equal(frame.ui.size,'bigger');assert.equal(frame.rows[0].cards[0].poster,'https://image.tmdb.org/t/p/w500/test.jpg');
+ values.animation=false;values.poster_size='w200';frame=r.api.snapshot();assert.equal(frame.ui.animation,false);assert.equal(frame.rows[0].cards[0].poster,'https://image.tmdb.org/t/p/w200/test.jpg');
+});

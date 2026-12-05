@@ -16,7 +16,7 @@ export default function cinemaFeed(providers, params, onRows, onError){
             done=true;state.busy=false
             if(error){
                 if(error.end===true)state.ended=true
-                else if(++state.failures>=2)state.paused=true
+                else {state.failures++;state.paused=true}
             }else{
                 state.failures=0
                 if(Array.isArray(rows))for(const row of rows){
@@ -49,7 +49,7 @@ export default function cinemaFeed(providers, params, onRows, onError){
     function next(ok,fail){
         if(closed)return fail({end:true})
         if(waiter)return
-        for(const state of states)if(state.paused){state.paused=false;state.failures=0}
+        if(!ready.length&&states.every(s=>s.ended||s.paused))for(const state of states)if(state.paused){state.paused=false;state.failures=0}
         waiter={ok,fail};schedule()
     }
     next.cancel=()=>{

@@ -66,3 +66,21 @@ test('named rows and static plugin rows are preserved',()=>{
  const piece=cb=>cb({results:[{id:1}]});piece.row_name='original';const parts=[piece,{row_name:'plugin',results:[{id:2}]}];const rows=[];const drain=()=>{for(const [id,t] of [...timers])if(t.ms===0){timers.delete(id);t.fn()}};
  next(parts,3,r=>rows.push(...r),()=>{});drain();next(parts,3,r=>rows.push(...r),()=>{});drain();assert.deepEqual(rows.map(r=>r.row_name),['original','plugin']);assert.equal(parts.every(p=>p.part_loaded),true)
 })
+
+
+test('a failing provider does not restart while another continues',async()=>{
+ let attempts=0,page=0,next;
+ const broken={name:'cub',main:(_,ok,fail)=>{attempts++;fail({end:false});return(_,fail)=>{attempts++;fail({end:false})}}};
+ const healthy={name:'tmdb',main:(_,ok)=>{ok([row('tmdb',1,++page)]);return(ok,fail)=>page<4?ok([row('tmdb',1,++page)]):fail({end:true})}};
+ const first=await new Promise((ok,fail)=>{next=feed([broken,healthy],{},ok,fail)});
+ try{assert.equal(first[0].source,'tmdb');for(let i=0;i<3;i++)assert.equal((await nextResult(next)).rows[0].source,'tmdb');assert.equal(attempts,1);assert.equal((await nextResult(next)).error.end,false);assert.equal((await nextResult(next)).error.end,false);assert.equal(attempts,2)}finally{next.cancel()}
+});
+
+test('three failed row requests stop a provider instead of scanning the whole catalogue',()=>{
+ const api=readFileSync('src/core/api/api.js','utf8');const code=api.slice(api.indexOf('const cinemaFeeds='),api.indexOf('function partNext('));const timers=new Map();let id=0;
+ const next=new Function('setTimeout','clearTimeout',code+';return nativePartNext')((fn,ms)=>{timers.set(++id,{fn,ms});return id},i=>timers.delete(i));
+ const callbacks=[],parts=Array.from({length:30},()=>cb=>callbacks.push(cb));let error;
+ next(parts,3,()=>assert.fail('unexpected row'),e=>error=e);assert.equal(callbacks.length,3);callbacks.forEach(cb=>cb({cinemaFailure:true}));
+ for(const [id,t] of [...timers])if(t.ms===0){timers.delete(id);t.fn()}
+ assert.equal(callbacks.length,3);assert.deepEqual(error,{end:false});assert.equal(timers.size,0);
+});

@@ -92,10 +92,10 @@ function svgPicture(svg){
 }
 function elementArt(el){
  if(!el)return '';
- var img=q(el,'.surs-tile__icon img,.card__svg-icon img,.settings-folder__icon img,.menu__icon img,.extensions__item-icon img,img');
+ var img=q(el,'.surs-tile__icon img,.card__svg-icon img,.settings-folder__icon img,.menu__ico img,.menu__icon img,.extensions__item-icon img,img');
  var src=img&&typeof img.getAttribute==='function'&&(img.getAttribute('src')||img.currentSrc);
  if(src){var p=picture(src,false);if(p)return p;}
- return svgPicture(q(el,'.surs-tile__icon svg,.settings-folder__icon svg,.menu__icon svg,svg'));
+ return svgPicture(q(el,'.surs-tile__icon svg,.settings-folder__icon svg,.menu__ico svg,.menu__icon svg,svg'));
 }
 function picture(path,wide){
  if(typeof path!=='string')return '';
@@ -106,10 +106,11 @@ function picture(path,wide){
  if(absolute&&/\/w300\//.test(path))return 'https://image.tmdb.org/t/p/w300/'+absolute[1];
  if(absolute)path='/'+absolute[1];
  if(/^\/+[A-Za-z0-9_-]+\.(jpg|jpeg|png|webp)$/i.test(path))path='/'+path.replace(/^\/+/, '');
- return /^\/[A-Za-z0-9_-]+\.(jpg|jpeg|png|webp)$/i.test(path)?'https://image.tmdb.org/t/p/'+(wide?'w780':'w342')+path:externalPicture(path);
+ var size='w342';try{var preferred=String(Lampa.Storage.field('poster_size'));if(['w200','w300','w500'].includes(preferred))size=preferred;}catch(e){}
+ return /^\/[A-Za-z0-9_-]+\.(jpg|jpeg|png|webp)$/i.test(path)?'https://image.tmdb.org/t/p/'+(wide?'w780':size)+path:externalPicture(path);
 }
 function artStart(canonical){
- var match=typeof canonical==='string'&&canonical.match(/^https:\/\/image\.tmdb\.org\/t\/p\/(w300|w342|w780)(\/[A-Za-z0-9_-]+\.(?:jpg|jpeg|png|webp))$/i);
+ var match=typeof canonical==='string'&&canonical.match(/^https:\/\/image\.tmdb\.org\/t\/p\/(w200|w300|w342|w500|w780)(\/[A-Za-z0-9_-]+\.(?:jpg|jpeg|png|webp))$/i);
  if(artJobs.size>=8)return null;
  var url;
  if(typeof canonical==='string'&&/^webart:[0-9]{1,14}$/.test(canonical))url=artUrls.get(canonical.slice(7));
@@ -163,6 +164,7 @@ function action(el,c){
  }
  var kind=el.getAttribute('data-type')||el.getAttribute('data-component')||el.getAttribute('data-action')||'';
  var settingName=el.getAttribute('data-name')||'', toggle=null;
+ var settingRow=el.matches('.settings-param,.settings-folder'), menuRow=el.matches('.menu__item');
  if(kind==='toggle'&&settingName){
   try{var current=Lampa.Storage.field(settingName),options=Lampa.Params.values[settingName];if(options&&Object.keys(options).sort().join(',')==='false,true'){toggle=String(current)==='true';kind='switch';}}catch(e){}
  }
@@ -170,6 +172,7 @@ function action(el,c){
  // Native projection must not display stored passwords, tokens or API keys.
  if(kind==='input'||/password|token|secret|key/i.test(settingName))value=value?'••••••':'';
 
+ if(!settingRow&&!menuRow){
  if(el.classList.contains('cinema-notifications'))kind='notification';
  else if(el.classList.contains('view--torrent'))kind='torrent';
  else if(el.classList.contains('button--play'))kind='play';
@@ -184,6 +187,7 @@ function action(el,c){
  if(el.classList.contains('surs-sortbar__btn'))kind='sort';
  if(el.classList.contains('search-history-key'))kind='history';
  if(el.classList.contains('selectbox-item--checkbox'))kind='checkbox';
+ }
  return {id:remember(el,c),title:title.slice(0,300),value:value,description:label(el,'.settings-param__descr,.settings-param__description,.selectbox-item__subtitle',400),kind:kind,icon:elementArt(el),selected:toggle!==null?toggle:el.classList.contains('active')||el.classList.contains('selected')||el.classList.contains('picked')||el.classList.contains('selectbox-item--checked')};
 }
 function card(el,c){
@@ -443,6 +447,8 @@ function snapshot(){
  var result;
  try{result=snapshotCore();}catch(e){targets.clear();result={ready:!!window.show_app,route:'error',notice:'Не удалось обновить экран'};}
  var root=result.surface||null;
+ // Read the actual Lampa settings, never mirror preference writes in native state.
+ try{var field=function(n){return Lampa.Storage.field(n);};var enabled=function(n){return String(field(n))==='true';};var size=String(field('interface_size'));result.ui={animation:enabled('animation'),advanced:enabled('advanced_animation'),size:['small','normal','bigger'].includes(size)?size:'normal',poster:enabled('card_interfice_poster'),cover:enabled('card_interfice_cover'),reactions:enabled('card_interfice_reactions')};}catch(e){}
  delete result.surface;
  // The app has one native shell. Only a concrete active HTML subtree may be displayed.
  if(result.route==='surface'&&!root)result.route='pending';
@@ -491,7 +497,6 @@ function command(name,value){
   Lampa.Menu.close();if(name==='menuclose')return true;
   var entry=q(document,'.head .open--settings');if(entry){Lampa.Utils.trigger(entry,'hover:enter');return true;}return false;
  }
- if(name==='settings_html'&&(c.ctl==='settings'||c.ctl==='settings_component')){var root=q(document,'.settings__body');if(!root)return false;requestHtml(root);return true;}
  if(name==='back'){if(headerWidget){headerWidget=null;return true;}Lampa.Controller.back();return true;}
  var v=playerVideo(c);
  if(v){
