@@ -202,3 +202,24 @@ test('native refresh keeps the existing activity instead of reloading WebView',(
  const r=runtime({component:'main'});let calls=0;r.current.activity.refresh=()=>calls++;
  assert.equal(r.api.command('refresh',''),true);assert.equal(calls,1);
 });
+
+test('SURS sorted category exposes original sorting controls and native pagination',()=>{
+ const r=runtime({component:'surs_sorted'});
+ const button={...r.sibling,textContent:'Новые'};
+ r.root.querySelectorAll=s=>s==='.selector:not(.card):not(.items-line__more):not(.more)'?[button]:[];
+ r.current.activity.component={cinemaPage:()=>({more:true,loading:false})};
+ const view=r.api.snapshot();assert.equal(view.route,'catalog');assert.equal(view.actions[0].title,'Новые');assert.equal(view.canLoadMore,true);
+});
+test('SURS custom logo uses the original image and landscape shape',()=>{
+ const r=runtime({component:'main'});
+ const film={...r.sibling,card_data:{source:'custom',title:'Studio'},querySelector:s=>s.includes('.surs-tile__icon img')?{getAttribute:n=>n==='src'?'https://image.tmdb.org/t/p/w300/logo.png':null}:null};
+ film.classList.add('surs-tile');r.root.querySelectorAll=s=>s==='.card.selector,.full-person,.full-episode'?[film]:[];
+ const view=r.api.snapshot();assert.equal(view.rows[0].cards[0].shape,'logo');assert.equal(view.rows[0].cards[0].poster,'https://image.tmdb.org/t/p/w300/logo.png');
+});
+
+test('plugin settings action uses its original image rather than a generic gear',()=>{
+ const r=runtime({component:'main'});
+ const button={...r.sibling,textContent:'Studio',querySelector:s=>s.includes('.settings-folder__icon img')?{getAttribute:n=>n==='src'?'https://image.tmdb.org/t/p/w300/studio.png':null}:null};
+ r.root.querySelectorAll=s=>s==='.selector:not(.card):not(.items-line__more):not(.more)'?[button]:[];
+ assert.equal(r.api.snapshot().actions[0].icon,'https://image.tmdb.org/t/p/w300/studio.png');
+});

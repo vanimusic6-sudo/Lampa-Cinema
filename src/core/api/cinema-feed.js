@@ -91,7 +91,7 @@ export default function cinemaFeed(providers, params, onRows, onError){
         if(closed||!waiter)return
         if(ready.length){
             const w=waiter;waiter=null
-            w.ok(ready.splice(0,4));return
+            w.ok(ready.splice(0,1));return
         }
         // The two providers run independently. One slow provider never blocks the other.
         let count=states.filter(s=>s.busy).length+[...tracks.values()].filter(t=>t.busy).length

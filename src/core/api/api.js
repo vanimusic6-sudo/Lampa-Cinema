@@ -406,16 +406,17 @@ function partPersons(parts, parts_limit, type, shift = 0){
  * @return {void}
  */
 // Native feed batches do not wait recursively for an arbitrary minimum number of rows.
+// Rolling, demand-driven queue. In particular, plugins treat partEmpty as real exhaustion.
 const cinemaFeeds=new WeakMap()
 function nativePartNext(parts,limit,loaded,empty){
     let feed=cinemaFeeds.get(parts)
     if(!feed){feed={ready:[],pending:0,waiter:null,scheduled:false,retries:new WeakMap(),failed:new Set()};cinemaFeeds.set(parts,feed)}
-    if(feed.waiter)return empty({end:false})
+    if(feed.waiter)return
     if(!feed.pending&&!feed.ready.length&&!parts.some(p=>typeof p==='function')&&feed.failed.size){
         for(const piece of feed.failed){feed.retries.delete(piece);parts.push(piece)}
         feed.failed.clear()
     }
-    feed.waiter={loaded,empty,rounds:0}
+    feed.waiter={loaded,empty}
     const schedule=()=>{
         if(feed.scheduled)return
         feed.scheduled=true
@@ -425,16 +426,18 @@ function nativePartNext(parts,limit,loaded,empty){
         const waiter=feed.waiter
         if(!waiter)return
         if(feed.ready.length){
-            const rows=feed.ready.splice(0,Math.max(1,limit))
-            feed.waiter=null;waiter.loaded(rows);return
+            // Publish each completed row, not a packet of unrelated rows.
+            const row=feed.ready.shift()
+            feed.waiter=null;waiter.loaded([row]);return
         }
-        if(feed.pending)return
-        const pieces=parts.filter(p=>typeof p==='function').slice(0,Math.max(1,Math.min(limit,4)))
-        if(!pieces.length){feed.waiter=null;waiter.empty({end:feed.failed.size===0});return}
-        if(waiter.rounds>=2){feed.waiter=null;waiter.empty({end:false});return}
-        waiter.rounds++
+        const capacity=Math.max(1,Math.min(Number(limit)||1,4))
+        const pieces=parts.filter(p=>typeof p==='function').slice(0,Math.max(0,capacity-feed.pending))
+        if(!pieces.length){
+            if(feed.pending)return
+            feed.waiter=null;waiter.empty({end:feed.failed.size===0});return
+        }
         pieces.forEach(p=>{const index=parts.indexOf(p);if(index>=0)parts[index]=false})
-        feed.pending=pieces.length
+        feed.pending+=pieces.length
         pieces.forEach(piece=>{
             let called=false,timer
             const finish=row=>{

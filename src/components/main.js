@@ -31,14 +31,14 @@ function component(object){
             if(Offline.active()) window.addEventListener('online', reconnect)
 
             this.html.classList.add('cinema-home')
-            let nextCall = Api.main(object, rows => this.build(featureRows(rows)), status=>{this.cinemaEnded=!!(status&&status.end);this.cinemaPageError=!this.cinemaEnded;this.empty(status)})
+            let nextCall = Api.main(object, rows => this.build(window.CinemaNative?rows:featureRows(rows)), status=>{this.cinemaEnded=!!(status&&status.end);this.cinemaPageError=!this.cinemaEnded;this.empty(status)})
 
             if(typeof nextCall == 'function') next = nextCall
             else this.cinemaEnded=true
         },
         onNext: function(resolve, reject){
             if(next){
-                next(resolve.bind(this), reject.bind(this))
+                next(resolve.bind(this), status=>reject.call(this,status===undefined?{end:true}:status))
             }
             else reject.call(this)
         },

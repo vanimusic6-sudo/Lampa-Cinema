@@ -114,8 +114,6 @@ class CinemaActivity : MainActivity() {
     private var inFlight = false
     private var busy = false
     private var generation = 0L
-    private var pendingScope = ""
-    private var pendingCount = 0
     private var loadingSince = 0L
     private var forceFrame = true
     private var queryPending: Pair<String,String>? = null
@@ -151,7 +149,7 @@ class CinemaActivity : MainActivity() {
                         if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) poll()
                         val elapsed = android.os.SystemClock.elapsedRealtime() - start
                         if ((screen.ready && elapsed > 950L) || elapsed > 10000L) starting = false
-                        delay(if (starting) 150L else if(screen.route=="player"||screen.loading) 350L else if(screen.route=="home"||screen.route=="catalog") 1000L else 650L)
+                        delay(if(starting||screen.route=="pending")150L else if(screen.route=="player"||screen.loading)240L else if(screen.route=="home"||screen.route=="catalog")400L else 400L)
                     }
                 }
                 val local = !starting && screen.route == "surface"
@@ -221,24 +219,18 @@ class CinemaActivity : MainActivity() {
                     }
                     val next=withContext(Dispatchers.Default){runCatching{parseScreen(raw)}.getOrNull()}
                     if(stamp!=generation||view!==web||!trustedOrigin()||isFinishing){forceFrame=true;return@launch}
-                    if(next==null){screen=Screen(ready=screen.ready,route="error",notice="Не удалось прочитать данные экрана");return@launch}
+                    if(next==null){if(!screen.ready)screen=Screen(route="error",notice="Не удалось прочитать данные экрана");return@launch}
                     lastGoodFrame=android.os.SystemClock.elapsedRealtime()
                     if(next.route=="pending"&&screen.ready&&screen.route!="pending"){
                         val now=android.os.SystemClock.elapsedRealtime()
                         if(loadingSince==0L)loadingSince=now
-                        if(now-loadingSince<900L){forceFrame=true;return@launch}
+                        if(!next.detailPending&&now-loadingSince<120L){forceFrame=true;return@launch}
                     }else loadingSince=0L
-                    val transition=next.route!=screen.route||next.scope!=screen.scope
-                    if(transition&&screen.ready&&next.route=="surface"){
-                        val candidate=next.route+":"+next.scope
-                        if(pendingScope!=candidate){pendingScope=candidate;pendingCount=1;forceFrame=true;return@launch}
-                        if(++pendingCount<2){forceFrame=true;return@launch}
-                    }
-                    pendingScope="";pendingCount=0
+                    // The bridge already scopes HTML to the active controller. Do not wait for a duplicate frame.
                     if(screen!=next)screen=next
                 }finally{
                     inFlight=false
-                    if(!busy)flushQuery()
+                    if(!busy){flushQuery();if(stamp!=generation&&view===web)poll()}
                 }
             }
         }
@@ -277,7 +269,7 @@ class CinemaActivity : MainActivity() {
             val view=web?:return
             if(!trustedOrigin()||busy||pageInFlight)return
             pageInFlight=true
-            view.evaluateJavascript("window.CinemaNative && window.CinemaNative.command(\"nextpage\",\"\")"){pageInFlight=false;if(view===web){forceFrame=true;poll()}}
+            view.evaluateJavascript("window.CinemaNative && window.CinemaNative.command(\"nextpage\",\"\")"){accepted->pageInFlight=false;if(view===web&&accepted=="true")poll()}
             return
         }
         if(name=="query"&&busy){queryPending=screen.scope to value;return}
@@ -330,17 +322,17 @@ private val Hairline = Color(0xff453b31)
 // Device capabilities, not orientation, select the motion profile.
 private val LocalCinemaTv=staticCompositionLocalOf{false}
 
-private data class Action(val id:String,val title:String,val value:String,val description:String,val kind:String,val selected:Boolean)
+private data class Action(val id:String,val title:String,val value:String,val description:String,val kind:String,val selected:Boolean,val icon:String="")
 private data class Film(val id:String,val title:String,val meta:String,val poster:String,val backdrop:String,val description:String,val rating:String,val shape:String="poster",val disabled:Boolean=false)
 private data class Rail(val id:String,val title:String,val cards:List<Film>,val actions:List<Action>,val media:String="")
 private data class Screen(
     val ready:Boolean=false,val route:String="pending",val title:String="Lampa",
     val rows:List<Rail> = emptyList(),val actions:List<Action> = emptyList(),
     val description:String="",val poster:String="",val backdrop:String="",val meta:String="",val notice:String="",
-    val position:Double=0.0,val duration:Double=0.0,val paused:Boolean=true,val scope:String="",val query:String="",val headerActions:List<Action> = emptyList(),val canLoadMore:Boolean=false,val secret:Boolean=false,val loading:Boolean=false,val pageError:Boolean=false,val extraActions:List<Action> = emptyList(),val rating:String="",val tagline:String="",val settingsRoot:Boolean=false,val offline:Boolean=false,val pageRevision:Int=0,val customStore:Boolean=false,val widget:Boolean=false
+    val position:Double=0.0,val duration:Double=0.0,val paused:Boolean=true,val scope:String="",val query:String="",val headerActions:List<Action> = emptyList(),val canLoadMore:Boolean=false,val secret:Boolean=false,val loading:Boolean=false,val pageError:Boolean=false,val extraActions:List<Action> = emptyList(),val rating:String="",val tagline:String="",val settingsRoot:Boolean=false,val offline:Boolean=false,val pageRevision:Int=0,val customStore:Boolean=false,val widget:Boolean=false,val detailPending:Boolean=false
 )
 private val token = Regex("[0-9]{1,14}")
-private val artRule = Regex("https://image\\.tmdb\\.org/t/p/w(342|780)/[A-Za-z0-9_-]+\\.(jpg|jpeg|png|webp)", RegexOption.IGNORE_CASE)
+private val artRule = Regex("https://image\\.tmdb\\.org/t/p/w(300|342|780)/[A-Za-z0-9_-]+\\.(jpg|jpeg|png|webp)", RegexOption.IGNORE_CASE)
 private val cubArtRule=Regex("https://(?:(?:img|image|images|cdn|tmdb)\\.)?(?:cub\\.best|cub\\.black|durex\\.monster|cubnotrip\\.top)/[A-Za-z0-9_./-]+\\.(jpg|jpeg|png|webp)",RegexOption.IGNORE_CASE)
 private val webArtRule=Regex("webart:[0-9]{1,14}")
 private fun directArt(value:String)=artRule.matches(value)||(cubArtRule.matches(value)&&!value.contains(".."))
@@ -348,7 +340,7 @@ private fun art(value:String) = value.takeIf { directArt(it)||webArtRule.matches
 private fun JSONArray?.objects(max:Int):List<JSONObject> = if(this==null) emptyList() else (0 until minOf(length(),max)).mapNotNull { optJSONObject(it) }
 private fun parseActions(a:JSONArray?) = a.objects(500).mapNotNull {
     val id=it.optString("id")
-    if(!token.matches(id)) null else Action(id,it.optString("title").take(300),it.optString("value").take(300),it.optString("description").take(400),it.optString("kind").take(64),it.optBoolean("selected"))
+    if(!token.matches(id)) null else Action(id,it.optString("title").take(300),it.optString("value").take(300),it.optString("description").take(400),it.optString("kind").take(64),it.optBoolean("selected"),art(it.optString("icon")))
 }.distinctBy { it.id }
 private fun parseScreen(raw:String?):Screen {
     require(!raw.isNullOrBlank() && raw != "null" && raw.length <= 8_000_000) { "Invalid snapshot" }
@@ -363,7 +355,7 @@ private fun parseScreen(raw:String?):Screen {
             }.distinctBy { it.id },parseActions(r.optJSONArray("actions")),r.optString("media").take(20))
     }.distinctBy { it.id }
     return Screen(o.optBoolean("ready"),route,o.optString("title").take(400),rows,parseActions(o.optJSONArray("actions")),
-        o.optString("description").take(4000),art(o.optString("poster")),art(o.optString("backdrop")),o.optString("meta").take(300),o.optString("notice").take(300),o.optDouble("position",0.0).takeIf{it.isFinite()}?:0.0,o.optDouble("duration",0.0).takeIf{it.isFinite()}?:0.0,o.optBoolean("paused",true),o.optString("scope").take(128),o.optString("query").take(if(route=="input")4096 else 256),parseActions(o.optJSONArray("headerActions")),o.optBoolean("canLoadMore"),o.optBoolean("secret"),o.optBoolean("loading"),o.optBoolean("pageError"),parseActions(o.optJSONArray("extraActions")),o.optString("rating").take(8),o.optString("tagline").take(250),o.optBoolean("settingsRoot"),o.optBoolean("offline"),o.optInt("pageRevision"),o.optBoolean("customStore"),o.optBoolean("widget"))
+        o.optString("description").take(4000),art(o.optString("poster")),art(o.optString("backdrop")),o.optString("meta").take(300),o.optString("notice").take(300),o.optDouble("position",0.0).takeIf{it.isFinite()}?:0.0,o.optDouble("duration",0.0).takeIf{it.isFinite()}?:0.0,o.optBoolean("paused",true),o.optString("scope").take(128),o.optString("query").take(if(route=="input")4096 else 256),parseActions(o.optJSONArray("headerActions")),o.optBoolean("canLoadMore"),o.optBoolean("secret"),o.optBoolean("loading"),o.optBoolean("pageError"),parseActions(o.optJSONArray("extraActions")),o.optString("rating").take(8),o.optString("tagline").take(250),o.optBoolean("settingsRoot"),o.optBoolean("offline"),o.optInt("pageRevision"),o.optBoolean("customStore"),o.optBoolean("widget"),o.optBoolean("detailPending"))
 }
 
 private object Artwork {
@@ -415,13 +407,14 @@ private object Artwork {
     }
 }
 
-@Composable private fun Art(url:String,modifier:Modifier=Modifier,scale:ContentScale=ContentScale.Crop){
+@Composable private fun Art(url:String,modifier:Modifier=Modifier,scale:ContentScale=ContentScale.Crop,transparent:Boolean=false,placeholder:@Composable ()->Unit={}){
     var bitmap by remember(url) { mutableStateOf<Bitmap?>(null) }
     LaunchedEffect(url) { if(url.isNotBlank()){for(attempt in 0..2){bitmap=Artwork.load(url);if(bitmap!=null)break;if(attempt<2)delay(if(attempt==0)13000L else 20000L)}} }
     val tv=LocalCinemaTv.current
-    val artAlpha by animateFloatAsState(if(bitmap==null)0f else 1f,tween(if(tv)100 else 260),label="artReveal")
-    Box(modifier.background(Brush.linearGradient(listOf(Raised,Panel,Ink)))){
-        bitmap?.let { Image(it.asImageBitmap(),null,Modifier.fillMaxSize().then(if(tv)Modifier else Modifier.graphicsLayer{scaleX=1.025f-.025f*artAlpha;scaleY=scaleX}),contentScale=scale,alpha=artAlpha) }
+    val artAlpha by animateFloatAsState(if(bitmap==null)0f else 1f,tween(if(tv)80 else 150),label="artReveal")
+    Box(if(transparent)modifier else modifier.background(Raised),contentAlignment=Alignment.Center){
+        if(bitmap==null)placeholder()
+        bitmap?.let { Image(it.asImageBitmap(),null,Modifier.fillMaxSize().then(if(tv||transparent)Modifier else Modifier.graphicsLayer{scaleX=1.012f-.012f*artAlpha;scaleY=scaleX}),contentScale=scale,alpha=artAlpha) }
     }
 }
 
@@ -450,6 +443,9 @@ private fun actionIcon(a:Action):String{
     val value=(a.kind+" "+a.title).lowercase()
     return when{
         a.kind in setOf("play","online")->"play"
+        a.kind in setOf("extension_installed","extension_store","extension_add")->"plugin"
+        a.kind=="sort"->"sort"
+        a.kind=="notification"->"subscribe"
         a.kind in setOf("plugin_header","plugin_widget")->"plugin"
         a.kind in setOf("bookmark","download","trailer","more","reaction","subscribe")->a.kind
         value.contains("sync")||value.contains("синхрон")->"sync"
@@ -470,9 +466,19 @@ private fun actionIcon(a:Action):String{
         value.contains("history")||value.contains("истори")->"history"
         value.contains("download")||value.contains("скач")||value.contains("загруз")->"download"
         value.contains("main")||value.contains("главн")->"home"
+        value.contains("movie")||value.contains("фильм")||value.contains("кино")->"movie"
+        value.contains("series")||value.contains("сериал")||value.contains("tv")->"channels"
+        value.contains("anime")||value.contains("аниме")->"movie"
+        value.contains("genre")||value.contains("жанр")->"collection"
+        value.contains("setting")||value.contains("настрой")->"settings"
         value.contains("tmdb")||value.contains("cub")||value.contains("источник")->"collection"
-        else->"settings"
+        else->"collection"
     }
+}
+
+@Composable private fun ActionGlyph(a:Action,tint:Color,modifier:Modifier=Modifier.size(23.dp)){
+    if(a.icon.isNotBlank())Art(a.icon,modifier,ContentScale.Fit,true){Glyph(actionIcon(a),tint,Modifier.fillMaxSize())}
+    else Glyph(actionIcon(a),tint,modifier)
 }
 
 @Composable private fun Glyph(name:String,tint:Color=Ivory,modifier:Modifier=Modifier.size(23.dp)){
@@ -481,6 +487,8 @@ private fun actionIcon(a:Action):String{
             fun line(x:Float,y:Float,a:Float,b:Float)=drawLine(tint,Offset(x,y),Offset(a,b),2f,cap=StrokeCap.Round)
             val stroke=Stroke(1.9f,cap=StrokeCap.Round)
             when(name){
+                "movie"->{drawPath(Path().apply{moveTo(3f,8f);lineTo(21f,8f);lineTo(21f,20f);lineTo(3f,20f);close()},tint,style=stroke);line(3f,8f,20f,3f);line(7f,7f,10f,3f);line(14f,5f,17f,1f)}
+                "sort"->{line(4f,6f,20f,6f);line(4f,12f,15f,12f);line(4f,18f,10f,18f)}
                 "home" -> {drawPath(Path().apply{moveTo(3f,10f);lineTo(12f,3f);lineTo(21f,10f);lineTo(21f,21f);lineTo(15f,21f);lineTo(15f,14f);lineTo(9f,14f);lineTo(9f,21f);lineTo(3f,21f);close()},tint,style=stroke)}
                 "search" -> {drawCircle(tint,7f,Offset(10f,10f),style=stroke);line(15f,15f,21f,21f)}
                 "settings" -> {drawCircle(tint,7.1f,Offset(12f,12f),style=stroke);drawCircle(tint,2.6f,Offset(12f,12f),style=stroke);for(i in 0..7){val a=i*Math.PI/4;val x=kotlin.math.cos(a).toFloat();val y=kotlin.math.sin(a).toFloat();line(12+7*x,12+7*y,12+10*x,12+10*y)}}
@@ -571,7 +579,14 @@ private fun actionIcon(a:Action):String{
     var slow by remember(s.scope){mutableStateOf(false)}
     LaunchedEffect(s.scope){delay(9000);slow=true}
     BoxWithConstraints(Modifier.fillMaxSize().background(Ink)){
-        LoadingSkeleton(maxWidth>=720.dp)
+        if(s.detailPending){
+            Column(Modifier.fillMaxWidth().padding(top=72.dp,start=20.dp,end=20.dp),verticalArrangement=Arrangement.spacedBy(16.dp)){
+                Box(Modifier.fillMaxWidth().height(if(maxWidth>=720.dp)260.dp else 330.dp).clip(RoundedCornerShape(14.dp)).background(Panel))
+                Box(Modifier.fillMaxWidth(.72f).height(24.dp).clip(RoundedCornerShape(6.dp)).background(Raised))
+                Box(Modifier.fillMaxWidth(.48f).height(14.dp).clip(RoundedCornerShape(5.dp)).background(Panel))
+                Row(Modifier.fillMaxWidth().padding(top=12.dp),horizontalArrangement=Arrangement.Center,verticalAlignment=Alignment.CenterVertically){CircularProgressIndicator(Modifier.size(23.dp),color=Accent,strokeWidth=2.dp);Spacer(Modifier.width(12.dp));Text("Открываем карточку",color=Quiet,fontSize=14.sp)}
+            }
+        }else LoadingSkeleton(maxWidth>=720.dp)
         FocusTile(Modifier.align(Alignment.TopStart).padding(16.dp).size(44.dp).semantics{contentDescription="Назад"},color=Panel,onClick={cmd("back","")}){Box(Modifier.fillMaxSize(),contentAlignment=Alignment.Center){Glyph("back")}}
         AnimatedVisibility(slow,modifier=Modifier.align(Alignment.BottomCenter).padding(24.dp),enter=fadeIn()){
             Surface(shape=RoundedCornerShape(20.dp),color=Raised){Column(Modifier.padding(18.dp),horizontalAlignment=Alignment.CenterHorizontally){Text(s.notice.ifBlank{"Подключаемся к источнику"},color=Ivory,fontSize=16.sp);TextButton(onClick={cmd("reload","")}){Text("Повторить",color=Accent)}}}
@@ -581,15 +596,15 @@ private fun actionIcon(a:Action):String{
 
 @Composable private fun ScreenEntrance(route:String,scope:String,content:@Composable ()->Unit){
     val tv=LocalCinemaTv.current
-    val progress=remember(route,scope){Animatable(if(tv).70f else 0f)}
+    val progress=remember(route,scope){Animatable(if(tv||route=="pending")1f else .88f)}
     val forward=route in setOf("detail","settings","extensions","choice","dialog","menu")
     LaunchedEffect(route,scope,tv){
-        progress.animateTo(1f,tween(if(tv)120 else if(forward)320 else 260,easing=FastOutSlowInEasing))
+        progress.animateTo(1f,tween(if(tv)90 else if(forward)210 else 180,easing=FastOutSlowInEasing))
     }
     Box(Modifier.fillMaxSize().graphicsLayer{
         val p=progress.value
         alpha=p
-        if(!tv){translationX=if(forward)(1f-p)*24.dp.toPx() else 0f;translationY=if(forward)0f else (1f-p)*12.dp.toPx();scaleX=.985f+.015f*p;scaleY=scaleX}
+        if(!tv){translationX=if(forward)(1f-p)*48.dp.toPx() else 0f;translationY=if(forward)0f else (1f-p)*32.dp.toPx();scaleX=.97f+.03f*p;scaleY=scaleX}
     }){content()}
 }
 
@@ -626,12 +641,12 @@ private fun actionIcon(a:Action):String{
                 Box(Modifier.weight(1f).fillMaxHeight()){
                     Catalogue(s,false,act,{cmd("nextpage","")},topInset=80.dp,bottomInset=118.dp,openMenu={cmd("menu","")},reload={cmd("refresh","")})
                     Box(Modifier.align(Alignment.TopCenter).fillMaxWidth()){
-                        Box(Modifier.fillMaxWidth().height(100.dp).background(Brush.verticalGradient(0f to Ink.copy(alpha=.96f),.25f to Ink.copy(alpha=.88f),.50f to Ink.copy(alpha=.56f),.75f to Ink.copy(alpha=.15f),1f to Color.Transparent)))
+                        Box(Modifier.fillMaxWidth().height(116.dp).drawBehind{drawRect(Brush.verticalGradient(0f to Ink,.28f to Ink.copy(alpha=.91f),.55f to Ink.copy(alpha=.48f),.80f to Ink.copy(alpha=.10f),1f to Color.Transparent))})
                         Header(s,false,cmd,act)
                     }
-                    Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(Brush.verticalGradient(0f to Color.Transparent,.28f to Ink.copy(alpha=.14f),.58f to Ink.copy(alpha=.59f),.82f to Ink.copy(alpha=.90f),1f to Ink)).padding(top=36.dp,bottom=8.dp,start=18.dp,end=18.dp)){
-                        val shape=RoundedCornerShape(25.dp)
-                        Row(Modifier.fillMaxWidth().clip(shape).background(Brush.verticalGradient(listOf(Raised.copy(alpha=.82f),Panel.copy(alpha=.92f),Ink.copy(alpha=.96f)))).border(1.dp,Ivory.copy(alpha=.09f),shape).padding(horizontal=5.dp,vertical=3.dp),horizontalArrangement=Arrangement.spacedBy(2.dp)){
+                    Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().drawBehind{drawRect(Brush.verticalGradient(0f to Color.Transparent,.30f to Ink.copy(alpha=.15f),.60f to Ink.copy(alpha=.70f),1f to Ink))}.padding(top=34.dp,bottom=5.dp,start=12.dp,end=12.dp)){
+                        val shape=RoundedCornerShape(20.dp)
+                        Row(Modifier.fillMaxWidth().clip(shape).background(Ink.copy(alpha=.78f)).border(1.dp,Ivory.copy(alpha=.06f),shape).padding(horizontal=3.dp,vertical=2.dp),horizontalArrangement=Arrangement.spacedBy(2.dp)){
                             controls.forEach{(id,title)->NavItem(id,title,(s.route=="home"&&id=="home")||(s.route=="catalog"&&id=="menu"),Modifier.weight(1f),cmd)}
                         }
                     }
@@ -678,7 +693,7 @@ private fun actionIcon(a:Action):String{
             } else Text(s.title.ifBlank{"Lampa"},fontSize=if(wide)27.sp else 22.sp,fontWeight=FontWeight.SemiBold,color=Ivory,maxLines=2,overflow=TextOverflow.Ellipsis,lineHeight=27.sp,letterSpacing=(-.5).sp)
         }
         s.headerActions.firstOrNull{it.kind=="notification"}?.let{a->FocusTile(Modifier.size(44.dp).semantics{contentDescription=a.title},shape=RoundedCornerShape(22.dp),color=Color.Transparent,onClick={act(a.id,false)}){Box(Modifier.fillMaxSize(),contentAlignment=Alignment.Center){Glyph("subscribe",Quiet)}}}
-        direct.forEach{a->FocusTile(Modifier.size(if(wide)48.dp else 38.dp).semantics{contentDescription=a.title},shape=RoundedCornerShape(20.dp),color=Panel.copy(alpha=.72f),onClick={act(a.id,false)},onLong={act(a.id,true)}){Box(Modifier.fillMaxSize(),contentAlignment=Alignment.Center){Glyph(actionIcon(a),Ivory,Modifier.size(22.dp))}}}
+        direct.forEach{a->FocusTile(Modifier.size(if(wide)48.dp else 38.dp).semantics{contentDescription=a.title},shape=RoundedCornerShape(20.dp),color=Panel.copy(alpha=.72f),onClick={act(a.id,false)},onLong={act(a.id,true)}){Box(Modifier.fillMaxSize(),contentAlignment=Alignment.Center){ActionGlyph(a,Ivory,Modifier.size(22.dp))}}}
         if(overflow.isNotEmpty()||s.route=="home"||s.route=="catalog")FocusTile(Modifier.size(44.dp).semantics{contentDescription="Дополнительно"},shape=RoundedCornerShape(22.dp),color=Panel.copy(alpha=.72f),onClick={more=true}){
             Box(Modifier.fillMaxSize(),contentAlignment=Alignment.Center){Glyph("more",Accent)}
         }
@@ -707,16 +722,16 @@ private fun actionIcon(a:Action):String{
     // Retry delivery if the bridge is temporarily busy. A provider request is idempotently guarded in JS.
     val warmup=s.route=="home"&&s.rows.size<12
     LaunchedEffect(nearEnd,warmup,s.pageRevision,s.canLoadMore,s.loading,s.pageError){
-        if((nearEnd||warmup)&&s.canLoadMore&&!s.loading&&!s.pageError){delay(180);while(true){nextPage();delay(1100)}}
+        if((nearEnd||warmup)&&s.canLoadMore&&!s.loading&&!s.pageError){nextPage();while(true){delay(650);nextPage()}}
     }
-    val heroes=remember(s.rows,s.route){if(s.route=="home")s.rows.asSequence().flatMap{it.cards.asSequence()}.filter{it.backdrop.isNotEmpty()}.distinctBy{it.title}.take(5).toList() else emptyList()}
+    val heroes=remember(s.rows.firstOrNull(),s.route){if(s.route=="home")s.rows.firstOrNull()?.cards.orEmpty().filter{it.backdrop.isNotEmpty()&&it.shape=="poster"}.distinctBy{it.title}.take(5) else emptyList()}
     if(isGrid){
         val rail=s.rows.first()
         LazyVerticalGrid(columns=GridCells.Adaptive(if(wide)150.dp else 103.dp),state=gridState,modifier=Modifier.fillMaxSize(),contentPadding=PaddingValues(start=if(wide)26.dp else 16.dp,end=if(wide)26.dp else 16.dp,top=topInset+12.dp,bottom=bottomInset),horizontalArrangement=Arrangement.spacedBy(12.dp),verticalArrangement=Arrangement.spacedBy(16.dp)){
             if(s.actions.isNotEmpty())item(span={GridItemSpan(maxLineSpan)}){ActionStrip(s.actions,act,wide)}
             items(rail.cards,key={it.id}){FilmTile(it,wide,act,Modifier.fillMaxWidth())}
             items(rail.actions,key={it.id}){a->FocusTile(Modifier.fillMaxWidth().heightIn(min=90.dp),onClick={act(a.id,false)}){Text(a.title,Modifier.padding(12.dp),maxLines=3,overflow=TextOverflow.Ellipsis)}}
-            if(s.canLoadMore||s.loading||s.pageError)item(span={GridItemSpan(maxLineSpan)}){PageStatus(s,nextPage)}
+            if(s.loading||s.pageError)item(span={GridItemSpan(maxLineSpan)}){PageStatus(s,nextPage)}
         }
     } else LazyColumn(Modifier.fillMaxSize(),state=listState,contentPadding=PaddingValues(top=topInset,bottom=bottomInset),verticalArrangement=Arrangement.spacedBy(if(wide)30.dp else 23.dp)){
         if(heroes.isNotEmpty())item(key="hero"){
@@ -724,7 +739,7 @@ private fun actionIcon(a:Action):String{
         }
         if(s.actions.isNotEmpty()&&s.rows.isNotEmpty())item(key="filters"){ActionStrip(s.actions,act,wide)}
         items(s.rows,key={it.id}){rail->RailView(rail,wide,act)}
-        if((s.canLoadMore||s.loading||s.pageError)&&s.rows.isNotEmpty())item(key="more-content"){PageStatus(s,nextPage)}
+        if((s.loading||s.pageError)&&s.rows.isNotEmpty())item(key="more-content"){PageStatus(s,nextPage)}
         if(s.rows.isEmpty()&&s.loading)item{LoadingSkeleton(wide)}
         if(s.rows.isEmpty()&&!s.loading)item{
             Column(Modifier.fillMaxWidth().padding(horizontal=if(wide)64.dp else 24.dp,vertical=if(wide)64.dp else 42.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(12.dp)){
@@ -743,7 +758,7 @@ private fun actionIcon(a:Action):String{
     Row(Modifier.fillMaxWidth().padding(18.dp),horizontalArrangement=Arrangement.Center,verticalAlignment=Alignment.CenterVertically){
         if(s.loading)CircularProgressIndicator(Modifier.size(24.dp),color=Accent,strokeWidth=2.dp)
         else if(s.pageError)TextButton(onClick=retry){Text("Повторить загрузку",color=Accent)}
-        else if(s.canLoadMore)TextButton(onClick=retry){Text("Показать ещё",color=Quiet)}
+
     }
 }
 
@@ -769,21 +784,18 @@ private fun actionIcon(a:Action):String{
 }
 
 @Composable private fun Featured(f:Film,wide:Boolean,onClick:()->Unit,onLong:()->Unit){
-    FocusTile(Modifier.fillMaxWidth(),shape=RoundedCornerShape(22.dp),onClick=onClick,onLong=onLong){
+    FocusTile(Modifier.fillMaxWidth(),shape=RoundedCornerShape(16.dp),onClick=onClick,onLong=onLong){
         Box(Modifier.fillMaxWidth().heightIn(min=if(wide)355.dp else 365.dp).background(Ink)){
             Art(f.backdrop,Modifier.matchParentSize())
             Box(Modifier.matchParentSize().background(if(wide)Brush.horizontalGradient(0f to Ink.copy(alpha=.96f),.45f to Ink.copy(alpha=.65f),1f to Color.Transparent) else Brush.verticalGradient(0f to Color.Transparent,.38f to Ink.copy(alpha=.03f),.72f to Ink.copy(alpha=.78f),1f to Ink)))
-            Box(Modifier.matchParentSize().background(Brush.verticalGradient(listOf(Color.Transparent,Color.Transparent,Ink.copy(alpha=.86f)))))
+
             Column(Modifier.align(Alignment.BottomStart).fillMaxWidth(if(wide).64f else 1f).padding(if(wide)32.dp else 20.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
-                Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(7.dp)){
-                    Box(Modifier.size(6.dp).clip(RoundedCornerShape(3.dp)).background(Accent))
-                    Text("ВЫБОР НА ВЕЧЕР",color=Accent,fontSize=10.sp,letterSpacing=1.4.sp,fontWeight=FontWeight.Medium)
-                }
+
                 Text(f.title,fontSize=if(wide)44.sp else 34.sp,fontWeight=FontWeight.Bold,lineHeight=if(wide)47.sp else 37.sp,maxLines=3,overflow=TextOverflow.Ellipsis,letterSpacing=(-1.1).sp)
                 Text(listOf(f.meta,f.rating.takeIf{it.isNotBlank()}?.let{"★ "+it}.orEmpty()).filter{it.isNotBlank()}.joinToString("  ·  "),color=Quiet,fontSize=13.sp,fontWeight=FontWeight.Medium)
                 if(f.description.isNotBlank())Text(f.description,color=Ivory.copy(alpha=.85f),fontSize=14.sp,lineHeight=20.sp,maxLines=if(wide)3 else 2,overflow=TextOverflow.Ellipsis)
                 Row(Modifier.fillMaxWidth(if(wide).70f else 1f).clip(RoundedCornerShape(14.dp)).background(Accent).padding(horizontal=16.dp,vertical=13.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.Center){
-                    Glyph("play",Ink,Modifier.size(19.dp));Spacer(Modifier.width(8.dp));Text("Подробнее",color=Ink,fontWeight=FontWeight.Bold,fontSize=15.sp)
+                    Glyph("info",Ink,Modifier.size(19.dp));Spacer(Modifier.width(8.dp));Text("Подробнее",color=Ink,fontWeight=FontWeight.Bold,fontSize=15.sp)
                 }
             }
         }
@@ -797,12 +809,12 @@ private fun actionIcon(a:Action):String{
     Column(verticalArrangement=Arrangement.spacedBy(10.dp)){
         if(rail.title.isNotBlank()||rail.actions.isNotEmpty()){
             Row(Modifier.fillMaxWidth().padding(horizontal=gutter),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
-                Text(rail.title,Modifier.weight(1f),fontWeight=FontWeight.Bold,fontSize=if(wide)26.sp else 21.sp,lineHeight=if(wide)30.sp else 25.sp,letterSpacing=(-.4).sp,maxLines=2,overflow=TextOverflow.Ellipsis)
+                Text(rail.title,Modifier.weight(1f),fontWeight=FontWeight.Bold,fontSize=if(wide)25.sp else 19.sp,lineHeight=if(wide)29.sp else 23.sp,letterSpacing=(-.4).sp,maxLines=2,overflow=TextOverflow.Ellipsis)
                 rail.actions.firstOrNull()?.let{a->FocusTile(Modifier.heightIn(min=44.dp).widthIn(max=120.dp).semantics{contentDescription=a.title},shape=RoundedCornerShape(14.dp),color=Color.Transparent,onClick={act(a.id,false)}){Row(Modifier.padding(horizontal=8.dp,vertical=10.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(3.dp)){Text(a.title,fontSize=12.sp,color=Quiet,maxLines=1,overflow=TextOverflow.Ellipsis);Glyph("next",Quiet,Modifier.size(15.dp))}}}
             }
         }
-        LazyRow(contentPadding=PaddingValues(horizontal=gutter),horizontalArrangement=Arrangement.spacedBy(if(wide)14.dp else 10.dp)){
-            items(rail.cards,key={it.id}){f->FilmTile(f,wide,act,Modifier.width(when(f.shape){"episode"->if(wide)228.dp else 174.dp;"person"->if(wide)114.dp else 94.dp;else->if(wide)148.dp else 122.dp}))}
+        LazyRow(contentPadding=PaddingValues(horizontal=gutter),horizontalArrangement=Arrangement.spacedBy(if(wide)14.dp else 8.dp)){
+            items(rail.cards,key={it.id}){f->FilmTile(f,wide,act,Modifier.width(when(f.shape){"logo"->if(wide)180.dp else 142.dp;"episode"->if(wide)228.dp else 174.dp;"person"->if(wide)114.dp else 94.dp;else->if(wide)148.dp else 122.dp}))}
             items(rail.actions.drop(1),key={it.id}){a->FocusTile(Modifier.width(124.dp).height(150.dp),onClick={act(a.id,false)}){Box(Modifier.fillMaxSize().padding(12.dp),contentAlignment=Alignment.Center){Text(a.title,maxLines=4,overflow=TextOverflow.Ellipsis)}}}
         }
     }
@@ -811,17 +823,21 @@ private fun actionIcon(a:Action):String{
 @Composable private fun FilmTile(f:Film,wide:Boolean,act:(String,Boolean)->Unit,modifier:Modifier=Modifier.width(if(wide)148.dp else 122.dp)){
     FocusTile(modifier.then(if(f.shape=="episode")Modifier.widthIn(min=132.dp) else Modifier),shape=RoundedCornerShape(13.dp),color=Ink,onClick={if(!f.disabled)act(f.id,false)},onLong=if(f.disabled)null else ({act(f.id,true)})){
         Column(Modifier.padding(2.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
-            Box(Modifier.fillMaxWidth().aspectRatio(when(f.shape){"episode"->16f/9f;"person"->1f;else->2f/3f}).clip(RoundedCornerShape(if(f.shape=="person")48.dp else 13.dp))){
-                Art(f.poster,Modifier.fillMaxSize())
-                if(f.poster.isBlank())Box(Modifier.fillMaxSize(),contentAlignment=Alignment.Center){Glyph(if(f.shape=="person")"account" else "trailer",Quiet.copy(alpha=.55f),Modifier.size(28.dp))}
+            Box(Modifier.fillMaxWidth().aspectRatio(when(f.shape){"logo","episode"->16f/9f;"person"->1f;else->2f/3f}).clip(RoundedCornerShape(if(f.shape=="person")48.dp else 13.dp))){
+                if(f.shape=="logo"){
+                    Box(Modifier.fillMaxSize().background(Panel),contentAlignment=Alignment.Center){
+                        Art(f.poster,Modifier.fillMaxSize().padding(horizontal=16.dp,vertical=12.dp),ContentScale.Fit,true){Text(f.title,color=Ivory,fontSize=13.sp,fontWeight=FontWeight.SemiBold,textAlign=androidx.compose.ui.text.style.TextAlign.Center,maxLines=2,overflow=TextOverflow.Ellipsis)}
+                    }
+                }else Art(f.poster,Modifier.fillMaxSize())
+                if(f.poster.isBlank()&&f.shape!="logo")Box(Modifier.fillMaxSize(),contentAlignment=Alignment.Center){Glyph(if(f.shape=="person")"account" else "trailer",Quiet.copy(alpha=.55f),Modifier.size(28.dp))}
                 if(f.disabled)Box(Modifier.fillMaxSize().background(Ink.copy(alpha=.65f)),contentAlignment=Alignment.Center){Text("Скоро",color=Ivory,fontSize=12.sp)}
                 if(f.rating.isNotBlank())Surface(color=Ink.copy(alpha=.82f),shape=RoundedCornerShape(7.dp),modifier=Modifier.align(Alignment.TopEnd).padding(6.dp)){
                     Text("★ "+f.rating,Modifier.padding(horizontal=7.dp,vertical=4.dp),fontSize=11.sp,fontWeight=FontWeight.SemiBold,color=Ivory)
                 }
             }
             Column(Modifier.padding(horizontal=4.dp)){
-                Text(f.title,Modifier.heightIn(min=38.dp),fontSize=14.sp,fontWeight=FontWeight.Medium,maxLines=2,overflow=TextOverflow.Ellipsis,lineHeight=18.sp)
-                Text(f.meta,fontSize=12.sp,color=Quiet,maxLines=1,overflow=TextOverflow.Ellipsis,lineHeight=16.sp)
+                Text(f.title,Modifier.heightIn(min=if(f.shape=="logo")22.dp else 36.dp),fontSize=if(f.shape=="logo")12.sp else 13.sp,fontWeight=FontWeight.Medium,maxLines=2,overflow=TextOverflow.Ellipsis,lineHeight=18.sp)
+                if(f.shape!="logo"&&f.meta.isNotBlank())Text(f.meta,fontSize=12.sp,color=Quiet,maxLines=1,overflow=TextOverflow.Ellipsis,lineHeight=16.sp)
             }
         }
     }
@@ -831,7 +847,10 @@ private fun actionIcon(a:Action):String{
     LazyRow(contentPadding=PaddingValues(horizontal=if(wide)24.dp else 16.dp),horizontalArrangement=Arrangement.spacedBy(8.dp)){
         items(actions,key={it.id}){a->
             FocusTile(Modifier.widthIn(max=240.dp).heightIn(min=46.dp),shape=RoundedCornerShape(16.dp),color=if(a.selected)Raised else Panel,onClick={act(a.id,false)},onLong={act(a.id,true)}){
-                Text(listOf(a.title,a.value).filter{it.isNotBlank()}.joinToString(" · "),Modifier.padding(13.dp),maxLines=3,overflow=TextOverflow.Ellipsis,fontSize=14.sp,fontWeight=FontWeight.Medium)
+                Row(Modifier.padding(horizontal=12.dp,vertical=10.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                    if(a.icon.isNotBlank())ActionGlyph(a,Quiet,Modifier.size(22.dp))
+                    Text(listOf(a.title,a.value).filter{it.isNotBlank()}.joinToString(" · "),maxLines=2,overflow=TextOverflow.Ellipsis,fontSize=14.sp,fontWeight=FontWeight.Medium)
+                }
             }
         }
     }
@@ -889,7 +908,7 @@ private fun actionIcon(a:Action):String{
                     quick.forEach{a->
                         FocusTile(Modifier.weight(1f).height(48.dp).semantics{contentDescription=a.title},shape=RoundedCornerShape(15.dp),color=if(a.selected)Raised else Panel,onClick={act(a.id,false)},onLong={act(a.id,true)}){
                             Row(Modifier.fillMaxWidth().padding(vertical=10.dp,horizontal=6.dp),horizontalArrangement=Arrangement.Center,verticalAlignment=Alignment.CenterVertically){
-                                Glyph(actionIcon(a),if(a.selected)Accent else Ivory,Modifier.size(23.dp))
+                                ActionGlyph(a,if(a.selected)Accent else Ivory,Modifier.size(23.dp))
                                 if(wide){Spacer(Modifier.width(8.dp));Text(a.title,fontSize=13.sp,color=Ivory,maxLines=1,overflow=TextOverflow.Ellipsis)}
                             }
                         }
@@ -960,7 +979,7 @@ private fun actionIcon(a:Action):String{
             items(row.actions,key={row.id+"-"+it.id}){a->
                 FocusTile(Modifier.fillMaxWidth().heightIn(min=92.dp),shape=RoundedCornerShape(17.dp),color=Panel,onClick={act(a.id,false)}){
                     Row(Modifier.fillMaxWidth().padding(14.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
-                        Box(Modifier.size(49.dp).clip(RoundedCornerShape(15.dp)).background(Raised),contentAlignment=Alignment.Center){Glyph("plugin",if(a.selected)Accent else Quiet,Modifier.size(26.dp))}
+                        Box(Modifier.size(49.dp).clip(RoundedCornerShape(15.dp)).background(Raised),contentAlignment=Alignment.Center){ActionGlyph(a,if(a.selected)Accent else Quiet,Modifier.size(28.dp))}
                         Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(5.dp)){
                             Text(a.title,color=Ivory,fontSize=16.sp,fontWeight=FontWeight.SemiBold,maxLines=2,overflow=TextOverflow.Ellipsis)
                             if(a.value.isNotBlank())Text(a.value,color=if(a.selected)Accent else Quiet,fontSize=12.sp,lineHeight=17.sp,maxLines=2,overflow=TextOverflow.Ellipsis)
@@ -1013,7 +1032,7 @@ private fun optionSubtitle(a:Action):String{
     val accent=when(optionGroup(a,false)){0->Color(0xffe9b776);1->Color(0xffe4c7a2);2->Color(0xffa7b9ab);else->Quiet}
     FocusTile(Modifier.fillMaxWidth().heightIn(min=if(wide)88.dp else 60.dp),shape=RoundedCornerShape(12.dp),color=Color.Transparent,onClick={act(a.id,false)},onLong={act(a.id,true)}){
         Row(Modifier.fillMaxWidth().padding(horizontal=12.dp,vertical=12.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(13.dp)){
-            Box(Modifier.size(if(wide)42.dp else 38.dp).clip(RoundedCornerShape(12.dp)).background(accent.copy(alpha=.10f)),contentAlignment=Alignment.Center){Glyph(actionIcon(a),accent,Modifier.size(23.dp))}
+            Box(Modifier.size(if(wide)42.dp else 38.dp).clip(RoundedCornerShape(12.dp)).background(accent.copy(alpha=.10f)),contentAlignment=Alignment.Center){ActionGlyph(a,accent,Modifier.size(23.dp))}
             Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(3.dp)){
                 Text(a.title,color=Ivory,fontSize=if(wide)18.sp else 16.sp,fontWeight=FontWeight.Medium,lineHeight=21.sp)
                 val subtitle=optionSubtitle(a)
@@ -1078,7 +1097,7 @@ private fun optionSubtitle(a:Action):String{
     FocusTile(Modifier.fillMaxWidth().heightIn(min=56.dp),shape=RoundedCornerShape(12.dp),color=if(a.kind=="button")Panel else Color.Transparent,onClick={act(a.id,false)},onLong={act(a.id,true)}){
         Row(Modifier.fillMaxWidth().padding(horizontal=16.dp,vertical=14.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(14.dp)){
             if(!choice && a.kind !in setOf("switch","toggle","select","input","button"))Box(Modifier.size(39.dp).clip(RoundedCornerShape(11.dp)).background(Raised),contentAlignment=Alignment.Center){
-                Glyph(actionIcon(a),Accent,Modifier.size(22.dp))
+                ActionGlyph(a,Accent,Modifier.size(22.dp))
             }
             Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(4.dp)){
                 Text(a.title,color=Ivory,fontWeight=FontWeight.Medium,fontSize=16.sp,lineHeight=21.sp)

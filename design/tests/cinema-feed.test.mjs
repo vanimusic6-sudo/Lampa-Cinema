@@ -41,5 +41,21 @@ test('continues well beyond five rails across both providers',async()=>{
 test('the same film remains in distinct thematic collections',async()=>{
  const p={name:'tmdb',main:(params,ok)=>{ok([{...row('tmdb',1,7),title:'Popular',total_pages:1},{...row('tmdb',1,7),title:'Adventure',total_pages:1}]);return(_,fail)=>fail({end:true})},get:()=>{}};
  let next;const first=await new Promise((resolve,reject)=>{next=feed([p],{},resolve,reject)});
- try{assert.equal(first.length,2);assert.equal(first[0].results[0].id,first[1].results[0].id)}finally{next.cancel()}
+ try{assert.equal(first.length,1);const second=await nextResult(next);assert.equal(second.rows.length,1);assert.equal(first[0].results[0].id,second.rows[0].results[0].id);assert.equal(second.rows[0].title,'Adventure')}finally{next.cancel()}
+})
+
+test('rolling partNext publishes the first row and does not report empty after two filtered batches',()=>{
+ const api=readFileSync('src/core/api/api.js','utf8')
+ const code=api.slice(api.indexOf('const cinemaFeeds='),api.indexOf('function partNext('))
+ const timers=new Map();let id=0
+ const partNext=new Function('setTimeout','clearTimeout',code+';return nativePartNext')((fn,ms)=>{timers.set(++id,{fn,ms});return id},i=>timers.delete(i))
+ function drain(){for(let i=0;i<100;i++){const task=[...timers].find(t=>t[1].ms===0);if(!task)return;timers.delete(task[0]);task[1].fn()}throw Error('timer loop')}
+ const callbacks=[],rows=[];let ended=0
+ const parts=Array.from({length:12},(_,i)=>cb=>callbacks.push({i,cb}))
+ const request=()=>partNext(parts,4,r=>rows.push(...r),()=>ended++)
+ request();assert.equal(callbacks.length,4)
+ callbacks[0].cb({results:[1]});drain();assert.equal(rows.length,1)
+ request();assert.equal(callbacks.length,5)
+ for(let i=1;i<12;i++){callbacks[i].cb(i===11?{results:[2]}:undefined);drain();if(i<11)assert.equal(ended,0)}
+ assert.equal(rows.length,2);request();assert.equal(ended,1);assert.equal(timers.size,0)
 })
