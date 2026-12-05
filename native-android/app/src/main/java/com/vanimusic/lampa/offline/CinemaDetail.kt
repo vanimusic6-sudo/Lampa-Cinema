@@ -125,27 +125,30 @@ import javax.net.ssl.HttpsURLConnection
     val collapsed by remember(scroll,collapseOffset){derivedStateOf{scroll.firstVisibleItemIndex>0||scroll.firstVisibleItemScrollOffset>collapseOffset}}
     val toolbarAlpha by animateFloatAsState(if(collapsed).98f else .65f,tween(if(!prefs.animation)0 else if(tv)100 else 240),label="detailToolbar")
     BoxWithConstraints(Modifier.fillMaxSize()){
-    val portraitArt=!wide&&prefs.poster&&s.poster.isNotBlank()
+    val showPoster=prefs.poster&&s.poster.isNotBlank()
+    val showBackdrop=prefs.cover&&s.backdrop.isNotBlank()
+    val portraitArt=!wide&&showPoster
     val artHeight=CinemaLayout.detailArtHeight(maxWidth.value,maxHeight.value,wide,portraitArt).dp
-    val heroHeight=if(prefs.cover||portraitArt)artHeight else 0.dp
+    val heroHeight=if(showPoster||showBackdrop)artHeight else 0.dp
+    val titleInHero=wide&&heroHeight>=320.dp
     LazyColumn(Modifier.fillMaxSize(),state=scroll,contentPadding=PaddingValues(bottom=40.dp),verticalArrangement=Arrangement.spacedBy(if(wide)24.dp else 18.dp)){
         item(key="film"){
             Column{
                 if(heroHeight>0.dp)Box(Modifier.fillMaxWidth().height(heroHeight).clip(RoundedCornerShape(0.dp)).background(Ink)){
-                    val image=if(portraitArt)s.poster else s.backdrop.ifBlank{s.poster}
-                    if(image.isNotBlank())Art(image,Modifier.matchParentSize().graphicsLayer{translationY=drift.coerceAtMost(10.dp.toPx());scaleX=if(tv||!prefs.animation||!prefs.advanced)1f else 1.025f;scaleY=scaleX},ContentScale.Crop){
+                    val image=if(portraitArt||!showBackdrop)s.poster else s.backdrop
+                    if(image.isNotBlank())Art(image,Modifier.matchParentSize().graphicsLayer{translationY=drift.coerceAtMost(10.dp.toPx());scaleX=if(tv||!prefs.animation||!prefs.advanced)1f else 1.025f;scaleY=scaleX},if(wide&&!showBackdrop)ContentScale.Fit else ContentScale.Crop){
                         Text(s.title,Modifier.padding(24.dp),color=Quiet,fontSize=22.sp,textAlign=androidx.compose.ui.text.style.TextAlign.Center,maxLines=4,overflow=TextOverflow.Ellipsis)
                     }
                     Box(Modifier.matchParentSize().background(Brush.verticalGradient(0f to Ink.copy(alpha=.16f),.16f to Color.Transparent,.70f to Color.Transparent,.87f to Ink.copy(alpha=.35f),1f to Ink)))
                     if(wide)Box(Modifier.matchParentSize().background(Brush.horizontalGradient(0f to Ink,.34f to Ink.copy(alpha=.72f),.78f to Color.Transparent)))
-                    if(wide)Row(Modifier.align(Alignment.BottomStart).fillMaxWidth(.76f).padding(horizontal=gutter,vertical=20.dp),verticalAlignment=Alignment.Bottom,horizontalArrangement=Arrangement.spacedBy(24.dp)){
-                        if(prefs.poster&&s.poster.isNotBlank()&&heroHeight>=230.dp)Art(s.poster,Modifier.width((heroHeight*.48f).coerceIn(150.dp,240.dp)).aspectRatio(2f/3f).clip(RoundedCornerShape(12.dp)))
+                    if(titleInHero)Row(Modifier.align(Alignment.BottomStart).fillMaxWidth(.76f).padding(horizontal=gutter,vertical=20.dp),verticalAlignment=Alignment.Bottom,horizontalArrangement=Arrangement.spacedBy(24.dp)){
+                        if(showPoster&&showBackdrop)Art(s.poster,Modifier.width((heroHeight*.48f).coerceIn(150.dp,240.dp)).aspectRatio(2f/3f).clip(RoundedCornerShape(12.dp)))
                         Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(10.dp)){
                             DetailTitle(s,true)
                         }
                     }
                 }
-                if(!wide||heroHeight==0.dp)Column(Modifier.fillMaxWidth().padding(horizontal=gutter,vertical=if(heroHeight==0.dp)24.dp else 10.dp),horizontalAlignment=if(wide)Alignment.Start else Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(10.dp)){
+                if(!titleInHero)Column(Modifier.fillMaxWidth().padding(top=if(heroHeight==0.dp)72.dp else 10.dp,bottom=10.dp,start=gutter,end=gutter),horizontalAlignment=if(wide)Alignment.Start else Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(10.dp)){
                     DetailTitle(s,wide,center=!wide)
                 }
                 Column(Modifier.fillMaxWidth().padding(horizontal=gutter,vertical=8.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
