@@ -12,7 +12,7 @@ function Cards(data){
     comp.use({
         onMore: function(){
             // The stock full-card endpoint may supply only one page. Expose its actual next route if present.
-            if(data.url && data.total_pages>1) Router.call('category', {url:data.url,title:data.title,source:data.source||Lampa.Storage.field('source'),page:1})
+            if(data.url && data.total_pages>1) Router.call('category_full', {url:data.url,title:data.title,source:data.source||Lampa.Storage.field('source'),page:1})
         },
         onInstance: function(item, data){
             item.use({

@@ -13,6 +13,7 @@ function component(object){
             let nextCall = Api.category(object, this.build.bind(this), this.empty.bind(this))
 
             if(typeof nextCall == 'function') next = nextCall
+            else this.cinemaEnded=true
         },
         onNext: function(resolve, reject){
             if(next){

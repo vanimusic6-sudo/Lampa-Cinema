@@ -99,3 +99,16 @@ test('extensions view exposes local content during remote store loading',()=>{
  assert.equal(view.route,'extensions');assert.equal(view.loading,true);
  assert.equal(r.body.classList.contains('cinema-scoped'),false);
 });
+
+test('catalogue starts in its own loading route rather than a generic pending screen',()=>{
+ const r=runtime({component:'main'});
+ r.root.classList.add('activity--load');
+ const view=r.api.snapshot();
+ assert.equal(view.route,'home');assert.equal(view.loading,true);
+});
+test('artwork bridge refuses non-TMDB URLs and disabled proxy',()=>{
+ const r=runtime();
+ r.Lampa.Storage={field:()=>false};
+ assert.equal(r.api.artStart('https://127.0.0.1/x.jpg'),null);
+ assert.equal(r.api.artStart('https://image.tmdb.org/t/p/w342/test.jpg'),null);
+});

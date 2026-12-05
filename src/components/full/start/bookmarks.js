@@ -97,6 +97,7 @@ export default {
         let any_marker = marks.find(m=>status[m])
 
         $('.button--book path', this.html).attr('fill', any ? 'currentColor' : 'transparent')
+        this.html.find('.button--book').toggleClass('selected',!!any)
 
         this.html.find('.full-start-new__poster .card__marker').remove()
 

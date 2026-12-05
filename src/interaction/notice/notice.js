@@ -33,7 +33,7 @@ class Notice{
     }
 
     init(){
-        this.icon = Head.addIcon(Template.string('icon_bell'), this.open.bind(this))
+        this.icon = Head.addIcon(Template.string('icon_bell'), this.open.bind(this)).addClass('cinema-notifications').attr('data-cinema-title',Lang.translate('title_notice'))
         this.icon.addClass('notice--icon')
 
         this.classes.all   = new NoticeAll()

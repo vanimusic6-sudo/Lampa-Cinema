@@ -400,7 +400,48 @@ function partPersons(parts, parts_limit, type, shift = 0){
  * @param {function} partEmpty
  * @return {void}
  */
+// Native feed batches do not wait recursively for an arbitrary minimum number of rows.
+const cinemaFeeds=new WeakMap()
+function nativePartNext(parts,limit,loaded,empty){
+    let feed=cinemaFeeds.get(parts)
+    if(!feed){feed={ready:[],pending:0,waiter:null,scheduled:false};cinemaFeeds.set(parts,feed)}
+    if(feed.waiter)return empty({end:false})
+    feed.waiter={loaded,empty,rounds:0}
+    const schedule=()=>{
+        if(feed.scheduled)return
+        feed.scheduled=true
+        setTimeout(()=>{feed.scheduled=false;pump()},0)
+    }
+    const pump=()=>{
+        const waiter=feed.waiter
+        if(!waiter)return
+        if(feed.ready.length){
+            const rows=feed.ready.splice(0,Math.max(1,limit))
+            feed.waiter=null;waiter.loaded(rows);return
+        }
+        if(feed.pending)return
+        const pieces=parts.filter(p=>typeof p==='function').slice(0,Math.max(1,Math.min(limit,4)))
+        if(!pieces.length){feed.waiter=null;waiter.empty({end:true});return}
+        if(waiter.rounds>=2){feed.waiter=null;waiter.empty({end:false});return}
+        waiter.rounds++
+        pieces.forEach(p=>{const index=parts.indexOf(p);if(index>=0)parts[index]=false})
+        feed.pending=pieces.length
+        pieces.forEach(piece=>{
+            let called=false,timer
+            const finish=row=>{
+                if(called)return
+                called=true;clearTimeout(timer)
+                if(row&&Array.isArray(row.results)&&row.results.length)feed.ready.push(row)
+                feed.pending--;schedule()
+            }
+            timer=setTimeout(()=>finish(),12000)
+            try{piece(finish)}catch(e){finish()}
+        })
+    }
+    pump()
+}
 function partNext(parts, parts_limit, partLoaded, partEmpty){
+    if(window.CinemaNative)return nativePartNext(parts,parts_limit,partLoaded,partEmpty)
     let pieces = parts.filter(p=>typeof p == 'function').slice(0,0 + parts_limit)
 
     if(pieces.length){

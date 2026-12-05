@@ -1,14 +1,15 @@
 export default{
     onInit: function(){
         this.next_wait=false
+        this.cinemaRevision=0
         this.cinemaEnded=false
         this.cinemaPageError=false
         this.cinemaPage=(request=false)=>{
             const more=!!(this.items.length&&!this.destroyed&&(this.loaded.length||!this.cinemaEnded))
-            if(!request)return {more,loading:!!this.next_wait,error:!!this.cinemaPageError}
-            if(!more||this.next_wait||Date.now()-this.builded_time<1000)return false
+            if(!request)return {more,loading:!!this.next_wait,error:!!this.cinemaPageError,revision:this.cinemaRevision}
+            if(!more||this.next_wait||(!window.CinemaNative&&Date.now()-this.builded_time<1000))return false
             this.cinemaPageError=false
-            if(this.loaded.length){this.emit('pushLoaded');return true}
+            if(this.loaded.length){this.emit('pushLoaded');this.cinemaRevision++;return true}
             this.emit('loadNext');return true
         }
 
@@ -22,11 +23,12 @@ export default{
     },
 
     onLoadNext: function(){
-        if(!this.cinemaEnded && !this.next_wait && this.items.length && this.builded_time < Date.now() - 1000){
+        if(!this.cinemaEnded && !this.next_wait && this.items.length && (window.CinemaNative||this.builded_time < Date.now() - 1000)){
             this.next_wait = true
 
             this.emit('next', (new_data)=>{
                 this.next_wait = false
+                this.cinemaRevision++
 
                 if(!this.items.length || this.destroyed) return
 
@@ -39,10 +41,13 @@ export default{
                 }
                 
                 // Если нет анимации у скрола, то можно грузить сразу
-                if(!this.scroll.animated()) this.scroll.onAnimateEnd()
-            },()=>{
+                if(window.CinemaNative){const batches=this.loaded.length;for(let i=0;i<batches;i++)this.emit('pushLoaded')}
+                else if(!this.scroll.animated()) this.scroll.onAnimateEnd()
+            },(error)=>{
                 this.next_wait = false
-                this.cinemaPageError=true
+                this.cinemaRevision++
+                if(error&&error.end)this.cinemaEnded=true
+                else this.cinemaPageError=true
             })
         }
     }

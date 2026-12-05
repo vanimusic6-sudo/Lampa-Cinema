@@ -1,13 +1,14 @@
 export default {
     onInit: function(){
         this.next_wait=false
+        this.cinemaRevision=0
         this.cinemaPageError=false
         this.cinemaPage=(request=false)=>{
             const more=!!(this.items.length&&!this.destroyed&&(this.loaded.length||Number(this.object.page||1)<Number(this.total_pages||1)))
-            if(!request)return {more,loading:!!this.next_wait,error:!!this.cinemaPageError}
-            if(!more||this.next_wait||Date.now()-this.builded_time<1000)return false
+            if(!request)return {more,loading:!!this.next_wait,error:!!this.cinemaPageError,revision:this.cinemaRevision}
+            if(!more||this.next_wait||(!window.CinemaNative&&Date.now()-this.builded_time<1000))return false
             this.cinemaPageError=false
-            if(this.loaded.length){this.emit('pushLoaded');return true}
+            if(this.loaded.length){this.emit('pushLoaded');this.cinemaRevision++;return true}
             this.emit('loadNext');return true
         }
 
@@ -21,7 +22,7 @@ export default {
     },
 
     onLoadNext: function(){
-        if(!this.next_wait && this.items.length && this.builded_time < Date.now() - 1000 && this.object.page < this.total_pages){
+        if(!this.next_wait && this.items.length && (window.CinemaNative||this.builded_time < Date.now() - 1000) && this.object.page < this.total_pages){
             this.next_wait = true
 
             const previous=Number(this.object.page||1)
@@ -29,10 +30,12 @@ export default {
 
             this.emit('next', (new_data)=>{
                 this.next_wait = false
+                this.cinemaRevision++
 
                 if(!this.items.length || this.destroyed) return
 
-                if(!new_data||!Array.isArray(new_data.results)||!new_data.results.length){this.total_pages=previous;return}
+                if(!new_data||!Array.isArray(new_data.results)){this.object.page=previous;this.cinemaPageError=true;return}
+                if(!new_data.results.length){if(Number.isFinite(Number(new_data.total_pages)))this.total_pages=Number(new_data.total_pages);return}
                 if(Number.isFinite(Number(new_data.total_pages)))this.total_pages=Math.max(this.object.page,Number(new_data.total_pages))
                 let split_total = Math.ceil(new_data.results.length / this.limit_view)
 
@@ -42,7 +45,8 @@ export default {
                 }
                 
                 // Если нет анимации у скрола, то можно грузить сразу
-                if(!this.scroll.animated()) this.scroll.onAnimateEnd()
+                if(window.CinemaNative){const batches=this.loaded.length;for(let i=0;i<batches;i++)this.emit('pushLoaded')}
+                else if(!this.scroll.animated()) this.scroll.onAnimateEnd()
                 else this.emit('scroll')
             },()=>{
                 this.next_wait = false
