@@ -10,6 +10,8 @@ import Manifest from '../manifest'
 import Lang from '../lang'
 import Offline from '../offline'
 import LineModule from '../../interaction/items/line/module/module'
+import Permit from '../account/permit'
+import cinemaFeed from './cinema-feed'
 
 /**
  * Источники
@@ -64,10 +66,13 @@ function main(params = {}, oncomplete, onerror){
     const name = params.source || 'tmdb'
     if(Offline.active()) return Offline.home(name, oncomplete, onerror)
 
-    return source(params).main(params, rows=>{
-        Offline.saveHome(name, rows)
-        oncomplete(rows)
-    }, onerror)
+    const complete=rows=>{Offline.saveHome(name,rows);oncomplete(rows)}
+    if(window.CinemaNative&&!Permit.child){
+        const providers=[{name:'tmdb',main:TMDB.main,get:TMDB.get},{name:'cub',main:CUB.main,get:CUB.get}]
+        if(name==='cub')providers.reverse()
+        return cinemaFeed(providers,params,complete,onerror)
+    }
+    return source(params).main(params,complete,onerror)
 }
 
 /**
@@ -404,7 +409,7 @@ function partPersons(parts, parts_limit, type, shift = 0){
 const cinemaFeeds=new WeakMap()
 function nativePartNext(parts,limit,loaded,empty){
     let feed=cinemaFeeds.get(parts)
-    if(!feed){feed={ready:[],pending:0,waiter:null,scheduled:false};cinemaFeeds.set(parts,feed)}
+    if(!feed){feed={ready:[],pending:0,waiter:null,scheduled:false,retries:new WeakMap()};cinemaFeeds.set(parts,feed)}
     if(feed.waiter)return empty({end:false})
     feed.waiter={loaded,empty,rounds:0}
     const schedule=()=>{
@@ -432,9 +437,10 @@ function nativePartNext(parts,limit,loaded,empty){
                 if(called)return
                 called=true;clearTimeout(timer)
                 if(row&&Array.isArray(row.results)&&row.results.length)feed.ready.push(row)
+                else if(row&&row.cinemaFailure){const attempt=feed.retries.get(piece)||0;if(attempt<1){feed.retries.set(piece,attempt+1);parts.push(piece)}}
                 feed.pending--;schedule()
             }
-            timer=setTimeout(()=>finish(),12000)
+            timer=setTimeout(()=>finish({cinemaFailure:true}),12000)
             try{piece(finish)}catch(e){finish()}
         })
     }

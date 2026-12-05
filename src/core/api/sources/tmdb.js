@@ -314,7 +314,7 @@ function get(method, params = {}, oncomplete, onerror, cache = false){
     }, ()=>{
         // Если сезон не найден, то пробуем найти правильный сезон из 1го сезона
         if(s) seasonFix(parseInt(s[2]), method, params = {}, oncomplete, onerror, cache)
-        else if(onerror) onerror()
+        else if(onerror) onerror(params.cinemaFeed?{cinemaFailure:true}:undefined)
     }, false, {
         cache: cache
     })
@@ -327,7 +327,7 @@ function img(src, size){
 
     if(size) path = path.replace(new RegExp(poster_size,'g'),size)
 
-    return src ? TMDB.image(path + src) : '';
+    return src ? TMDB.image(path + String(src).replace(/^\/+/,'')) : '';
 }
 
 function seasonFix(season_need, method, params = {}, oncomplete, onerror, cache){

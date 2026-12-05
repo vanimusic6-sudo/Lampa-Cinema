@@ -31,7 +31,7 @@ function component(object){
             if(Offline.active()) window.addEventListener('online', reconnect)
 
             this.html.classList.add('cinema-home')
-            let nextCall = Api.main(object, rows => this.build(featureRows(rows)), this.empty.bind(this))
+            let nextCall = Api.main(object, rows => this.build(featureRows(rows)), status=>{this.cinemaEnded=!!(status&&status.end);this.cinemaPageError=!this.cinemaEnded;this.empty(status)})
 
             if(typeof nextCall == 'function') next = nextCall
             else this.cinemaEnded=true
@@ -44,6 +44,7 @@ function component(object){
         },
         onDestroy: function(){
             window.removeEventListener('online', reconnect)
+            if(next&&typeof next.cancel==='function')next.cancel()
         },
         onInstance: function(item, data){
             const featured = data.params && data.params.type === 'cinema-feature'

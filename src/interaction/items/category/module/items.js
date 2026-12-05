@@ -80,6 +80,7 @@ export default {
         if(!data.results.length) return this.empty()
         
         this.total_pages = data.total_pages || 1
+        if(Number.isFinite(Number(data.page)))this.object.page=Math.max(Number(this.object.page||1),Number(data.page))
 
         this.loaded.push(data.results)
 

@@ -314,7 +314,7 @@ private val Hairline = Color(0xff453b31)
 
 private data class Action(val id:String,val title:String,val value:String,val description:String,val kind:String,val selected:Boolean)
 private data class Film(val id:String,val title:String,val meta:String,val poster:String,val backdrop:String,val description:String,val rating:String,val shape:String="poster",val disabled:Boolean=false)
-private data class Rail(val id:String,val title:String,val cards:List<Film>,val actions:List<Action>)
+private data class Rail(val id:String,val title:String,val cards:List<Film>,val actions:List<Action>,val media:String="")
 private data class Screen(
     val ready:Boolean=false,val route:String="pending",val title:String="Lampa",
     val rows:List<Rail> = emptyList(),val actions:List<Action> = emptyList(),
@@ -333,13 +333,13 @@ private fun parseScreen(raw:String?):Screen {
     require(!raw.isNullOrBlank() && raw != "null" && raw.length <= 8_000_000) { "Invalid snapshot" }
     val o=JSONObject(raw)
     val route=o.optString("route").takeIf { it in setOf("home","catalog","detail","search","settings","menu","player","choice","dialog","surface","pending","input","error","extensions") } ?: "pending"
-    val rows=o.optJSONArray("rows").objects(100).mapNotNull { r ->
+    val rows=o.optJSONArray("rows").objects(400).mapNotNull { r ->
         val id=r.optString("id")
         if(!token.matches(id)) null else Rail(id,r.optString("title").take(250),
             r.optJSONArray("cards").objects(1800).mapNotNull { c ->
                 val cid=c.optString("id")
                 if(!token.matches(cid)) null else Film(cid,c.optString("title").take(400),c.optString("meta").take(80),art(c.optString("poster")),art(c.optString("backdrop")),c.optString("description").take(1200),c.optString("rating").take(8),c.optString("shape").take(16),c.optBoolean("disabled"))
-            }.distinctBy { it.id },parseActions(r.optJSONArray("actions")))
+            }.distinctBy { it.id },parseActions(r.optJSONArray("actions")),r.optString("media").take(20))
     }.distinctBy { it.id }
     return Screen(o.optBoolean("ready"),route,o.optString("title").take(400),rows,parseActions(o.optJSONArray("actions")),
         o.optString("description").take(4000),art(o.optString("poster")),art(o.optString("backdrop")),o.optString("meta").take(300),o.optString("notice").take(300),o.optDouble("position",0.0).takeIf{it.isFinite()}?:0.0,o.optDouble("duration",0.0).takeIf{it.isFinite()}?:0.0,o.optBoolean("paused",true),o.optString("scope").take(128),o.optString("query").take(if(route=="input")4096 else 256),parseActions(o.optJSONArray("headerActions")),o.optBoolean("canLoadMore"),o.optBoolean("secret"),o.optBoolean("loading"),o.optBoolean("pageError"),parseActions(o.optJSONArray("extraActions")),o.optString("rating").take(8),o.optString("tagline").take(250),o.optBoolean("settingsRoot"),o.optBoolean("offline"),o.optInt("pageRevision"),o.optBoolean("customStore"),o.optBoolean("widget"))
@@ -428,7 +428,10 @@ private fun actionIcon(a:Action):String{
         value.contains("account")||value.contains("аккаунт")||value.contains("профил")->"account"
         value.contains("plugin")||value.contains("extension")||value.contains("плагин")||value.contains("расширен")->"plugin"
         value.contains("interface")||value.contains("интерфейс")||value.contains("оформлен")->"display"
-        value.contains("player")||value.contains("плеер")||value.contains("воспроизвед")||value.contains("канал")->"player"
+        value.contains("channel")||value.contains("канал")->"channels"
+        value.contains("parser")||value.contains("парсер")->"parser"
+        value.contains("tmdb")||value.contains("cub")->"database"
+        value.contains("player")||value.contains("плеер")||value.contains("воспроизвед")->"player"
         value.contains("network")||value.contains("proxy")||value.contains("vpn")||value.contains("сеть")||value.contains("прокси")->"network"
         value.contains("server")||value.contains("torrent")||value.contains("сервер")||value.contains("торрент")||value.contains("parser")->"server"
         value.contains("language")||value.contains("язык")->"network"
@@ -463,6 +466,9 @@ private fun actionIcon(a:Action):String{
                 "plugin"->{drawPath(Path().apply{moveTo(4f,4f);lineTo(9f,4f);quadraticBezierTo(9f,0f,12f,2f);quadraticBezierTo(15f,2f,15f,4f);lineTo(20f,4f);lineTo(20f,9f);quadraticBezierTo(24f,9f,22f,12f);quadraticBezierTo(22f,15f,20f,15f);lineTo(20f,20f);lineTo(15f,20f);quadraticBezierTo(15f,16f,12f,18f);quadraticBezierTo(9f,18f,9f,20f);lineTo(4f,20f);close()},tint,style=stroke)}
                 "display","player"->{drawPath(Path().apply{moveTo(3f,4f);lineTo(21f,4f);lineTo(21f,17f);lineTo(3f,17f);close()},tint,style=stroke);line(8f,21f,16f,21f);if(name=="player")drawPath(Path().apply{moveTo(10f,7f);lineTo(15f,10.5f);lineTo(10f,14f);close()},tint)}
                 "network"->{drawCircle(tint,9f,Offset(12f,12f),style=stroke);line(3f,12f,21f,12f);drawPath(Path().apply{moveTo(12f,3f);quadraticBezierTo(4f,12f,12f,21f);quadraticBezierTo(20f,12f,12f,3f)},tint,style=stroke)}
+                "channels"->{drawPath(Path().apply{moveTo(3f,6f);lineTo(21f,6f);lineTo(21f,19f);lineTo(3f,19f);close()},tint,style=stroke);line(7f,2f,12f,6f);line(17f,2f,12f,6f);line(7f,22f,17f,22f)}
+                "parser"->{drawPath(Path().apply{moveTo(3f,4f);lineTo(21f,4f);lineTo(15f,12f);lineTo(15f,20f);lineTo(9f,17f);lineTo(9f,12f);close()},tint,style=stroke)}
+                "database"->{drawOval(tint,topLeft=Offset(3f,3f),size=androidx.compose.ui.geometry.Size(18f,7f),style=stroke);line(3f,6.5f,3f,18f);line(21f,6.5f,21f,18f);drawArc(tint,0f,180f,false,topLeft=Offset(3f,14f),size=androidx.compose.ui.geometry.Size(18f,8f),style=stroke);drawArc(tint,0f,180f,false,topLeft=Offset(3f,8f),size=androidx.compose.ui.geometry.Size(18f,8f),style=stroke)}
                 "server"->{for(y in listOf(4f,13f)){drawPath(Path().apply{moveTo(3f,y);lineTo(21f,y);lineTo(21f,y+7f);lineTo(3f,y+7f);close()},tint,style=stroke);drawCircle(tint,1f,Offset(7f,y+3.5f));line(11f,y+3.5f,17f,y+3.5f)}}
                 "shield"->{drawPath(Path().apply{moveTo(12f,3f);lineTo(20f,6f);lineTo(19f,15f);quadraticBezierTo(17f,20f,12f,22f);quadraticBezierTo(7f,20f,5f,15f);lineTo(4f,6f);close()},tint,style=stroke);line(8f,12f,11f,15f);line(11f,15f,16f,9f)}
                 "sync","history"->{drawArc(tint,35f,290f,false,topLeft=Offset(3f,3f),size=Size(18f,18f),style=stroke);if(name=="history"){line(12f,7f,12f,12f);line(12f,12f,16f,14f)}else{line(20f,4f,20f,10f);line(20f,10f,14f,10f)}}
@@ -572,14 +578,14 @@ private fun actionIcon(a:Action):String{
                             "search"->SearchPage(s,wide,act,cmd)
                             "detail"->DetailPage(s,wide,act,{cmd("back","")})
                             "pending"->PendingPage(s,cmd)
-                            else->Catalogue(s,wide,act,{cmd("nextpage","")},openMenu={cmd("menu","")})
+                            else->Catalogue(s,wide,act,{cmd("nextpage","")},openMenu={cmd("menu","")},reload={cmd("reload","")})
                         }
                     }
                 }
             }else{
                 // Native mobile catalogue scrolls behind the translucent chrome.
                 Box(Modifier.weight(1f).fillMaxHeight()){
-                    Catalogue(s,false,act,{cmd("nextpage","")},topInset=72.dp,bottomInset=104.dp,openMenu={cmd("menu","")})
+                    Catalogue(s,false,act,{cmd("nextpage","")},topInset=72.dp,bottomInset=104.dp,openMenu={cmd("menu","")},reload={cmd("reload","")})
                     Box(Modifier.align(Alignment.TopCenter).fillMaxWidth().background(Brush.verticalGradient(listOf(Ink.copy(alpha=.97f),Ink.copy(alpha=.78f),Ink.copy(alpha=.12f))))){
                         Header(s,false,cmd,act)
                     }
@@ -650,15 +656,15 @@ private fun actionIcon(a:Action):String{
     }
 }
 
-@Composable private fun Catalogue(s:Screen,wide:Boolean,act:(String,Boolean)->Unit,nextPage:()->Unit,topInset:androidx.compose.ui.unit.Dp=0.dp,bottomInset:androidx.compose.ui.unit.Dp=22.dp,openMenu:()->Unit){
+@Composable private fun Catalogue(s:Screen,wide:Boolean,act:(String,Boolean)->Unit,nextPage:()->Unit,topInset:androidx.compose.ui.unit.Dp=0.dp,bottomInset:androidx.compose.ui.unit.Dp=22.dp,openMenu:()->Unit,reload:()->Unit){
     val gridState=rememberLazyGridState()
     val listState=rememberLazyListState()
-    val isGrid=s.route=="catalog"&&s.rows.size<=1&&s.rows.firstOrNull()?.cards?.isNotEmpty()==true
+    val isGrid=s.route=="catalog"&&s.rows.size==1&&s.rows.first().cards.isNotEmpty()&&s.rows.first().title.isBlank()
     val nearEnd by remember(isGrid,gridState,listState){derivedStateOf{if(isGrid){val l=gridState.layoutInfo;l.totalItemsCount>0&&(l.visibleItemsInfo.lastOrNull()?.index?:-1)>=l.totalItemsCount-12}else{val l=listState.layoutInfo;l.totalItemsCount>0&&(l.visibleItemsInfo.lastOrNull()?.index?:-1)>=l.totalItemsCount-3}}}
-    var requested by remember(s.scope){mutableIntStateOf(-1)}
-    val requestKey=s.pageRevision
-    LaunchedEffect(nearEnd){if(!nearEnd)requested=-1}
-    LaunchedEffect(nearEnd,requestKey,s.canLoadMore,s.loading,s.pageError){if(nearEnd&&s.canLoadMore&&!s.loading&&!s.pageError&&requestKey!=requested){delay(220);requested=requestKey;nextPage()}}
+    // Retry delivery if the bridge is temporarily busy. A provider request is idempotently guarded in JS.
+    LaunchedEffect(nearEnd,s.pageRevision,s.canLoadMore,s.loading,s.pageError){
+        if(nearEnd&&s.canLoadMore&&!s.loading&&!s.pageError){delay(160);while(true){nextPage();delay(1100)}}
+    }
     val heroes=if(s.route=="home")s.rows.asSequence().flatMap{it.cards.asSequence()}.filter{it.backdrop.isNotEmpty()}.distinctBy{it.title}.take(5).toList() else emptyList()
     if(isGrid){
         val rail=s.rows.first()
@@ -674,7 +680,7 @@ private fun actionIcon(a:Action):String{
         }
         if(s.actions.isNotEmpty()&&s.rows.isNotEmpty())item(key="filters"){ActionStrip(s.actions,act,wide)}
         items(s.rows,key={it.id}){rail->RailView(rail,wide,act)}
-        if(s.loading||s.pageError)item(key="more-content"){PageStatus(s,nextPage)}
+        if((s.loading||s.pageError)&&s.rows.isNotEmpty())item(key="more-content"){PageStatus(s,nextPage)}
         if(s.rows.isEmpty()&&s.loading)item{LoadingSkeleton(wide)}
         if(s.rows.isEmpty()&&!s.loading)item{
             Column(Modifier.fillMaxWidth().padding(horizontal=if(wide)64.dp else 24.dp,vertical=if(wide)64.dp else 42.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(12.dp)){
@@ -682,6 +688,7 @@ private fun actionIcon(a:Action):String{
                 Text(if(s.offline)"Кино даже без сети" else s.notice.ifBlank{"Здесь пока пусто"},color=Ivory,fontSize=if(wide)28.sp else 23.sp,fontWeight=FontWeight.SemiBold,textAlign=androidx.compose.ui.text.style.TextAlign.Center)
                 if(s.offline)Text("Скачанные материалы и сохранённые коллекции можно открыть в разделах.",color=Quiet,fontSize=15.sp,lineHeight=22.sp,textAlign=androidx.compose.ui.text.style.TextAlign.Center,modifier=Modifier.widthIn(max=420.dp))
                 if(s.route=="home"&&s.offline)Button(onClick=openMenu){Text("Открыть разделы",color=Ink)}
+                if(!s.offline)Button(onClick=reload){Text("Обновить каталог",color=Ink)}
                 if(s.actions.isNotEmpty())ActionStrip(s.actions,act,wide)
             }
         }
@@ -788,15 +795,17 @@ private fun actionIcon(a:Action):String{
     val scroll=rememberLazyListState()
     var expanded by rememberSaveable(s.scope){mutableStateOf(false)}
     val drift by remember{derivedStateOf{if(scroll.firstVisibleItemIndex==0)scroll.firstVisibleItemScrollOffset*.13f else 0f}}
+    val collapseOffset=with(androidx.compose.ui.platform.LocalDensity.current){120.dp.roundToPx()}
+    val collapsed by remember(scroll,collapseOffset){derivedStateOf{scroll.firstVisibleItemIndex>0||scroll.firstVisibleItemScrollOffset>collapseOffset}}
+    val toolbarAlpha by animateFloatAsState(if(collapsed).98f else .78f,tween(180),label="detailToolbar")
+    Box(Modifier.fillMaxSize()){
     LazyColumn(Modifier.fillMaxSize(),state=scroll,contentPadding=PaddingValues(bottom=40.dp),verticalArrangement=Arrangement.spacedBy(if(wide)28.dp else 24.dp)){
         item(key="film"){
             Column{
                 Box(Modifier.fillMaxWidth().height(if(wide)410.dp else 365.dp).clip(RoundedCornerShape(0.dp)).background(Ink)){
                     Art(s.backdrop.ifBlank{s.poster},Modifier.matchParentSize().graphicsLayer{translationY=drift;scaleX=1.025f;scaleY=1.025f})
-                    Box(Modifier.matchParentSize().background(Brush.verticalGradient(0f to Ink.copy(alpha=.32f),.28f to Color.Transparent,.52f to Ink.copy(alpha=.14f),.82f to Ink.copy(alpha=.87f),1f to Ink)))
+                    Box(Modifier.matchParentSize().background(Brush.verticalGradient(0f to Color.Transparent,.28f to Color.Transparent,.52f to Ink.copy(alpha=.14f),.82f to Ink.copy(alpha=.87f),1f to Ink)))
                     if(wide)Box(Modifier.matchParentSize().background(Brush.horizontalGradient(listOf(Ink.copy(alpha=.98f),Ink.copy(alpha=.61f),Color.Transparent))))
-                    Box(Modifier.align(Alignment.TopCenter).fillMaxWidth().height(if(wide)88.dp else 72.dp).background(Brush.verticalGradient(listOf(Ink,Ink.copy(alpha=.68f),Color.Transparent))))
-                    FocusTile(Modifier.align(Alignment.TopStart).padding(16.dp).size(44.dp).semantics{contentDescription="Назад"},shape=RoundedCornerShape(22.dp),color=Ink.copy(alpha=.68f),onClick=back){Box(Modifier.fillMaxSize(),contentAlignment=Alignment.Center){Glyph("back")}}
                     Row(Modifier.align(Alignment.BottomStart).fillMaxWidth(if(wide).74f else 1f).padding(horizontal=gutter,vertical=14.dp),verticalAlignment=Alignment.Bottom,horizontalArrangement=Arrangement.spacedBy(18.dp)){
                         if(wide&&s.poster.isNotBlank())Art(s.poster,Modifier.width(144.dp).aspectRatio(2f/3f).clip(RoundedCornerShape(12.dp)).border(1.dp,Ivory.copy(alpha=.12f),RoundedCornerShape(12.dp)))
                         Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(9.dp)){
@@ -825,8 +834,8 @@ private fun actionIcon(a:Action):String{
                 }
                 if(quick.isNotEmpty())Row(Modifier.fillMaxWidth().padding(horizontal=gutter,vertical=15.dp),horizontalArrangement=Arrangement.spacedBy(8.dp)){
                     quick.forEach{a->
-                        FocusTile(Modifier.weight(1f).heightIn(min=50.dp).semantics{contentDescription=a.title},shape=RoundedCornerShape(15.dp),color=if(a.selected)Raised else Panel,onClick={act(a.id,false)},onLong={act(a.id,true)}){
-                            Row(Modifier.fillMaxWidth().padding(vertical=15.dp,horizontal=6.dp),horizontalArrangement=Arrangement.Center,verticalAlignment=Alignment.CenterVertically){
+                        FocusTile(Modifier.weight(1f).height(48.dp).semantics{contentDescription=a.title},shape=RoundedCornerShape(15.dp),color=if(a.selected)Raised else Panel,onClick={act(a.id,false)},onLong={act(a.id,true)}){
+                            Row(Modifier.fillMaxWidth().padding(vertical=10.dp,horizontal=6.dp),horizontalArrangement=Arrangement.Center,verticalAlignment=Alignment.CenterVertically){
                                 Glyph(actionIcon(a),if(a.selected)Accent else Ivory,Modifier.size(23.dp))
                                 if(wide){Spacer(Modifier.width(8.dp));Text(a.title,fontSize=13.sp,color=Ivory,maxLines=1,overflow=TextOverflow.Ellipsis)}
                             }
@@ -835,7 +844,7 @@ private fun actionIcon(a:Action):String{
                 }
                 if(other.isNotEmpty())ActionStrip(other,act,wide)
                 if(s.description.isNotBlank())Column(Modifier.padding(horizontal=gutter),verticalArrangement=Arrangement.spacedBy(7.dp)){
-                    Text("О фильме",color=Ivory,fontSize=22.sp,fontWeight=FontWeight.SemiBold,letterSpacing=(-.4).sp)
+                    Text("Описание",color=Ivory,fontSize=22.sp,fontWeight=FontWeight.SemiBold,letterSpacing=(-.4).sp)
                     Text(s.description,color=Quiet,fontSize=15.sp,lineHeight=23.sp,maxLines=if(expanded||wide)Int.MAX_VALUE else 4,overflow=TextOverflow.Ellipsis)
                     if(!wide&&s.description.length>175)FocusTile(Modifier.fillMaxWidth().heightIn(min=42.dp),shape=RoundedCornerShape(12.dp),color=Panel,onClick={expanded=!expanded}){Row(Modifier.fillMaxWidth().padding(12.dp),horizontalArrangement=Arrangement.Center,verticalAlignment=Alignment.CenterVertically){Text(if(expanded)"Свернуть" else "Подробнее",color=Ivory,fontSize=13.sp);Spacer(Modifier.width(7.dp));Glyph("next",Quiet,Modifier.size(14.dp))}}
                 }
@@ -848,6 +857,13 @@ private fun actionIcon(a:Action):String{
                 ActionStrip((s.extraActions+s.headerActions).distinctBy{it.id},act,wide)
             }
         }
+    }
+    Box(Modifier.align(Alignment.TopCenter).fillMaxWidth().height(if(wide)96.dp else 86.dp).background(Brush.verticalGradient(0f to Ink,.42f to Ink.copy(alpha=toolbarAlpha*.72f),1f to Color.Transparent))){
+        Row(Modifier.fillMaxWidth().padding(horizontal=gutter,vertical=12.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
+            FocusTile(Modifier.size(44.dp).semantics{contentDescription="Назад"},shape=RoundedCornerShape(22.dp),color=Ink.copy(alpha=.72f),onClick=back){Box(Modifier.fillMaxSize(),contentAlignment=Alignment.Center){Glyph("back")}}
+            AnimatedVisibility(collapsed,enter=fadeIn(),exit=fadeOut()){Text(s.title,color=Ivory,fontSize=18.sp,fontWeight=FontWeight.SemiBold,maxLines=1,overflow=TextOverflow.Ellipsis)}
+        }
+    }
     }
 }
 
@@ -911,45 +927,96 @@ private fun actionIcon(a:Action):String{
     }
 }
 
+private fun optionGroup(a:Action,menu:Boolean):Int{
+    val k=(a.kind+" "+a.title).lowercase()
+    if(menu)return when{
+        listOf("history","favorite","bookmark","download","истори","избран","заклад","загруз","смотрю").any{k.contains(it)}->0
+        listOf("movie","tv","anime","film","фильм","сериал","аниме","мульт","каталог").any{k.contains(it)}->1
+        else->2
+    }
+    return when{
+        listOf("account","sync","parent","синхрон","аккаунт","профил","родитель").any{k.contains(it)}->0
+        listOf("interface","player","channel","интерфейс","плеер","канал").any{k.contains(it)}->1
+        listOf("parser","server","tmdb","cub","proxy","плагин","расширен","plugin","прокси","торр","парсер").any{k.contains(it)}->2
+        else->3
+    }
+}
+private fun optionSubtitle(a:Action):String{
+    if(a.description.isNotBlank())return a.description
+    if(a.value.isNotBlank())return a.value
+    return when(a.kind){
+        "account"->"Аккаунт и синхронизация"
+        "interface"->"Оформление и поведение"
+        "player"->"Воспроизведение и звук"
+        "tmdb"->"Метаданные и изображения"
+        "plugins"->"Установленные расширения и магазин"
+        else->""
+    }
+}
+@Composable private fun SettingsGroupTile(a:Action,wide:Boolean,act:(String,Boolean)->Unit){
+    val accent=when(optionGroup(a,false)){0->Color(0xffe9b776);1->Color(0xffe4c7a2);2->Color(0xffa7b9ab);else->Quiet}
+    FocusTile(Modifier.fillMaxWidth().heightIn(min=if(wide)88.dp else 60.dp),shape=RoundedCornerShape(12.dp),color=Color.Transparent,onClick={act(a.id,false)},onLong={act(a.id,true)}){
+        Row(Modifier.fillMaxWidth().padding(horizontal=12.dp,vertical=12.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(13.dp)){
+            Box(Modifier.size(if(wide)42.dp else 38.dp).clip(RoundedCornerShape(12.dp)).background(accent.copy(alpha=.10f)),contentAlignment=Alignment.Center){Glyph(actionIcon(a),accent,Modifier.size(23.dp))}
+            Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(3.dp)){
+                Text(a.title,color=Ivory,fontSize=if(wide)18.sp else 16.sp,fontWeight=FontWeight.Medium,lineHeight=21.sp)
+                val subtitle=optionSubtitle(a)
+                if(subtitle.isNotBlank())Text(subtitle,color=Quiet,fontSize=12.sp,lineHeight=16.sp,maxLines=2,overflow=TextOverflow.Ellipsis)
+            }
+            Glyph("next",Quiet,Modifier.size(16.dp))
+        }
+    }
+}
 @Composable private fun OptionsPage(s:Screen,wide:Boolean,act:(String,Boolean)->Unit){
-    if(s.settingsRoot&&wide){
-        LazyVerticalGrid(GridCells.Adaptive(260.dp),Modifier.fillMaxSize(),contentPadding=PaddingValues(horizontal=36.dp,vertical=16.dp),horizontalArrangement=Arrangement.spacedBy(12.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
-            items(s.actions,key={it.id}){a->
-                FocusTile(Modifier.fillMaxWidth().heightIn(min=96.dp),shape=RoundedCornerShape(18.dp),color=Panel,onClick={act(a.id,false)}){
-                    Row(Modifier.fillMaxWidth().padding(18.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(15.dp)){
-                        Glyph(actionIcon(a),Accent,Modifier.size(28.dp))
-                        Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(5.dp)){Text(a.title,color=Ivory,fontSize=19.sp,fontWeight=FontWeight.SemiBold,maxLines=2,overflow=TextOverflow.Ellipsis);if(a.value.isNotBlank())Text(a.value,color=Quiet,fontSize=13.sp,maxLines=2,overflow=TextOverflow.Ellipsis)}
-                        Glyph("next",Quiet,Modifier.size(16.dp))
+    val root=s.settingsRoot||s.route=="menu"
+    if(root){
+        val menu=s.route=="menu"
+        val titles=if(menu)listOf("Моя кинотека","Смотреть","Другие разделы") else listOf("Личное","Просмотр и оформление","Источники и расширения","Приложение")
+        val groups=s.actions.groupBy{optionGroup(it,menu)}.toSortedMap()
+        LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(horizontal=if(wide)32.dp else 18.dp,vertical=12.dp),verticalArrangement=Arrangement.spacedBy(20.dp)){
+            item(key="intro"){
+                Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(Brush.linearGradient(listOf(Raised,Panel,Ink))).padding(20.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
+                    Glyph(if(menu)"collection" else "settings",Accent,Modifier.size(30.dp))
+                    Text(if(menu)"Ваша кинотека" else "Ваш кинотеатр",color=Ivory,fontSize=if(wide)30.sp else 26.sp,fontWeight=FontWeight.SemiBold,letterSpacing=(-.6).sp)
+                    Text(if(menu)"Фильмы, сериалы и сохранённое" else "Настройте Cinema под себя",color=Quiet,fontSize=14.sp)
+                }
+            }
+            groups.forEach{(group,entries)->
+                item(key="group-"+group){
+                    Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
+                        Text(titles.getOrElse(group){"Разделы"},Modifier.padding(start=8.dp),color=Quiet,fontSize=13.sp,fontWeight=FontWeight.SemiBold)
+                        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(Panel).padding(4.dp)){
+                            if(wide){
+                                entries.chunked(2).forEachIndexed{index,pair->
+                                    if(index>0)HorizontalDivider(Modifier.padding(horizontal=12.dp),color=Hairline.copy(alpha=.45f))
+                                    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                                        pair.forEach{entry->Box(Modifier.weight(1f)){SettingsGroupTile(entry,true,act)}}
+                                        if(pair.size==1)Spacer(Modifier.weight(1f))
+                                    }
+                                }
+                            }else entries.forEachIndexed{index,entry->
+                                if(index>0)HorizontalDivider(Modifier.padding(start=62.dp,end=12.dp),color=Hairline.copy(alpha=.45f))
+                                SettingsGroupTile(entry,false,act)
+                            }
+                        }
                     }
                 }
             }
+            if(s.actions.isEmpty())item{Text(s.notice.ifBlank{"Нет доступных разделов"},Modifier.padding(20.dp),color=Quiet)}
         }
         return
     }
-    LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(horizontal=if(wide)36.dp else 18.dp,vertical=12.dp),verticalArrangement=Arrangement.spacedBy(if(s.settingsRoot)0.dp else 5.dp)){
-        if(s.route=="menu")item{
-            Column(Modifier.padding(top=8.dp,bottom=20.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
-                Text(if(s.route=="menu")"Всё под рукой" else "Ваш кинотеатр",fontSize=if(wide)36.sp else 31.sp,fontWeight=FontWeight.Bold,letterSpacing=(-1).sp,lineHeight=37.sp)
-                Text(if(s.route=="menu")"Коллекции и разделы" else "Настройте просмотр под себя",fontSize=14.sp,color=Quiet)
-            }
-        }
+    LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(horizontal=if(wide)36.dp else 18.dp,vertical=10.dp),verticalArrangement=Arrangement.spacedBy(3.dp)){
         items(s.actions,key={it.id}){item->
-            if(item.kind=="heading")Text(item.title,Modifier.padding(top=20.dp,bottom=7.dp,start=10.dp),color=Accent,fontSize=13.sp,fontWeight=FontWeight.SemiBold)
-            else if(s.settingsRoot){
-                FocusTile(Modifier.fillMaxWidth().heightIn(min=59.dp),shape=RoundedCornerShape(10.dp),color=Color.Transparent,onClick={act(item.id,false)}){
-                    Row(Modifier.fillMaxWidth().padding(horizontal=10.dp,vertical=12.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(14.dp)){
-                        Glyph(actionIcon(item),Accent,Modifier.size(24.dp));Text(item.title,Modifier.weight(1f),fontSize=16.sp,color=Ivory,fontWeight=FontWeight.Medium);Glyph("next",Quiet,Modifier.size(16.dp))
-                    }
-                }
-                HorizontalDivider(Modifier.padding(start=48.dp),color=Hairline.copy(alpha=.35f))
-            } else OptionRow(item,act,s.route=="choice")
+            if(item.kind=="heading")Text(item.title,Modifier.padding(top=18.dp,bottom=7.dp,start=12.dp),color=Accent,fontSize=13.sp,fontWeight=FontWeight.SemiBold)
+            else OptionRow(item,act,s.route=="choice")
         }
         if(s.actions.isEmpty())item{Text(s.notice.ifBlank{"Нет доступных вариантов"},Modifier.padding(20.dp),color=Quiet)}
     }
 }
 
 @Composable private fun OptionRow(a:Action,act:(String,Boolean)->Unit,choice:Boolean){
-    FocusTile(Modifier.fillMaxWidth().heightIn(min=64.dp),shape=RoundedCornerShape(16.dp),color=Panel,onClick={act(a.id,false)},onLong={act(a.id,true)}){
+    FocusTile(Modifier.fillMaxWidth().heightIn(min=56.dp),shape=RoundedCornerShape(12.dp),color=if(a.kind=="button")Panel else Color.Transparent,onClick={act(a.id,false)},onLong={act(a.id,true)}){
         Row(Modifier.fillMaxWidth().padding(horizontal=16.dp,vertical=14.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(14.dp)){
             if(!choice && a.kind !in setOf("switch","toggle","select","input","button"))Box(Modifier.size(39.dp).clip(RoundedCornerShape(11.dp)).background(Raised),contentAlignment=Alignment.Center){
                 Glyph(actionIcon(a),Accent,Modifier.size(22.dp))
@@ -979,8 +1046,9 @@ private fun actionIcon(a:Action):String{
     LaunchedEffect(query){delay(300);if(query!=lastSent){lastSent=query;cmd("query",query)}}
     val sources=s.actions.filter{it.kind=="source"}
     val history=s.actions.filter{it.kind=="history"}
-    val other=s.actions.filter{it.kind!="source"&&it.kind!="history"}
+    val other=s.actions.filter{it.kind!="source"&&it.kind!="history"&&it.kind!="heading"}
     val films=s.rows.flatMap{it.cards}.distinctBy{it.id}
+    val ordered=s.rows.sortedBy{when(it.media){"movie"->0;"tv"->1;"anime"->2;"person"->3;else->4}}
     val gutter=if(wide)30.dp else 16.dp
     Column(Modifier.fillMaxSize()){
         OutlinedTextField(query,{query=it.take(256)},Modifier.fillMaxWidth().padding(horizontal=gutter,vertical=8.dp).focusRequester(focus),
@@ -989,18 +1057,27 @@ private fun actionIcon(a:Action):String{
             keyboardOptions=KeyboardOptions(imeAction=ImeAction.Search),keyboardActions=KeyboardActions(onSearch={lastSent=query;cmd("query",query);keyboard?.hide()}),
             colors=OutlinedTextFieldDefaults.colors(focusedTextColor=Ivory,unfocusedTextColor=Ivory,focusedBorderColor=Accent,unfocusedBorderColor=Hairline,cursorColor=Accent,focusedContainerColor=Panel,unfocusedContainerColor=Panel))
         if(sources.isNotEmpty())LazyRow(contentPadding=PaddingValues(horizontal=gutter,vertical=6.dp),horizontalArrangement=Arrangement.spacedBy(8.dp)){
-            items(sources,key={it.id}){a->FocusTile(Modifier.heightIn(min=42.dp),shape=RoundedCornerShape(22.dp),color=if(a.selected)Accent else Panel,onClick={act(a.id,false)}){Text(listOf(a.title,a.value).filter{it.isNotBlank()}.joinToString(" · "),Modifier.padding(horizontal=14.dp,vertical=10.dp),color=if(a.selected)Ink else Ivory,fontSize=13.sp,fontWeight=FontWeight.Medium)}}
+            items(sources,key={it.id}){a->FocusTile(Modifier.heightIn(min=42.dp),shape=RoundedCornerShape(22.dp),color=if(a.selected)Accent else Panel,onClick={act(a.id,false)}){Text(listOf(a.title,a.value.takeIf{query.length>=3&&it!="0"}.orEmpty()).filter{it.isNotBlank()}.joinToString(" · "),Modifier.padding(horizontal=14.dp,vertical=10.dp),color=if(a.selected)Ink else Ivory,fontSize=13.sp,fontWeight=FontWeight.Medium)}}
         }
-        LazyVerticalGrid(GridCells.Adaptive(if(wide)155.dp else 103.dp),Modifier.weight(1f).fillMaxWidth(),contentPadding=PaddingValues(horizontal=gutter,vertical=16.dp),horizontalArrangement=Arrangement.spacedBy(11.dp),verticalArrangement=Arrangement.spacedBy(16.dp)){
-            if(query.isBlank()&&history.isNotEmpty())item(span={GridItemSpan(maxLineSpan)}){Column(verticalArrangement=Arrangement.spacedBy(6.dp)){Text("Недавние запросы",color=Ivory,fontSize=18.sp,fontWeight=FontWeight.SemiBold);history.forEach{h->OptionRow(h,{id,longPress->if(!longPress){query=h.title;lastSent=h.title};act(id,longPress)},false)}}}
-            if(s.loading)item(span={GridItemSpan(maxLineSpan)}){Box(Modifier.fillMaxWidth().padding(16.dp),contentAlignment=Alignment.Center){CircularProgressIndicator(Modifier.size(26.dp),color=Accent,strokeWidth=2.dp)}}
-            if(films.isEmpty()&&!s.loading)item(span={GridItemSpan(maxLineSpan)}){Text(if(query.length in 1..2)"Введите ещё немного" else s.notice.ifBlank{if(query.isBlank())"Введите название" else "Ничего не найдено"},Modifier.padding(vertical=24.dp),color=Quiet,fontSize=16.sp)}
-            for(rail in s.rows){
-                if(rail.title.isNotBlank())item(key="heading-"+rail.id,span={GridItemSpan(maxLineSpan)}){Text(rail.title,color=Ivory,fontWeight=FontWeight.SemiBold,fontSize=19.sp)}
-                items(rail.cards,key={rail.id+"-"+it.id}){film->FilmTile(film,wide,{id,longPress->keyboard?.hide();act(id,longPress)},Modifier.fillMaxWidth())}
-                if(rail.actions.isNotEmpty())item(key="actions-"+rail.id,span={GridItemSpan(maxLineSpan)}){ActionStrip(rail.actions,act,wide)}
+        LazyColumn(Modifier.weight(1f).fillMaxWidth(),contentPadding=PaddingValues(top=12.dp,bottom=28.dp),verticalArrangement=Arrangement.spacedBy(22.dp)){
+            if(query.isBlank()&&history.isNotEmpty())item(key="history"){
+                Column(verticalArrangement=Arrangement.spacedBy(10.dp)){
+                    Text("Недавние запросы",Modifier.padding(horizontal=gutter),color=Ivory,fontSize=18.sp,fontWeight=FontWeight.SemiBold)
+                    LazyRow(contentPadding=PaddingValues(horizontal=gutter),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                        items(history,key={it.id}){h->FocusTile(Modifier.heightIn(min=42.dp),shape=RoundedCornerShape(16.dp),color=Panel,onClick={query=h.title;lastSent=h.title;act(h.id,false)},onLong={act(h.id,true)}){Text(h.title,Modifier.padding(horizontal=14.dp,vertical=10.dp),color=Ivory,maxLines=1,overflow=TextOverflow.Ellipsis,fontSize=14.sp)}}
+                    }
+                }
             }
-            if(other.isNotEmpty())item(span={GridItemSpan(maxLineSpan)}){ActionStrip(other,act,wide)}
+            if(s.loading&&films.isEmpty())item(key="search-loading"){LoadingSkeleton(wide)}
+            if(films.isEmpty()&&!s.loading)item(key="search-empty"){
+                Column(Modifier.fillMaxWidth().padding(horizontal=gutter,vertical=20.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
+                    Text(if(query.isBlank())"Найдите что-то для вечера" else if(query.length<3)"Введите ещё немного" else "Результаты поиска",color=Ivory,fontSize=20.sp,fontWeight=FontWeight.SemiBold)
+                    Text(if(query.isBlank())"Название фильма, сериала или имя актёра" else s.notice.ifBlank{"Ничего не найдено"},color=Quiet,fontSize=14.sp,lineHeight=20.sp)
+                }
+            }
+            items(ordered,key={it.id}){rail->RailView(rail,wide,{id,longPress->keyboard?.hide();act(id,longPress)})}
+            if(s.loading&&films.isNotEmpty())item(key="search-progress"){Row(Modifier.fillMaxWidth().padding(16.dp),horizontalArrangement=Arrangement.Center){CircularProgressIndicator(Modifier.size(24.dp),color=Accent,strokeWidth=2.dp)}}
+            if(other.isNotEmpty())item(key="search-actions"){ActionStrip(other,act,wide)}
         }
     }
 }

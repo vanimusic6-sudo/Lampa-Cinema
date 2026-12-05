@@ -35,6 +35,7 @@ export default {
                 if(!this.items.length || this.destroyed) return
 
                 if(!new_data||!Array.isArray(new_data.results)){this.object.page=previous;this.cinemaPageError=true;return}
+                if(Number.isFinite(Number(new_data.page)))this.object.page=Math.max(this.object.page,Number(new_data.page))
                 if(!new_data.results.length){if(Number.isFinite(Number(new_data.total_pages)))this.total_pages=Number(new_data.total_pages);return}
                 if(Number.isFinite(Number(new_data.total_pages)))this.total_pages=Math.max(this.object.page,Number(new_data.total_pages))
                 let split_total = Math.ceil(new_data.results.length / this.limit_view)

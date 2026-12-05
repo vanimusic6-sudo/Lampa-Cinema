@@ -5,7 +5,7 @@ export default{
         this.cinemaEnded=false
         this.cinemaPageError=false
         this.cinemaPage=(request=false)=>{
-            const more=!!(this.items.length&&!this.destroyed&&(this.loaded.length||!this.cinemaEnded))
+            const more=!!(!this.destroyed&&(this.loaded.length||!this.cinemaEnded)&&(this.items.length||this.cinemaPageError))
             if(!request)return {more,loading:!!this.next_wait,error:!!this.cinemaPageError,revision:this.cinemaRevision}
             if(!more||this.next_wait||(!window.CinemaNative&&Date.now()-this.builded_time<1000))return false
             this.cinemaPageError=false
@@ -23,7 +23,7 @@ export default{
     },
 
     onLoadNext: function(){
-        if(!this.cinemaEnded && !this.next_wait && this.items.length && (window.CinemaNative||this.builded_time < Date.now() - 1000)){
+        if(!this.cinemaEnded && !this.next_wait && (this.items.length||this.cinemaPageError) && (window.CinemaNative||this.builded_time < Date.now() - 1000)){
             this.next_wait = true
 
             this.emit('next', (new_data)=>{

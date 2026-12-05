@@ -46,6 +46,7 @@ function add(u, params){
 
 function get(method, params = {}, oncomplete, onerror, cache = false){
     let u = url(method, params)
+    if(window.CinemaNative)network.timeout(10000)
     
     network.silent(u,(json)=>{
         json.url = method
@@ -65,7 +66,7 @@ function get(method, params = {}, oncomplete, onerror, cache = false){
         }
 
         oncomplete(Utils.addSource(json, source))
-    }, onerror, false, {
+    }, (...args)=>{if(onerror)params.cinemaFeed?onerror({cinemaFailure:true}):onerror(...args)}, false, {
         cache: cache
     })
 }
@@ -752,6 +753,7 @@ function clear(){
 
 export default {
     main,
+    get,
     menu,
     full,
     list,

@@ -15,7 +15,8 @@ function component(object){
             Api.list(object, this.build.bind(this), this.empty.bind(this))
         },
         onNext: function(resolve, reject){
-            Api.list(object, resolve.bind(this), reject.bind(this))
+            // List providers may skip filtered pages. Report their real page without mutating the shared request.
+            Api.list({...object}, resolve.bind(this), reject.bind(this))
         },
         onInstance: function(item, data){
             item.use({

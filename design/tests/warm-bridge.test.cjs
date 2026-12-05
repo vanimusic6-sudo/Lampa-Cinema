@@ -166,3 +166,10 @@ test('unknown catalogue with external artwork is not silently flattened',()=>{
  r.root.querySelectorAll=s=>s==='.selector'||s==='.card.selector,.full-person,.full-episode'?[film]:[];
  assert.equal(r.api.snapshot().route,'surface');
 });
+
+test('canonical TMDB poster paths survive a duplicate slash and a proxy prefix',()=>{
+ const r=runtime({component:'main'});
+ const film={...r.sibling,card_data:{id:7,title:'Movie',poster_path:'https://proxy.example/https://image.tmdb.org/t/p/w500//test.jpg'},textContent:'Movie'};
+ r.root.querySelectorAll=s=>s==='.card.selector,.full-person,.full-episode'?[film]:[];
+ const view=r.api.snapshot();assert.equal(view.rows[0].cards[0].poster,'https://image.tmdb.org/t/p/w342/test.jpg');
+});

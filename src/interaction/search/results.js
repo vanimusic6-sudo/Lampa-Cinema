@@ -177,6 +177,7 @@ function Results(source){
         if(source.onRender) source.onRender(line)
 
         line.create()
+        line.render(true).setAttribute('data-cinema-media',String(data.type||''))
 
         items.push(line)
 

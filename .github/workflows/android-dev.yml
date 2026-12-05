@@ -53,7 +53,7 @@ jobs:
           gradle-version: '8.9'
       - name: Compile web sources
         run: |
-          node --test design/tests/feature-production.test.mjs design/tests/warm-bridge.test.cjs
+          node --test design/tests/feature-production.test.mjs design/tests/warm-bridge.test.cjs design/tests/cinema-feed.test.mjs
           npm install --ignore-scripts --no-audit --no-fund
           npm run build:offline
           node --check index/android-offline/cinema-native.js
@@ -79,8 +79,8 @@ jobs:
           gradle -p native-android :app:compileReleaseKotlin :app:compileReleaseJavaWithJavac :app:testReleaseUnitTest --no-daemon
           gradle -p native-android :app:assembleRelease --no-daemon
           mkdir -p build/android-offline
-          cp native-android/app/build/outputs/apk/release/app-release.apk build/android-offline/Lampa-Cinema-0.7.7-DEV.apk
-          report="$("$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose --print-certs build/android-offline/Lampa-Cinema-0.7.7-DEV.apk)"
+          cp native-android/app/build/outputs/apk/release/app-release.apk build/android-offline/Lampa-Cinema-0.7.8-DEV.apk
+          report="$("$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose --print-certs build/android-offline/Lampa-Cinema-0.7.8-DEV.apk)"
           printf '%s\n' "$report"
           actual="$(printf '%s\n' "$report" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p')"
           test "$actual" = '6682816221abc795f4d07decf01afa6036ef5574d7229a667e33e7ae1be54bec'
