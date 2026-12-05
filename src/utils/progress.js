@@ -27,7 +27,7 @@ function Progress(){
         else if(typeof call==='function')works.push(call)
     }
     this.start=complete=>{
-        if(running)return
+        if(running||typeof complete!=='function')return
         running=true
         const batch=works.slice(),result=new Array(batch.length)
         let remaining=batch.length
@@ -39,7 +39,7 @@ function Progress(){
                 done=true;result[i]=data
                 if(--remaining===0){running=false;complete(result)}
             }
-            try{fun(finish)}catch(e){console.warn('Progress','task error:',e.message);finish(undefined)}
+            try{fun(finish)}catch(e){if(done)throw e;console.warn('Progress','task error:',e.message);finish(undefined)}
         })
     }
 }

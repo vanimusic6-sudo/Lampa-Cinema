@@ -85,11 +85,12 @@ function active(){
     return fallbackOffline || !nativeOnline()
 }
 
-function key(type, ...parts){
-    const profile = Permit.profile
-    return JSON.stringify(['offline', type, profile.id || '', profile.age, Boolean(Permit.child),
-        Storage.field('tmdb_lang'), ...parts])
+function profileContext(){
+    const profile=Permit.profile||{}
+    return [profile.id||'',profile.age,Boolean(Permit.child),Storage.field('tmdb_lang')]
 }
+function key(type,...parts){return JSON.stringify(['offline',type,...profileContext(),...parts])}
+function contextMatches(context){return JSON.stringify(context)===JSON.stringify(profileContext())}
 
 function saveHome(source, rows){
     if(!Array.isArray(rows)) return
@@ -104,11 +105,13 @@ function saveHome(source, rows){
 }
 
 function home(source, complete, error){
+    const context=profileContext()
     Cache.getData('cards', key('home', source)).catch(()=>null).then(snapshot=>{
+        if(!contextMatches(context))return error({offline:true,stale:true})
         const rows = ['history', 'book', 'like'].map(type=>({
             title: Lang.translate('title_' + type),
             results: Favorite.get({type}).slice(0, 20)
-        })).filter(row=>row.results.length).concat(Array.isArray(snapshot) ? snapshot : [])
+        })).filter(row=>row.results.length).concat(Array.isArray(snapshot)?snapshot.filter(row=>row&&Array.isArray(row.results)).map(row=>({...row,results:row.results.filter(card=>card&&card.id&&!card.blocked&&(card.title||card.name))})).filter(row=>row.results.length):[])
 
         if(rows.length) complete(rows)
         else error({offline: true})
@@ -123,8 +126,10 @@ function saveFull(params, result){
 }
 
 function full(params, complete, error){
+    const context=profileContext()
     Cache.getData('cards', key('full', params.source || 'tmdb', params.method, params.id)).catch(()=>null).then(movie=>{
-        if(movie) return complete({movie})
+        if(!contextMatches(context))return error({offline:true,stale:true})
+        if(movie&&!movie.blocked&&(movie.title||movie.name))return complete({movie})
 
         const card = params.card
         if(!card || Permit.child || card.blocked || !(card.title || card.name)) return error({offline: true})

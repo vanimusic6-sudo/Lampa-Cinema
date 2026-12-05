@@ -1,14 +1,16 @@
 import Template from '../template'
 import Params from './params'
 
-let components = {}
-let params = {}
+let components=Object.create(null)
+let params=Object.create(null)
+const validKey=value=>typeof value==='string'&&value.length>0&&value.length<=160&&!['__proto__','constructor','prototype'].includes(value)
 
 /**
  * Добавить компонент
  * @param {{component:string, icon:string, name:string}} data 
  */
 function addComponent(data){
+    if(!data||!validKey(data.component))return
     components[data.component] = data
 
     // Re-registration updates metadata, not an existing settings template.
@@ -38,6 +40,8 @@ function removeComponent(component){
  * @param {{component:string, param:{name:string, type:string, values:string|object, default:string|boolean}, field:{name:string, description:string|undefined}, onRender:((item)=>void)|undefined, onChange?:((e)=>void)|undefined}} data 
  */
 function addParam(data){
+    if(!data||!validKey(data.component)||!data.param||typeof data.param!=='object')return
+    if(!['title','static'].includes(data.param.type)&&!validKey(data.param.name))return
     if(!params[data.component]) params[data.component] = []
 
     const entries=params[data.component]

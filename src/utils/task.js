@@ -20,11 +20,12 @@ function Task(data){
     this.need = data.length
     let state='new',running=false,waiting=false
     this.check=()=>{
-        if(state==='running'&&this.work>=this.need){
+        if(state==='running'&&!waiting&&this.work>=this.need){
             state='done';this.onComplite()
         }
     }
     this.next=()=>{
+        if(state==='new')state='running'
         if(state!=='running'||running||waiting)return
         running=true
         try{
