@@ -19,7 +19,7 @@ export default function cinemaFeed(providers, params, onRows, onError){
             if(error){stream.phase=error.end===true?'ended':'paused';schedule();return}
             const valid=Array.isArray(rows)?rows.filter(r=>r&&Array.isArray(r.results)&&r.results.length):[]
             stream.empty=valid.length?0:stream.empty+1
-            stream.phase=stream.empty>=3?'paused':'idle'
+            stream.phase=stream.empty>=3?'paused':!first&&typeof stream.next!=='function'?'ended':'idle'
             for(const row of valid)buffer.push(row.source?row:{...row,source:stream.provider.name})
             schedule()
         }

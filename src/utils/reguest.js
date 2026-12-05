@@ -10,7 +10,7 @@ import Manifest from '../core/manifest'
 import Mirrors from '../core/mirrors'
 import Cache from './cache'
 import Utils from './utils'
-import {routeCandidates,retryable,routeResult} from '../core/cinema-network'
+import {routeCandidates,runCatalogueRoutes} from '../core/cinema-network'
 
 let bad_mirrors = {}
 
@@ -56,7 +56,7 @@ function Request(){
      * @param {Object} post_data данные для пост запроса
      */
     this.get = function(url, complete, error, post_data){
-        clear()
+        this.clear()
 
         go({
             url: url,
@@ -193,10 +193,10 @@ function Request(){
             post_data: post_data,
 
             complite: function(data){
-                if(_last && _last.complete) _last.complete(data);
+                if(_last===call){_last=null;if(call.complete)call.complete(data)}
             },
             error: function(data){
-                if(_last && _last.error) _last.error(data);
+                if(_last===call){_last=null;if(call.error)call.error(data)}
             },
 
             end: function(){
@@ -248,6 +248,7 @@ function Request(){
      */
     this.clear = function(){
         _calls = [];
+        _last = null;
     }
 
     /**
@@ -333,26 +334,20 @@ function Request(){
         params.url = params.url || 'no url'
 
         let error     = false
-        if(window.CinemaNative&&params.cinemaMetadata&&!params.post_data&&!params.headers&&!params.beforeSend&&!params.withCredentials&&(!params.type||String(params.type).toUpperCase()==='GET')){
+        if(window.CinemaNative&&!params.cinemaRouted&&params.cinemaMetadata&&!params.post_data&&!params.headers&&!params.beforeSend&&!params.withCredentials&&(!params.type||String(params.type).toUpperCase()==='GET')){
             const routes=routeCandidates(params.url,params.cinemaMetadata,['true','1'].includes(String(Storage.field('proxy_tmdb_auto')))||['true','1'].includes(String(Storage.field('proxy_tmdb'))))
             if(routes.length){
-                const original=params.url,started=Date.now();let index=0
+                const original=params.url
                 const done=(xhr,exception)=>{if(params.before_error)params.before_error(xhr,exception);if(params.error)params.error(xhr,exception);if(params.after_error)params.after_error(xhr,exception);if(params.end)params.end()}
-                const attempt=()=>{
-                    if(params.cinemaActive&&!params.cinemaActive())return
-                    const url=routes[index++],remaining=16000-(Date.now()-started)
-                    if(remaining<=0)return done({status:0},'timeout')
-                    request({...params,url,cinemaCacheUrl:original,cinemaRouted:true,attempts:0,timeout:Math.min(5500,remaining),complite:data=>{routeResult(url,true);if(params.complite)params.complite(data)}},(xhr,exception)=>{
-                        if(params.cinemaActive&&!params.cinemaActive())return
-                        if(retryable(Number(xhr.status)||0,exception)){routeResult(url,false);if(index<routes.length&&Date.now()-started<16000)return attempt()}
-                        done(xhr,exception)
-                    })
-                };attempt();return
+                runCatalogueRoutes(routes,(url,timeout,last,ok,fail)=>{
+                    request({...params,url,cinemaCacheUrl:original,cinemaRouted:true,cinemaAllowStale:last,attempts:0,timeout,complite:ok},fail)
+                },(data,cached)=>{if(params.complite)params.complite(data,cached)},done,params.cinemaActive)
+                return
             }
         }
         let hasmirror = Manifest.cub_mirrors.find(m=>params.url.indexOf(m) >= 0)
         if(window.CinemaNative){
-            try{const u=new URL(params.url);hasmirror=Manifest.cub_mirrors.find(m=>u.hostname===m||u.hostname.endsWith('.'+m));if(params.post_data||params.headers||params.beforeSend||params.withCredentials||(params.type&&String(params.type).toUpperCase()!=='GET'))hasmirror=null}catch(e){hasmirror=null}
+            try{const u=new URL(params.url);hasmirror=!params.cinemaMetadata&&Manifest.cub_mirrors.find(m=>u.hostname===m||u.hostname.endsWith('.'+m));if(params.post_data||params.headers||params.beforeSend||params.withCredentials||(params.type&&String(params.type).toUpperCase()!=='GET'))hasmirror=null}catch(e){hasmirror=null}
         }
         
         if(hasmirror){
@@ -462,6 +457,8 @@ function Request(){
         let cache_old  = false
 
         var error = function(jqXHR, exception){
+            if(params.cinemaActive&&!params.cinemaActive())return
+            jqXHR=jqXHR||{status:0}
             if(params.attempts && params.attempts > 0){
                 params.attempts--
 
@@ -471,7 +468,7 @@ function Request(){
             }
 
             // Если есть старый кеш отдаем его
-            if(cache_old){
+            if(cache_old&&(!params.cinemaRouted||params.cinemaAllowStale)){
                 console.log('Request','use old cache for:', String(params.url).split('?')[0])
 
                 return success(cache_old, true)
@@ -512,6 +509,7 @@ function Request(){
 
         let success = function(data, fromcache = false){
             function sendSuccess(send_data){
+                if(params.cinemaActive&&!params.cinemaActive())return
                 if(params.cache && params.cache.life > 0 && !fromcache) {
                     cacheSet(params, send_data)
                 }
@@ -520,7 +518,7 @@ function Request(){
 
                 if(params.complite){
                     try{
-                        params.complite(send_data)
+                        params.complite(send_data,fromcache)
                     }
                     catch(e){
                         console.error('Request','complete error:', e.message + "\n\n" + e.stack)
@@ -562,7 +560,9 @@ function Request(){
                 let use = Storage.field('torrserver_auth')
 				let srv = Storage.get(Storage.field('torrserver_use_link') == 'two' ? 'torrserver_url_two' : 'torrserver_url')
 
-				if(use && srv && params.url.indexOf(srv) >= 0){
+				let sameServer=false
+                try{const target=new URL(params.url),server=new URL(srv);sameServer=target.origin===server.origin}catch(e){}
+                if(use && srv && sameServer){
                     let authorization = "Basic " + Base64.encode(Storage.get('torrserver_login')+':'+Storage.value('torrserver_password'))
 
                     xhr.setRequestHeader("Authorization", authorization)
@@ -592,6 +592,7 @@ function Request(){
         }
 
         cacheGet(params, (cached, old)=>{
+            if(params.cinemaActive&&!params.cinemaActive())return
             // Запомнить что есть старый кеш на случай ошибки что бы отдать его
             cache_old = old
 
