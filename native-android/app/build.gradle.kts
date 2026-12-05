@@ -26,8 +26,8 @@ android {
         applicationId = "com.vanimusic.lampa.offline.player"
         minSdk = 24
         targetSdk = 35
-        versionCode = 54
-        versionName = "0.9.6"
+        versionCode = 55
+        versionName = "0.9.7"
     }
     signingConfigs {
         create("permanent") {

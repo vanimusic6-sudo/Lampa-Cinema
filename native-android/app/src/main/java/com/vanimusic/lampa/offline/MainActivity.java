@@ -35,7 +35,6 @@ import android.widget.FrameLayout;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.net.URI;
-import java.net.URISyntaxException;
 import java.net.URLConnection;
 import java.util.Collections;
 import java.util.Locale;
@@ -167,14 +166,16 @@ public class MainActivity extends ComponentActivity {
             try{connectivity.unregisterNetworkCallback(networkCallback);}catch(IllegalArgumentException ignored){}
             watchingNetwork=false;
         }
+        if(activeReply!=null)activeReply.finish(false);
         super.onStop();
     }
 
     private void updateConnectivity() {
         if (browser == null || connectivity == null) return;
 
-        Network network = connectivity.getActiveNetwork();
-        NetworkCapabilities caps = network != null ? connectivity.getNetworkCapabilities(network) : null;
+        NetworkCapabilities caps;
+        try{Network network=connectivity.getActiveNetwork();caps=network!=null?connectivity.getNetworkCapabilities(network):null;}
+        catch(SecurityException ignored){return;}
         // Android's validation probe and a catalog provider can have different
         // reachability, especially through VPNs and filtered networks.
         browser.setNetworkAvailable(caps != null && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
@@ -202,7 +203,7 @@ public class MainActivity extends ComponentActivity {
     private void clearChoice(){
         if(choiceTimeout!=null){ui.removeCallbacks(choiceTimeout);choiceTimeout=null;}
         AlertDialog dialog=playerDialog;playerDialog=null;
-        if(dialog!=null)dialog.dismiss();
+        if(dialog!=null){dialog.setOnDismissListener(null);dialog.dismiss();}
     }
     private void connectPlayerPort(WebView view){
         WebMessagePort[] channel=view.createWebMessageChannel();
@@ -215,7 +216,7 @@ public class MainActivity extends ComponentActivity {
                     JSONObject request=new JSONObject(data);
                     int id=request.getInt("id");long expires=request.getLong("expires");
                     PlayerReply reply=new PlayerReply(port,view,id);
-                    if(!hasWindowFocus()||!CinemaHostPolicy.fresh(System.currentTimeMillis(),expires)){reply.finish(false);return;}
+                    if(id<=0||!hasWindowFocus()||!CinemaHostPolicy.fresh(System.currentTimeMillis(),expires)){reply.finish(false);return;}
                     if("reset".equals(request.optString("action"))){reply.finish(resetPlayer());return;}
                     if(activeReply!=null){reply.finish(false);return;}
                     activeReply=reply;
@@ -271,7 +272,7 @@ public class MainActivity extends ComponentActivity {
         choiceTimeout=()->reply.finish(false);
         ui.postDelayed(choiceTimeout,CinemaHostPolicy.CHOICE_TIMEOUT_MS);
         reply.send(false,true);
-        playerDialog.show();
+        try{playerDialog.show();}catch(RuntimeException ignored){reply.finish(false);}
     }
 
     private void openPlayer(JSONObject request,PlayerReply reply){
@@ -336,6 +337,7 @@ public class MainActivity extends ComponentActivity {
 
     @Override
     public void onBackPressed() {
+        if(activeReply!=null){activeReply.finish(false);return;}
         if (browser == null) {
             super.onBackPressed();
             return;
@@ -353,6 +355,7 @@ public class MainActivity extends ComponentActivity {
     @Override
     protected void onDestroy() {
         closePlayerPort();
+        ui.removeCallbacksAndMessages(null);
         if (browser != null) {
             if(browser.getParent() instanceof android.view.ViewGroup)((android.view.ViewGroup)browser.getParent()).removeView(browser);
             browser.destroy();

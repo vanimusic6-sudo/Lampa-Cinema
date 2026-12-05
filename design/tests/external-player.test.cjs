@@ -1,0 +1,28 @@
+const test=require('node:test');const assert=require('node:assert/strict');const fs=require('node:fs');
+function runtime(){
+ let accept,now=1000,token=0;const timers=new Map(),sent=[];
+ const port={postMessage:data=>sent.push(JSON.parse(data))};
+ const win={lampa_offline_bundle:true,location:{origin:'https://appassets.androidplatform.net'},addEventListener:(name,fn)=>accept=fn,removeEventListener(){}};
+ const src=fs.readFileSync('src/core/offline_player.js','utf8').replace('export default {','return {');
+ const api=new Function('window','URL','Date','setTimeout','clearTimeout',src)(win,URL,{now:()=>now},(fn,delay)=>{timers.set(++token,{fn,delay});return token},id=>timers.delete(id));
+ accept({source:null,data:'lampa-offline-player',ports:[port]});
+ return {api,sent,timers,reply:data=>port.onmessage({data:JSON.stringify(data)})};
+}
+test('external chooser pending is not success and only matching result settles',async()=>{
+ const r=runtime();let result;
+ const p=r.api.open({url:'https://media.example/video.mp4'}).then(x=>result=x);const id=r.sent[0].id;
+ r.reply({id,pending:true,opened:false});await Promise.resolve();assert.equal(result,undefined);assert.equal([...r.timers.values()][0].delay,62000);
+ r.reply({id:id+1,opened:true});await Promise.resolve();assert.equal(result,undefined);
+ r.reply({id,opened:true});await p;assert.equal(result,true);assert.equal(r.timers.size,0);
+});
+test('external chooser cancellation and duplicate messages cannot launch a second request',async()=>{
+ const r=runtime();const p=r.api.open({url:'https://media.example/video.mp4'});const id=r.sent[0].id;
+ assert.equal(await r.api.open({url:'https://media.example/other.mp4'}),false);assert.equal(r.api.reset(),false);
+ r.reply({id,pending:true});r.reply({id,opened:false});assert.equal(await p,false);
+ const next=r.api.open({url:'https://media.example/next.mp4'});r.reply({id,opened:true});
+ r.reply({id:r.sent[1].id,opened:false});assert.equal(await next,false);
+});
+test('external player timeout and invalid URLs settle safely',async()=>{
+ const r=runtime();assert.equal(await r.api.open(null),false);assert.equal(await r.api.open({url:'file:///secret'}),false);
+ const p=r.api.open({url:'https://media.example/video.mp4'});[...r.timers.values()][0].fn();assert.equal(await p,false);assert.equal(r.api.reset(),true);
+});

@@ -12,7 +12,7 @@ function available(){
 
 function acceptPort(event){
     // A frame can post its own MessagePort, but it always has a window source.
-    if(event.source !== null || event.data !== 'lampa-offline-player' || !event.ports[0]) return
+    if(event.source!==null||event.data!=='lampa-offline-player'||!event.ports||!event.ports[0])return
 
     window.removeEventListener('message', acceptPort)
     port = event.ports[0]
@@ -27,7 +27,7 @@ function acceptPort(event){
 if(available()) window.addEventListener('message', acceptPort)
 
 function open(data, youtube = false){
-    if(!port || typeof data.url !== 'string') return Promise.resolve(false)
+    if(!port||!data||typeof data.url!=='string')return Promise.resolve(false)
 
     let url
     try{ url = new URL(data.url) }
@@ -65,7 +65,7 @@ function open(data, youtube = false){
 }
 
 function reset(){
-    if(!port)return false
+    if(!port||pending)return false
     try{port.postMessage(JSON.stringify({id:++nextId,expires:Date.now()+1500,action:'reset'}));return true}catch(e){return false}
 }
 export default {available, open, reset}

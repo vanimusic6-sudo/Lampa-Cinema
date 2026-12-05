@@ -35,6 +35,6 @@ final class CinemaHostPolicy {
         return uri!=null&&"https".equalsIgnoreCase(uri.getScheme())&&uri.getHost()!=null&&!ASSET_HOST.equalsIgnoreCase(uri.getHost())&&uri.getRawUserInfo()==null?uri:null;
     }
     static boolean fresh(long now,long expires) {
-        return expires>=now&&expires-now<=3000;
+        return now>=0&&expires>=now&&expires-now<=3000;
     }
 }
