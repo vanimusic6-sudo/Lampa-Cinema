@@ -1,19 +1,33 @@
 package com.vanimusic.lampa.offline;
 
-/** Playback presentation state, independent of Android and the decoder. */
+/** Owns scrubbing and the brief interval between sending seek and decoder acknowledgment. */
 final class CinemaPlaybackState {
-    private double duration;
-    private double position;
-    private boolean dragging;
+    private static final long SEEK_TIMEOUT_MS=1600;
+    private double duration, position;
+    private int revision=Integer.MIN_VALUE;
+    private boolean dragging, awaiting;
+    private long deadline;
 
     double position(){return position;}
-    double duration(){return duration;}
     boolean dragging(){return dragging;}
-    void update(double reported,double length){
-        duration=Double.isFinite(length)?Math.max(0,length):0;
-        if(!dragging)position=clamp(reported);
+    boolean awaiting(){return awaiting;}
+    void update(double reported,double length,int revision,long now){
+        double nextDuration=Double.isFinite(length)?Math.max(0,length):0;
+        if(this.revision!=revision||Math.abs(duration-nextDuration)>2.0){
+            dragging=false;awaiting=false;
+        }
+        this.revision=revision;
+        duration=nextDuration;
+        double actual=clamp(reported);
+        if(dragging){position=clamp(position);return;}
+        if(awaiting&&now<deadline&&Math.abs(actual-position)>1.5)return;
+        awaiting=false;
+        position=actual;
     }
-    void drag(double value){if(duration>0){dragging=true;position=clamp(value);}}
-    double release(){dragging=false;return position;}
+    void drag(double value){if(duration>0&&Double.isFinite(value)){awaiting=false;dragging=true;position=clamp(value);}}
+    double release(long now){
+        if(!dragging||duration<=0)return Double.NaN;
+        dragging=false;awaiting=true;deadline=now+SEEK_TIMEOUT_MS;return position;
+    }
     private double clamp(double value){return Double.isFinite(value)?Math.max(0,Math.min(duration,value)):0;}
 }
