@@ -119,3 +119,24 @@ test('native metadata route health is bounded, HTTPS-only and does not rewrite a
  const u='https://tmdb.cub.best/movie/popular?language=ru';let routes=r.routeCandidates(u,'cub',true,100);assert.equal(routes.length,3);assert.equal(routes[0],u);r.routeResult(u,false,100);routes=r.routeCandidates(u,'cub',true,101);assert.equal(routes[0].includes('cub.best'),false);assert.equal(r.routeCandidates(u,'cub',true,50000)[0],u);
  const tm='https://apitmdb.cub.best/3/movie/popular?email=test%40example.com';assert.equal(r.routeCandidates(tm,'tmdb',true,50000).find(x=>x.includes('api.themoviedb.org')).includes('email='),false);assert.equal(r.routeCandidates('https://evil.test/tmdb.cub.best','cub').length,0);assert.equal(r.routeCandidates('http://tmdb.cub.best/movie','cub').length,0);assert.equal(r.retryable(403,'error'),true);assert.equal(r.retryable(404,'error'),false);assert.equal(r.retryable(0,'abort'),false);
 });
+
+test('empty providers stop rather than spinning and retry on explicit demand',async()=>{
+ let attempts=0,next;const p={name:'tmdb',main:(_,ok)=>{attempts++;ok([]);return ok=>{attempts++;ok([])}}};
+ const first=await new Promise(resolve=>{next=feed([p],{},rows=>resolve({rows}),error=>resolve({error}))});
+ try{assert.equal(first.error.end,false);assert.equal(attempts,3);assert.equal((await nextResult(next)).error.end,false);assert.equal(attempts,6)}finally{next.cancel()}
+});
+test('one-shot provider ignores duplicate callbacks and keeps its last row',async()=>{
+ let next;const p={name:'cub',main:(_,ok,fail)=>{ok([row('cub',1,1)]);ok([row('cub',1,2)]);fail({end:false})}};
+ const first=await new Promise((ok,fail)=>{next=feed([p],{},ok,fail)});try{assert.equal(first[0].results[0].id,1);assert.equal((await nextResult(next)).error.end,true)}finally{next.cancel()}
+});
+test('catalogue transport retries once per route and ignores duplicate or cancelled callbacks',()=>{
+ const src=readFileSync('src/core/cinema-network.js','utf8').replace(/export function/g,'function');const r=new Function('URL',src+';return {runCatalogueRoutes}')(URL);
+ const routes=['https://tmdb.cub.best/movie','https://tmdb.cub.black/movie'];let calls=[],ok=[],errors=[],active=true,now=0;
+ r.runCatalogueRoutes(routes,(url,timeout,last,success,fail)=>calls.push({url,timeout,last,success,fail}),v=>ok.push(v),e=>errors.push(e),()=>active,()=>now);
+ assert.equal(calls.length,1);assert.equal(calls[0].timeout,5500);calls[0].fail({status:403},'error');assert.equal(calls.length,2);calls[0].success('late');assert.equal(ok.length,0);calls[1].success('fresh');calls[1].fail({status:500},'error');assert.deepEqual(ok,['fresh']);assert.equal(errors.length,0);
+ calls=[];ok=[];r.runCatalogueRoutes(routes,(url,timeout,last,success,fail)=>calls.push({success,fail}),v=>ok.push(v),e=>errors.push(e),()=>active,()=>now);active=false;calls[0].fail({status:0},'timeout');assert.equal(calls.length,1);assert.equal(ok.length,0);
+});
+test('metadata tokens never move to another host',()=>{
+ const src=readFileSync('src/core/cinema-network.js','utf8').replace(/export function/g,'function');const r=new Function('URL',src+';return {routeCandidates}')(URL);
+ const url='https://tmdb.cub.best/movie?access_token=private';assert.deepEqual(r.routeCandidates(url,'cub'),[url]);assert.deepEqual(r.routeCandidates(url,'toString'),[]);
+});

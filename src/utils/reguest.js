@@ -148,6 +148,7 @@ function Request(){
 
         _calls.push(call)
 
+        const take=()=>{const i=_calls.indexOf(call);if(i<0)return false;_calls.splice(i,1);return true}
         var data = {
             url: url,
 
@@ -155,10 +156,10 @@ function Request(){
 
             cinemaActive: ()=>_calls.indexOf(call)!==-1,
             complite: function(data){
-                if(_calls.indexOf(call) !== -1 && call.complete) call.complete(data);
+                if(take()&&call.complete)call.complete(data);
             },
             error: function(data){
-                if(_calls.indexOf(call) !== -1 && call.error) call.error(data);
+                if(take()&&call.error)call.error(data);
             },
 
             end: function(){
@@ -167,7 +168,7 @@ function Request(){
         }
 
         Arrays.extend(data, add_params, true);
-        
+        data.cinemaReplay=()=>this.silent(url,complete,error,post_data,params)
         go(data)
     }
 
@@ -220,6 +221,7 @@ function Request(){
 
         _calls.push(call)
 
+        const take=()=>{const i=_calls.indexOf(call);if(i<0)return false;_calls.splice(i,1);return true}
         var data = {
             url: url,
 
@@ -227,10 +229,10 @@ function Request(){
 
             cinemaActive: ()=>_calls.indexOf(call)!==-1,
             complite: function(data){
-                if(_calls.indexOf(call) !== -1 && call.complete) call.complete(data);
+                if(take()&&call.complete)call.complete(data);
             },
             error: function(data){
-                if(_calls.indexOf(call) !== -1 && call.error) call.error(data);
+                if(take()&&call.error)call.error(data);
             },
 
             end: function(){
@@ -239,7 +241,7 @@ function Request(){
         }
 
         Arrays.extend(data, add_params, true);
-
+        data.cinemaReplay=()=>this.native(url,complete,error,post_data,params)
         native(data)
     }
 
@@ -257,7 +259,9 @@ function Request(){
      */
     this.again = function(custom){
         if(custom || last_request){
-            go(custom || last_request);
+            const next=custom||last_request
+            if(!custom&&typeof next.cinemaReplay==='function')next.cinemaReplay()
+            else go(next);
         }
     }
 
@@ -338,6 +342,7 @@ function Request(){
             const routes=routeCandidates(params.url,params.cinemaMetadata,['true','1'].includes(String(Storage.field('proxy_tmdb_auto')))||['true','1'].includes(String(Storage.field('proxy_tmdb'))))
             if(routes.length){
                 const original=params.url
+                last_request=params
                 const done=(xhr,exception)=>{if(params.before_error)params.before_error(xhr,exception);if(params.error)params.error(xhr,exception);if(params.after_error)params.after_error(xhr,exception);if(params.end)params.end()}
                 runCatalogueRoutes(routes,(url,timeout,last,ok,fail)=>{
                     request({...params,url,cinemaCacheUrl:original,cinemaRouted:true,cinemaAllowStale:last,attempts:0,timeout,complite:ok},fail)
@@ -503,7 +508,7 @@ function Request(){
 
         listener.send('go');
 
-        last_request = params;
+        if(!params.cinemaRouted)last_request = params;
 
         if(params.start) params.start();
 
@@ -638,7 +643,7 @@ function Request(){
 
         listener.send('go');
 
-        last_request = params;
+        if(!params.cinemaRouted)last_request = params;
 
         if(params.start) params.start();
 
