@@ -116,6 +116,7 @@ import javax.net.ssl.HttpsURLConnection
     val currentCmd by rememberUpdatedState(cmd)
     val normalized=normalizedQuery(query)
     val pending=normalized!=normalizedQuery(s.query)
+    val waiting=pending&&normalized.length>=3
     val keyboard=LocalSoftwareKeyboardController.current
     val focus=remember{FocusRequester()}
     LaunchedEffect(s.scope){if(!wide){delay(100);runCatching{focus.requestFocus()};keyboard?.show()}}
@@ -123,7 +124,7 @@ import javax.net.ssl.HttpsURLConnection
     val sources=s.actions.filter{it.kind=="source"}
     val history=s.actions.filter{it.kind=="history"}
     val other=s.actions.filter{it.kind!="source"&&it.kind!="history"&&it.kind!="heading"}
-    val films=remember(s.rows){s.rows.flatMap{it.cards}.distinctBy{it.id}}
+    val hasFilms=remember(s.rows){s.rows.any{it.cards.isNotEmpty()}}
     val ordered=remember(s.rows){s.rows.sortedBy{when(it.media){"movie"->0;"tv"->1;"anime"->2;"person"->3;else->4}}}
     val gutter=if(wide)30.dp else 16.dp
     Column(Modifier.fillMaxSize()){
@@ -140,19 +141,19 @@ import javax.net.ssl.HttpsURLConnection
                 Column(verticalArrangement=Arrangement.spacedBy(10.dp)){
                     Text("Недавние запросы",Modifier.padding(horizontal=gutter),color=Ivory,fontSize=18.sp,fontWeight=FontWeight.SemiBold)
                     LazyRow(contentPadding=PaddingValues(horizontal=gutter),horizontalArrangement=Arrangement.spacedBy(8.dp)){
-                        items(history,key={it.id}){h->FocusTile(Modifier.heightIn(min=42.dp),shape=RoundedCornerShape(16.dp),color=Panel,onClick={query=h.title;lastSent=h.title;act(h.id,false)},onLong={act(h.id,true)}){Text(h.title,Modifier.padding(horizontal=14.dp,vertical=10.dp),color=Ivory,maxLines=1,overflow=TextOverflow.Ellipsis,fontSize=14.sp)}}
+                        items(history,key={it.id}){h->FocusTile(Modifier.heightIn(min=42.dp),shape=RoundedCornerShape(16.dp),color=Panel,onClick={query=h.title;lastSent=normalizedQuery(h.title);act(h.id,false)},onLong={act(h.id,true)}){Text(h.title,Modifier.padding(horizontal=14.dp,vertical=10.dp),color=Ivory,maxLines=1,overflow=TextOverflow.Ellipsis,fontSize=14.sp)}}
                     }
                 }
             }
-            if((pending||s.loading)&&films.isEmpty())item(key="search-loading"){Row(Modifier.fillMaxWidth().padding(24.dp),horizontalArrangement=Arrangement.Center){CircularProgressIndicator(Modifier.size(24.dp),color=Accent,strokeWidth=2.dp)}}
-            if(films.isEmpty()&&!s.loading&&!pending)item(key="search-empty"){
+            if((waiting||s.loading)&&!hasFilms)item(key="search-loading"){Row(Modifier.fillMaxWidth().padding(24.dp),horizontalArrangement=Arrangement.Center){CircularProgressIndicator(Modifier.size(24.dp),color=Accent,strokeWidth=2.dp)}}
+            if((!hasFilms||pending)&&!s.loading&&!waiting)item(key="search-empty"){
                 Column(Modifier.fillMaxWidth().padding(horizontal=gutter,vertical=20.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
                     Text(if(query.isBlank())"Найдите что-то для вечера" else if(query.length<3)"Введите ещё немного" else "Результаты поиска",color=Ivory,fontSize=20.sp,fontWeight=FontWeight.SemiBold)
                     Text(if(query.isBlank())"Название фильма, сериала или имя актёра" else s.notice.ifBlank{"Ничего не найдено"},color=Quiet,fontSize=14.sp,lineHeight=20.sp)
                 }
             }
             items(if(pending)emptyList() else ordered,key={it.id}){rail->RailView(rail,wide,{id,longPress->keyboard?.hide();act(id,longPress)})}
-            if((pending||s.loading)&&films.isNotEmpty())item(key="search-progress"){Row(Modifier.fillMaxWidth().padding(16.dp),horizontalArrangement=Arrangement.Center){CircularProgressIndicator(Modifier.size(24.dp),color=Accent,strokeWidth=2.dp)}}
+            if((waiting||s.loading)&&hasFilms)item(key="search-progress"){Row(Modifier.fillMaxWidth().padding(16.dp),horizontalArrangement=Arrangement.Center){CircularProgressIndicator(Modifier.size(24.dp),color=Accent,strokeWidth=2.dp)}}
             if(other.isNotEmpty())item(key="search-actions"){ActionStrip(other,act,wide)}
         }
     }

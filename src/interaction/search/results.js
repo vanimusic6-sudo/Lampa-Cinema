@@ -64,6 +64,7 @@ function Results(source){
         clearTimeout(timer);clearTimeout(watchdog)
         const ticket=++revision
         searching=false
+        if(window.CinemaNative){query=value;this.clear();if(value.length>=3)this.loading()}
 
         if(value.length >= 3){
             timer = setTimeout(()=>{
@@ -71,7 +72,7 @@ function Results(source){
                 searching=true
                 query = value
 
-                this.loading()
+                if(!window.CinemaNative)this.loading()
 
                 const fail=()=>{if(destroyed||ticket!==revision||!searching)return;revision++;searching=false;clearTimeout(watchdog);this.clear();html.empty().append(Template.elem('div',{class:'search-looking__text',text:'Не удалось получить результаты. Повторите поиск.'}));this.listener.send('finded',{count:0,data:[]});};
                 watchdog=setTimeout(fail,18000)

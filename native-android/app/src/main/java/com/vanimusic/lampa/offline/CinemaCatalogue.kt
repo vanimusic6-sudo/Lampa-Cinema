@@ -134,8 +134,8 @@ import javax.net.ssl.HttpsURLConnection
         val rail=s.rows.first()
         LazyVerticalGrid(columns=GridCells.Adaptive(if(wide)150.dp else 103.dp),state=gridState,modifier=Modifier.fillMaxSize(),contentPadding=PaddingValues(start=if(wide)26.dp else 16.dp,end=if(wide)26.dp else 16.dp,top=topInset+12.dp,bottom=bottomInset),horizontalArrangement=Arrangement.spacedBy(12.dp),verticalArrangement=Arrangement.spacedBy(16.dp)){
             if(s.actions.isNotEmpty())item(span={GridItemSpan(maxLineSpan)}){ActionStrip(s.actions,act,wide)}
-            items(rail.cards,key={it.id}){FilmTile(it,wide,act,Modifier.fillMaxWidth())}
-            items(rail.actions,key={it.id}){a->FocusTile(Modifier.fillMaxWidth().heightIn(min=90.dp),onClick={act(a.id,false)}){Text(a.title,Modifier.padding(12.dp),maxLines=3,overflow=TextOverflow.Ellipsis)}}
+            items(rail.cards,key={"film:"+it.id}){FilmTile(it,wide,act,Modifier.fillMaxWidth())}
+            items(rail.actions,key={"action:"+it.id}){a->FocusTile(Modifier.fillMaxWidth().heightIn(min=90.dp),onClick={act(a.id,false)}){Text(a.title,Modifier.padding(12.dp),maxLines=3,overflow=TextOverflow.Ellipsis)}}
             if(s.loading||s.pageError)item(span={GridItemSpan(maxLineSpan)}){PageStatus(s,nextPage)}
         }
     } else LazyColumn(Modifier.fillMaxSize(),state=listState,contentPadding=PaddingValues(top=topInset,bottom=bottomInset),verticalArrangement=Arrangement.spacedBy(if(wide)30.dp else 23.dp)){
@@ -222,8 +222,8 @@ import javax.net.ssl.HttpsURLConnection
             }
         }
         LazyRow(contentPadding=PaddingValues(horizontal=gutter),horizontalArrangement=Arrangement.spacedBy(if(wide)14.dp else 10.dp)){
-            items(rail.cards,key={it.id}){f->FilmTile(f,wide,act,Modifier.width(when(f.shape){"logo"->if(wide)180.dp else 142.dp;"episode"->if(wide)228.dp else 174.dp;"person"->if(wide)114.dp else 94.dp;else->if(wide)148.dp else 122.dp}))}
-            items(rail.actions.drop(1),key={it.id}){a->FocusTile(Modifier.width(124.dp).height(150.dp),onClick={act(a.id,false)}){Box(Modifier.fillMaxSize().padding(12.dp),contentAlignment=Alignment.Center){Text(a.title,maxLines=4,overflow=TextOverflow.Ellipsis)}}}
+            items(rail.cards,key={"film:"+it.id}){f->FilmTile(f,wide,act,Modifier.width(when(f.shape){"logo"->if(wide)180.dp else 142.dp;"episode"->if(wide)228.dp else 174.dp;"person"->if(wide)114.dp else 94.dp;else->if(wide)148.dp else 122.dp}))}
+            items(rail.actions.drop(1),key={"action:"+it.id}){a->FocusTile(Modifier.width(124.dp).height(150.dp),onClick={act(a.id,false)}){Box(Modifier.fillMaxSize().padding(12.dp),contentAlignment=Alignment.Center){Text(a.title,maxLines=4,overflow=TextOverflow.Ellipsis)}}}
         }
     }
 }

@@ -211,7 +211,7 @@ internal fun optionSubtitle(a:Action):String{
     }
 }
 @Composable internal fun OptionsPage(s:Screen,wide:Boolean,act:(String,Boolean)->Unit,cmd:(String,String)->Unit){
-    val groups=remember(s.actions){s.actions.groupBy{optionGroup(it,false)}.toSortedMap()}
+    val groups=remember(s.actions){s.actions.filter{it.kind!="heading"}.distinctBy{it.id}.groupBy{optionGroup(it,false)}.toSortedMap()}
     val gutter=if(wide)36.dp else 18.dp
     val advanced=remember(s.actions){settingSections(s.actions,true)}
     val simple=remember(s.actions){settingSections(s.actions,false)}
@@ -244,7 +244,7 @@ internal fun optionSubtitle(a:Action):String{
                 else OptionRow(item,act,s.route=="choice")
             }
         }
-        if(s.actions.isEmpty())item{Text(s.notice.ifBlank{"Нет доступных вариантов"},Modifier.padding(20.dp),color=Quiet)}
+        if(s.actions.none{it.kind!="heading"})item{Text(s.notice.ifBlank{"Нет доступных вариантов"},Modifier.padding(20.dp),color=Quiet)}
 
     }
 }

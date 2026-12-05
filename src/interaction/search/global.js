@@ -220,7 +220,7 @@ function setNativeQuery(value, immediate = false){
     if(!keyboard || !sources || !document.body.classList.contains('search--open')) return false
     if(typeof value !== 'string' || value.length > 256) return false
     nativeUpdate=true
-    try{keyboard.value(value)}finally{nativeUpdate=false}
+    try{keyboard.value(value);input=value}finally{nativeUpdate=false}
     sources.search(value, immediate)
     return true
 }

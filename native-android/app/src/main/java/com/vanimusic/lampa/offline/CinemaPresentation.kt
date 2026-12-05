@@ -3,11 +3,12 @@ package com.vanimusic.lampa.offline
 /** Pure presentation rules; screen components consume these without changing plugin actions. */
 internal data class DetailActions(val primary:Action?,val download:Action?,val quick:List<Action>,val more:List<Action>)
 internal fun detailActions(s:Screen,reactions:Boolean):DetailActions {
-    val all=(s.actions+s.extraActions+s.headerActions).distinctBy{it.id}.filter{reactions||it.kind!="reaction"}
-    val primary=all.firstOrNull{it.kind=="online"}?:all.firstOrNull{it.kind=="play"}
-    val download=all.firstOrNull{it.kind=="download"}
+    val card=(s.actions+s.extraActions).distinctBy{it.id}.filter{reactions||it.kind!="reaction"}
+    val all=(card+s.headerActions).distinctBy{it.id}.filter{reactions||it.kind!="reaction"}
+    val primary=card.firstOrNull{it.kind=="online"}?:card.firstOrNull{it.kind=="play"}
+    val download=card.firstOrNull{it.kind=="download"}
     val rest=all.filter{it.id!=primary?.id&&it.id!=download?.id}
-    val quick=listOf("bookmark","reaction","subscribe").mapNotNull{k->rest.firstOrNull{it.kind==k}}
+    val quick=listOf("bookmark","reaction","subscribe").mapNotNull{k->rest.firstOrNull{it.kind==k&&card.any{c->c.id==it.id}}}
     return DetailActions(primary,download,quick,rest.filter{a->quick.none{it.id==a.id}})
 }
 private val advancedSettings=setOf("light_version","menu_always","background","background_type","black_style","glass_style","glass_opacity","mask","scroll_type","player_scale_method","player_hls_method","subtitles_ass_mode","subtitles_ass_fonts","subtitles_ass_readable","infuse_launch_mode","player_external_fullscreen","player_torrent_gst_warning")
@@ -26,6 +27,6 @@ internal fun settingSections(actions:List<Action>,advanced:Boolean):List<Setting
 }
 internal fun normalizedQuery(value:String)=value.trim().take(256)
 internal fun catalogueTarget(lastVisible:Int,headerItems:Int,rowCount:Int):Int {
-    val visible=(lastVisible+1-headerItems).coerceIn(0,rowCount.coerceAtLeast(0))
+    val visible=(lastVisible.toLong()+1-headerItems.coerceAtLeast(0)).coerceIn(0L,rowCount.coerceIn(0,400).toLong()).toInt()
     return ((visible+5)/2*2).coerceIn(4,400)
 }

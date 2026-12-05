@@ -116,7 +116,7 @@ import javax.net.ssl.HttpsURLConnection
     BoxWithConstraints(Modifier.fillMaxSize().background(Ink)){
         val layout=CinemaLayout.from(maxWidth.value,maxHeight.value,LocalCinemaTv.current)
         val gutter=layout.gutter.dp
-        val sideSeasons=wide&&maxWidth>=640.dp&&s.onlineSeasons.isNotEmpty()
+        val sideSeasons=layout.wide&&maxWidth>=640.dp&&s.onlineSeasons.isNotEmpty()
         Column(Modifier.fillMaxSize()){
             OnlineHeader(s,library,gutter,back)
             Row(Modifier.weight(1f).fillMaxWidth()){
@@ -152,14 +152,17 @@ import javax.net.ssl.HttpsURLConnection
             FocusTile(Modifier.size(44.dp).semantics{contentDescription="Назад"},shape=RoundedCornerShape(12.dp),color=Panel,onClick=back){Glyph("back")}
             Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(3.dp)){
                 Text(if(library)"Загрузки" else "Capsule Online",color=Accent,fontSize=11.sp,fontWeight=FontWeight.Medium)
-                Text(s.title.ifBlank{"Видео"},color=Ivory,fontSize=21.sp,fontWeight=FontWeight.SemiBold,maxLines=2,overflow=TextOverflow.Ellipsis)
+                Text(s.title.ifBlank{"Видео"},color=Ivory,fontSize=20.sp,fontWeight=FontWeight.SemiBold,maxLines=2,overflow=TextOverflow.Ellipsis)
                 if(s.meta.isNotBlank())Text(s.meta,color=Quiet,fontSize=12.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
             }
         }
     }
 }
-@Composable private fun OnlineControls(items:List<OnlineItem>,act:(String,Boolean)->Unit){
-    LazyRow(horizontalArrangement=Arrangement.spacedBy(8.dp)){items(items,key={it.id}){item->OnlineControl(item,act)}}
+@Composable private fun OnlineControls(entries:List<OnlineItem>,act:(String,Boolean)->Unit){
+    val state=rememberLazyListState()
+    val selected=entries.indexOfFirst{it.selected}
+    LaunchedEffect(selected){if(selected>=0&&state.layoutInfo.visibleItemsInfo.none{it.index==selected})state.scrollToItem(selected)}
+    LazyRow(state=state,horizontalArrangement=Arrangement.spacedBy(8.dp)){items(entries,key={it.id}){item->OnlineControl(item,act)}}
 }
 @Composable private fun OnlineEntry(item:OnlineItem,wide:Boolean,downloading:Boolean,library:Boolean,act:(String,Boolean)->Unit){
     FocusTile(Modifier.fillMaxWidth().heightIn(min=if(wide)100.dp else 84.dp),shape=RoundedCornerShape(12.dp),color=if(item.selected)Raised else Panel,onClick={act(item.id,false)},onLong=if(item.disabled)null else ({act(item.id,true)}),enabled=!item.disabled){
@@ -172,7 +175,7 @@ import javax.net.ssl.HttpsURLConnection
                 Text(item.title,color=if(item.disabled)Quiet else Ivory,fontSize=if(wide)17.sp else 15.sp,fontWeight=FontWeight.SemiBold,maxLines=2,overflow=TextOverflow.Ellipsis)
                 if(item.value.isNotBlank())Text(item.value,color=if(item.selected)Accent else Quiet,fontSize=12.sp,maxLines=2,overflow=TextOverflow.Ellipsis)
                 if(wide&&item.description.isNotBlank())Text(item.description,color=Quiet,fontSize=12.sp,maxLines=2,overflow=TextOverflow.Ellipsis)
-                if(item.progress>0f)LinearProgressIndicator(progress={item.progress.coerceIn(0f,100f)/100f},modifier=Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(3.dp)),color=if(item.progress>=100f)Color(0xff56c995) else if(item.progress<35f)Color(0xffe35a59) else Accent,trackColor=Hairline)
+                if(item.progress>=0f&&(downloading||library||item.progress>0f))LinearProgressIndicator(progress={item.progress.coerceIn(0f,100f)/100f},modifier=Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(3.dp)),color=if(item.progress>=100f)Color(0xff56c995) else if(item.progress<35f)Color(0xffe35a59) else Accent,trackColor=Hairline)
             }
             if(!item.disabled){
                 if(downloading)Box(Modifier.size(24.dp).clip(RoundedCornerShape(7.dp)).border(1.dp,if(item.selected)Accent else Quiet,RoundedCornerShape(7.dp)).background(if(item.selected)Accent else Color.Transparent),contentAlignment=Alignment.Center){if(item.selected)Glyph("check",Ink,Modifier.size(17.dp))}

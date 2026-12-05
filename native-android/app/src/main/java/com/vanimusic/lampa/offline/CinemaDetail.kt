@@ -191,6 +191,7 @@ import javax.net.ssl.HttpsURLConnection
         }
     }
     }
+    LaunchedEffect(other.isEmpty()){if(other.isEmpty())moreActions=false}
     if(moreActions&&other.isNotEmpty())DetailMoreMenu(s.title,other,wide,{moreActions=false}){id,longPress->moreActions=false;act(id,longPress)}
 }
 
