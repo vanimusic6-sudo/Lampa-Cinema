@@ -1,60 +1,62 @@
-/* GPL-2.0-only. Merge original Lampa row streams, never synthesize rows from category pages. */
+/* GPL-2.0-only. A bounded lifecycle for each original Lampa provider. */
 export default function cinemaFeed(providers, params, onRows, onError){
-    const states=providers.map((provider,index)=>({provider,index,next:null,started:false,busy:false,ended:false,paused:false,failures:0}))
-    let ready=[],waiter=null,closed=false,scheduled=false
-    const schedule=()=>{
+    const streams=providers.map((provider,index)=>({provider,index,phase:'new',next:null,empty:0,timer:null}))
+    let buffer=[],demand=null,closed=false,scheduled=false
+    function schedule(){
         if(closed||scheduled)return
         scheduled=true
         Promise.resolve().then(()=>{scheduled=false;pump()})
     }
-    function run(state){
-        if(closed||state.busy||state.ended||state.paused)return
-        state.busy=true
-        let done=false
-        const finish=(rows,error)=>{
-            if(done||closed)return
-            done=true;state.busy=false
-            if(error){
-                if(error.end===true)state.ended=true
-                else {state.failures++;state.paused=true}
-            }else{
-                state.failures=0
-                if(Array.isArray(rows))for(const row of rows){
-                    if(row&&Array.isArray(row.results)&&row.results.length)ready.push(row.source?row:{...row,source:state.provider.name})
-                }
-            }
+    function start(stream){
+        if(closed||!['new','idle'].includes(stream.phase))return
+        const first=stream.phase==='new'
+        stream.phase='busy'
+        let settled=false
+        function finish(rows,error){
+            if(settled||closed)return
+            settled=true
+            if(stream.timer!==null){clearTimeout(stream.timer);stream.timer=null}
+            if(error){stream.phase=error.end===true?'ended':'paused';schedule();return}
+            const valid=Array.isArray(rows)?rows.filter(r=>r&&Array.isArray(r.results)&&r.results.length):[]
+            stream.empty=valid.length?0:stream.empty+1
+            stream.phase=stream.empty>=3?'paused':'idle'
+            for(const row of valid)buffer.push(row.source?row:{...row,source:stream.provider.name})
             schedule()
         }
         const fail=e=>finish(null,e||{end:true})
         try{
-            if(!state.started){
-                state.started=true
-                state.next=state.provider.main({...params,source:state.provider.name,page:1,cinemaFeed:true,cinemaSecondary:state.index>0},rows=>finish(rows),fail)
-                if(typeof state.next!=='function')state.ended=true
-            }else if(typeof state.next==='function')state.next(rows=>finish(rows),fail)
+            if(typeof setTimeout==='function')stream.timer=setTimeout(()=>fail({end:false}),26000)
+            if(first){
+                stream.next=stream.provider.main({...params,source:stream.provider.name,page:1,cinemaFeed:true,cinemaSecondary:stream.index>0},rows=>finish(rows),fail)
+                if(typeof stream.next!=='function'&&stream.phase==='idle')stream.phase='ended'
+            }else if(typeof stream.next==='function')stream.next(rows=>finish(rows),fail)
             else finish(null,{end:true})
         }catch(e){finish(null,{end:false})}
     }
     function pump(){
-        if(closed||!waiter)return
-        if(ready.length){
-            const w=waiter;waiter=null;w.ok(ready.splice(0,1));return
-        }
-        for(const state of states)run(state)
-        if(states.some(s=>s.busy))return
-        if(ready.length){schedule();return}
-        const w=waiter;waiter=null
-        w.fail({end:states.every(s=>s.ended)})
+        if(closed||!demand)return
+        if(buffer.length){const request=demand;demand=null;request.ok(buffer.splice(0,1));return}
+        for(const stream of streams)start(stream)
+        if(buffer.length){schedule();return}
+        if(streams.some(s=>s.phase==='busy'))return
+        if(streams.some(s=>s.phase==='idle')){schedule();return}
+        const request=demand;demand=null
+        request.fail({end:streams.every(s=>s.phase==='ended')})
     }
     function next(ok,fail){
-        if(closed)return fail({end:true})
-        if(waiter)return
-        if(!ready.length&&states.every(s=>s.ended||s.paused))for(const state of states)if(state.paused){state.paused=false;state.failures=0}
-        waiter={ok,fail};schedule()
+        if(closed){fail({end:true});return false}
+        if(demand)return false
+        if(!buffer.length&&streams.every(s=>s.phase==='ended'||s.phase==='paused'))
+            for(const stream of streams)if(stream.phase==='paused'){stream.phase=stream.next?'idle':'new';stream.empty=0}
+        demand={ok,fail};schedule();return true
     }
     next.cancel=()=>{
-        closed=true;waiter=null;ready=[]
-        for(const s of states)if(s.next&&typeof s.next.cancel==='function')s.next.cancel()
+        if(closed)return
+        closed=true;demand=null;buffer=[]
+        for(const stream of streams){
+            if(stream.timer!==null){clearTimeout(stream.timer);stream.timer=null}
+            if(stream.next&&typeof stream.next.cancel==='function')try{stream.next.cancel()}catch(e){}
+        }
     }
     next(onRows,onError)
     return next
