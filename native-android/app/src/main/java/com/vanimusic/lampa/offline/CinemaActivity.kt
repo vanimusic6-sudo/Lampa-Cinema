@@ -232,9 +232,12 @@ class CinemaActivity : MainActivity() {
         forceFrame=false
         view.evaluateJavascript("(function(){try{return (window.CinemaNative && window.CinemaNative.version===1) ? window.CinemaNative.readFrame("+force+") : null}catch(e){return {ready:!!window.show_app,route:'error'}}})()"){raw->
             lifecycleScope.launch {
+                var verified=false
                 try{
                     if(stamp!=generation||view!==web||!trustedOrigin()||isFinishing){forceFrame=true;return@launch}
                     if(raw.isNullOrBlank()||raw=="null"){
+                        verified=!force&&screen.ready
+                        if(force&&!verified)forceFrame=true
                         if(!screen.ready&&android.os.SystemClock.elapsedRealtime()-lastGoodFrame>20000L&&screen.route!="error"){
                             screen=Screen(route="error",notice="Не удалось запустить кинотеку. Попробуйте перезапустить приложение.")
                         }
@@ -242,7 +245,7 @@ class CinemaActivity : MainActivity() {
                     }
                     val next=withContext(Dispatchers.Default){runCatching{parseScreen(raw)}.getOrNull()}
                     if(stamp!=generation||view!==web||!trustedOrigin()||isFinishing){forceFrame=true;return@launch}
-                    if(next==null){if(!screen.ready)screen=Screen(route="error",notice="Не удалось прочитать данные экрана");return@launch}
+                    if(next==null){forceFrame=true;if(!screen.ready)screen=Screen(route="error",notice="Не удалось прочитать данные экрана");return@launch}
                     lastGoodFrame=android.os.SystemClock.elapsedRealtime()
                     if(next.route=="pending"&&screen.ready&&screen.route!="pending"){
                         val now=android.os.SystemClock.elapsedRealtime()
@@ -251,9 +254,10 @@ class CinemaActivity : MainActivity() {
                     }else loadingSince=0L
                     // The bridge already scopes HTML to the active controller. Do not wait for a duplicate frame.
                     if(screen!=next)screen=next
+                    verified=true
                 }finally{
                     inFlight=false
-                    if(!busy&&view===web&&!isFinishing){if(forceFrame)poll() else drainCommands()}
+                    if(!busy&&view===web&&!isFinishing&&verified)drainCommands()
                 }
             }
         }
@@ -261,7 +265,8 @@ class CinemaActivity : MainActivity() {
 
     private fun send(script:String, kind:String="action"){
         if(!trustedOrigin()||isFinishing)return
-        dispatch.offer(CinemaDispatch.Request(commandScope(),kind,script))
+        val guard="window.CinemaNative && window.CinemaNative.matchesScope("+JSONObject.quote(screen.route)+","+JSONObject.quote(screen.scope)+","+screen.offlineRevision+")"
+        dispatch.offer(CinemaDispatch.Request(commandScope(),kind,"(function(){if(!("+guard+"))return false;return ("+script+")})()"))
         drainCommands()
     }
 
@@ -331,7 +336,7 @@ class CinemaActivity : MainActivity() {
         if(screen.route=="surface"&&screen.widget){send("window.CinemaNative && window.CinemaNative.command(\"back\",\"\")","back");return}
         if(screen.route=="menu"){command("menuclose");return}
         if(screen.scope=="language")return
-        if(web==null||!trustedOrigin()){super.onBackPressed();return}
+        if(web==null||!trustedOrigin()||!screen.ready){super.onBackPressed();return}
         pagePending=null
         send("(function(){var l=window.Lampa;if(!window.appready||!l)return 'exit';var a=l.Activity.active(),c=l.Controller.enabled().name;if(a&&a.component==='main'&&c==='content')return 'exit';l.Controller.back();return 'handled';})()","back")
     }

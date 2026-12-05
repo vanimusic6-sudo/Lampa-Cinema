@@ -548,6 +548,10 @@ function snapshot(){
  }
  return result;
 }
+function matchesScope(route,scope,revision){
+ if(typeof route!=='string'||typeof scope!=='string'||!Number.isSafeInteger(revision))return false;
+ var now=snapshot();return now.ready===true&&now.route===route&&now.scope===scope&&(now.offlineRevision||0)===revision;
+}
 function activate(id,longPress){
  catalogVisibility=new WeakMap();
  var t=targets.get(String(id)),c=state();
@@ -643,5 +647,5 @@ function readFrame(force){
  if(observer)observer.takeRecords();
  if(!force&&value===lastSnapshot)return null;lastSnapshot=value;return result;
 }
-window.CinemaNative=Object.freeze({version:1,onlineVersion:1,offlineVersion:1,snapshot:snapshot,readFrame:readFrame,activate:activate,command:command,requestHtml:requestHtml,chrome:chrome,artStart:artStart,artRead:artRead});
+window.CinemaNative=Object.freeze({version:1,onlineVersion:1,offlineVersion:1,matchesScope:matchesScope,snapshot:snapshot,readFrame:readFrame,activate:activate,command:command,requestHtml:requestHtml,chrome:chrome,artStart:artStart,artRead:artRead});
 })();
