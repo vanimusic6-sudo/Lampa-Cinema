@@ -16,6 +16,9 @@ import android.net.Network;
 import android.net.NetworkCapabilities;
 import android.net.Uri;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.SystemClock;
 import android.view.WindowInsets;
 import android.webkit.ServiceWorkerClient;
 import android.webkit.ServiceWorkerController;
@@ -41,11 +44,12 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 public class MainActivity extends ComponentActivity {
-    private static final String ASSET_HOST = "appassets.androidplatform.net";
-    // Keep the origin for existing downloads; use a path outside the old service-worker scope.
-    private static final String ASSET_PREFIX = "/lampa-clean/";
-    private static final String APP_ORIGIN = "https://" + ASSET_HOST;
-    private static final String ENTRY_POINT = APP_ORIGIN + ASSET_PREFIX;
+    private static final String APP_ORIGIN=CinemaHostPolicy.APP_ORIGIN;
+    private static final String ENTRY_POINT=CinemaHostPolicy.ENTRY_POINT;
+    private final Handler ui=new Handler(Looper.getMainLooper());
+    private AlertDialog playerDialog;
+    private Runnable choiceTimeout;
+    private PlayerReply activeReply;
     private WebView browser;
     private WebMessagePort playerPort;
     private ConnectivityManager connectivity;
@@ -93,6 +97,8 @@ public class MainActivity extends ComponentActivity {
         settings.setAllowContentAccess(false);
         settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
         settings.setMediaPlaybackRequiresUserGesture(false);
+        settings.setSupportMultipleWindows(false);
+        settings.setJavaScriptCanOpenWindowsAutomatically(false);
 
         browser.setWebChromeClient(new WebChromeClient());
         browser.setWebViewClient(new WebViewClient() {
@@ -112,14 +118,14 @@ public class MainActivity extends ComponentActivity {
 
             @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 Uri uri = request.getUrl();
-                if (isAssetOrigin(uri)) return false;
+                if (isAssetOrigin(uri)) return request.isForMainFrame()&&!isAppPage(uri.toString());
                 if (!"https".equals(uri.getScheme())) return true;
                 if (!request.isForMainFrame()) return false;
 
                 if (request.hasGesture()) {
                     try {
                         startActivity(new Intent(Intent.ACTION_VIEW, uri).addCategory(Intent.CATEGORY_BROWSABLE));
-                    } catch (ActivityNotFoundException ignored) {
+                    } catch (ActivityNotFoundException | SecurityException ignored) {
                         // Some television builds have no external browser.
                     }
                 }
@@ -127,16 +133,18 @@ public class MainActivity extends ComponentActivity {
             }
         });
 
-        ServiceWorkerController.getInstance().setServiceWorkerClient(new ServiceWorkerClient() {
-            @Override public WebResourceResponse shouldInterceptRequest(WebResourceRequest request) {
-                return loadAsset(assets, request);
-            }
-        });
+        ServiceWorkerController.getInstance().setServiceWorkerClient(new AssetWorker(assets));
 
         root.addView(browser, new FrameLayout.LayoutParams(-1, -1));
         installContent(root, browser);
         updateConnectivity();
         browser.loadUrl(ENTRY_POINT);
+    }
+
+    private static final class AssetWorker extends ServiceWorkerClient {
+        private final AssetManager assets;
+        AssetWorker(AssetManager assets){this.assets=assets;}
+        @Override public WebResourceResponse shouldInterceptRequest(WebResourceRequest request){return loadAsset(assets,request);}
     }
 
     protected void installContent(FrameLayout root, WebView view) {
@@ -148,8 +156,7 @@ public class MainActivity extends ComponentActivity {
     protected void onStart() {
         super.onStart();
         if (connectivity != null && !watchingNetwork) {
-            connectivity.registerDefaultNetworkCallback(networkCallback);
-            watchingNetwork = true;
+            try{connectivity.registerDefaultNetworkCallback(networkCallback);watchingNetwork=true;}catch(SecurityException|IllegalArgumentException ignored){}
         }
         updateConnectivity();
     }
@@ -157,8 +164,8 @@ public class MainActivity extends ComponentActivity {
     @Override
     protected void onStop() {
         if (watchingNetwork) {
-            connectivity.unregisterNetworkCallback(networkCallback);
-            watchingNetwork = false;
+            try{connectivity.unregisterNetworkCallback(networkCallback);}catch(IllegalArgumentException ignored){}
+            watchingNetwork=false;
         }
         super.onStop();
     }
@@ -174,48 +181,54 @@ public class MainActivity extends ComponentActivity {
                 && !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_CAPTIVE_PORTAL));
     }
 
-    private static boolean isAssetOrigin(Uri uri) {
-        return "https".equals(uri.getScheme()) && ASSET_HOST.equals(uri.getHost())
-                && uri.getPort() == -1 && uri.getUserInfo() == null;
-    }
+    private static boolean isAssetOrigin(Uri uri){return CinemaHostPolicy.assetOrigin(CinemaHostPolicy.parse(uri.toString()));}
+    private static boolean isAppPage(String url){return CinemaHostPolicy.appPage(url);}
 
-    private static boolean isAppPage(String url) {
-        if (url == null) return false;
-        Uri uri = Uri.parse(url);
-        return isAssetOrigin(uri) && (ASSET_PREFIX.equals(uri.getPath())
-                || (ASSET_PREFIX + "index.html").equals(uri.getPath()));
+    private final class PlayerReply {
+        final WebMessagePort port; final WebView owner; final int id;
+        boolean finished;
+        PlayerReply(WebMessagePort port,WebView owner,int id){this.port=port;this.owner=owner;this.id=id;}
+        boolean live(){return !finished&&port==playerPort&&owner==browser&&isAppPage(owner.getUrl())&&!isFinishing()&&!isDestroyed();}
+        void send(boolean opened,boolean pending){
+            if(!live())return;
+            try{port.postMessage(new WebMessage(new JSONObject().put("id",id).put("opened",opened).put("pending",pending).toString()));}catch(JSONException|IllegalStateException ignored){}
+        }
+        void finish(boolean opened){
+            if(finished)return;
+            send(opened,false);finished=true;
+            if(activeReply==this){activeReply=null;clearChoice();}
+        }
     }
-
-    private void connectPlayerPort(WebView view) {
-        WebMessagePort[] channel = view.createWebMessageChannel();
-        playerPort = channel[0];
-        playerPort.setWebMessageCallback(new WebMessagePort.WebMessageCallback() {
-            @Override public void onMessage(WebMessagePort port, WebMessage message) {
-                if (port != playerPort || view != browser || !isAppPage(view.getUrl())) return;
-                String data = message.getData();
-                if (data == null || data.length() > 32768) return;
-                try {
-                    JSONObject request = new JSONObject(data);
-                    int id = request.getInt("id");
-                    long now = System.currentTimeMillis();
-                    long expires = request.getLong("expires");
-                    boolean opened = hasWindowFocus() && expires >= now && expires - now <= 3000
-                            && ("reset".equals(request.optString("action")) ? resetPlayer() : openPlayer(request));
-                    port.postMessage(new WebMessage(new JSONObject().put("id", id)
-                            .put("opened", opened).toString()));
-                } catch (JSONException | IllegalStateException ignored) {
-                    // Ignore invalid messages and ports closed by navigation.
-                }
+    private void clearChoice(){
+        if(choiceTimeout!=null){ui.removeCallbacks(choiceTimeout);choiceTimeout=null;}
+        AlertDialog dialog=playerDialog;playerDialog=null;
+        if(dialog!=null)dialog.dismiss();
+    }
+    private void connectPlayerPort(WebView view){
+        WebMessagePort[] channel=view.createWebMessageChannel();
+        playerPort=channel[0];
+        playerPort.setWebMessageCallback(new WebMessagePort.WebMessageCallback(){
+            @Override public void onMessage(WebMessagePort port,WebMessage message){
+                if(port!=playerPort||view!=browser||!isAppPage(view.getUrl()))return;
+                String data=message.getData();if(data==null||data.length()>32768)return;
+                try{
+                    JSONObject request=new JSONObject(data);
+                    int id=request.getInt("id");long expires=request.getLong("expires");
+                    PlayerReply reply=new PlayerReply(port,view,id);
+                    if(!hasWindowFocus()||!CinemaHostPolicy.fresh(System.currentTimeMillis(),expires)){reply.finish(false);return;}
+                    if("reset".equals(request.optString("action"))){reply.finish(resetPlayer());return;}
+                    if(activeReply!=null){reply.finish(false);return;}
+                    activeReply=reply;
+                    openPlayer(request,reply);
+                }catch(JSONException|IllegalStateException ignored){}
             }
         });
-        view.postWebMessage(new WebMessage("lampa-offline-player", new WebMessagePort[] {channel[1]}),
-                Uri.parse(APP_ORIGIN));
+        view.postWebMessage(new WebMessage("lampa-offline-player",new WebMessagePort[]{channel[1]}),Uri.parse(APP_ORIGIN));
     }
-
-    private void closePlayerPort() {
-        if (playerPort == null) return;
-        playerPort.close();
-        playerPort = null;
+    private void closePlayerPort(){
+        if(activeReply!=null){activeReply.finished=true;activeReply=null;}
+        clearChoice();
+        if(playerPort!=null){try{playerPort.close();}catch(IllegalStateException ignored){}playerPort=null;}
     }
 
     private boolean resetPlayer() {
@@ -231,7 +244,7 @@ public class MainActivity extends ComponentActivity {
         } catch (ActivityNotFoundException | SecurityException ignored) { return false; }
     }
 
-    private boolean chooseVideoPlayer(Intent intent) {
+    private void chooseVideoPlayer(Intent intent,PlayerReply reply) {
         List<ResolveInfo> candidates = getPackageManager().queryIntentActivities(intent, android.content.pm.PackageManager.MATCH_DEFAULT_ONLY);
         List<ComponentName> components = new ArrayList<>();
         List<CharSequence> labels = new ArrayList<>();
@@ -242,70 +255,53 @@ public class MainActivity extends ComponentActivity {
             components.add(component);
             labels.add(candidate.loadLabel(getPackageManager()));
         }
-        if (components.isEmpty()) return false;
+        if(components.isEmpty()){reply.finish(false);return;}
         String saved = getSharedPreferences("cinema_player", MODE_PRIVATE).getString("component", "");
         ComponentName previous = ComponentName.unflattenFromString(saved);
-        if (previous != null && components.contains(previous) && launchVideoPlayer(intent, previous)) return true;
+        if(previous!=null&&components.contains(previous)&&launchVideoPlayer(intent,previous)){reply.finish(true);return;}
         resetPlayer();
-        if (components.size() == 1) return launchVideoPlayer(intent, components.get(0));
-        new AlertDialog.Builder(this).setTitle("Выберите Android-плеер")
-                .setItems(labels.toArray(new CharSequence[0]), (dialog, which) -> {
-                    if (!isFinishing() && which >= 0 && which < components.size() && !launchVideoPlayer(intent, components.get(which)))
-                        android.widget.Toast.makeText(this, "Не удалось открыть плеер", android.widget.Toast.LENGTH_SHORT).show();
-                }).setNegativeButton("Отмена", null).show();
-        return true;
+        if(components.size()==1){reply.finish(launchVideoPlayer(intent,components.get(0)));return;}
+        final long deadline=SystemClock.elapsedRealtime()+CinemaHostPolicy.CHOICE_TIMEOUT_MS;
+        playerDialog=new AlertDialog.Builder(this).setTitle("Выберите Android-плеер")
+                .setItems(labels.toArray(new CharSequence[0]),(dialog,which)->{
+                    boolean allowed=reply.live()&&SystemClock.elapsedRealtime()<deadline&&which>=0&&which<components.size();
+                    reply.finish(allowed&&launchVideoPlayer(intent,components.get(which)));
+                }).setNegativeButton("Отмена",(dialog,which)->reply.finish(false)).setOnCancelListener(dialog->reply.finish(false)).create();
+        playerDialog.setOnDismissListener(dialog->reply.finish(false));
+        choiceTimeout=()->reply.finish(false);
+        ui.postDelayed(choiceTimeout,CinemaHostPolicy.CHOICE_TIMEOUT_MS);
+        reply.send(false,true);
+        playerDialog.show();
     }
 
-    private boolean openPlayer(JSONObject request) {
-        String url = request.optString("url");
-        if (url.length() > 8192) return false;
-        URI parsed;
-        try {
-            parsed = new URI(url);
-        } catch (URISyntaxException ignored) {
-            return false;
-        }
-        String host = parsed.getHost();
-        if (!"https".equalsIgnoreCase(parsed.getScheme()) || host == null
-                || ASSET_HOST.equalsIgnoreCase(host) || parsed.getRawUserInfo() != null) return false;
-
-        Uri uri = Uri.parse(parsed.toASCIIString()).normalizeScheme();
-        Intent intent = new Intent(Intent.ACTION_VIEW);
-        if (request.optBoolean("youtube")) {
-            if (!"www.youtube.com".equalsIgnoreCase(host) || parsed.getPort() != -1
-                    || !"/watch".equals(uri.getPath())) return false;
-            String id = uri.getQueryParameter("v");
-            if (id == null || !id.matches("[A-Za-z0-9_-]{11}")) return false;
-            intent.setData(Uri.parse("https://www.youtube.com/watch?v=" + id))
-                    .addCategory(Intent.CATEGORY_BROWSABLE);
-        } else {
-            intent.setDataAndType(uri, "video/*");
-            String title = request.optString("title").replaceAll("[\\p{Cntrl}]", "");
-            intent.putExtra(Intent.EXTRA_TITLE, title.substring(0, Math.min(160, title.length())));
-            int position = request.optInt("position");
-            if (position > 0) intent.putExtra("position", position);
-            return chooseVideoPlayer(intent);
-        }
-        try {
-            startActivity(intent);
-            return true;
-        } catch (ActivityNotFoundException | SecurityException ignored) {
-            return false;
-        }
+    private void openPlayer(JSONObject request,PlayerReply reply){
+        URI parsed=CinemaHostPolicy.mediaUri(request.optString("url"));
+        if(parsed==null){reply.finish(false);return;}
+        Uri uri=Uri.parse(parsed.toASCIIString()).normalizeScheme();
+        Intent intent=new Intent(Intent.ACTION_VIEW);
+        try{
+            if(request.optBoolean("youtube")){
+                if(!"www.youtube.com".equalsIgnoreCase(parsed.getHost())||parsed.getPort()!=-1||!"/watch".equals(uri.getPath())){reply.finish(false);return;}
+                String id=uri.getQueryParameter("v");
+                if(id==null||!id.matches("[A-Za-z0-9_-]{11}")){reply.finish(false);return;}
+                intent.setData(Uri.parse("https://www.youtube.com/watch?v="+id)).addCategory(Intent.CATEGORY_BROWSABLE);
+                startActivity(intent);reply.finish(true);
+            }else{
+                intent.setDataAndType(uri,"video/*");
+                String title=request.optString("title").replaceAll("[\\p{Cntrl}]","");
+                intent.putExtra(Intent.EXTRA_TITLE,title.substring(0,Math.min(160,title.length())));
+                int position=request.optInt("position");if(position>0)intent.putExtra("position",position);
+                chooseVideoPlayer(intent,reply);
+            }
+        }catch(ActivityNotFoundException|SecurityException|IllegalArgumentException ignored){reply.finish(false);}
     }
 
     private static WebResourceResponse loadAsset(AssetManager assets, WebResourceRequest request) {
         Uri uri = request.getUrl();
         if (!isAssetOrigin(uri)) return null;
 
-        String path = uri.getPath();
-        if (path == null || !path.startsWith(ASSET_PREFIX) || !"GET".equals(request.getMethod())) return notFound();
-
-        String relative = path.substring(ASSET_PREFIX.length());
-        if (relative.isEmpty()) relative = "index.html";
-        if (!relative.matches("[A-Za-z0-9_./-]+") || relative.startsWith("/") || relative.contains("..")) {
-            return notFound();
-        }
+        String relative=CinemaHostPolicy.assetPath(uri.toString(),request.getMethod());
+        if(relative==null)return notFound();
 
         try {
             String mime = mimeType(relative);
@@ -358,7 +354,7 @@ public class MainActivity extends ComponentActivity {
     protected void onDestroy() {
         closePlayerPort();
         if (browser != null) {
-            ((FrameLayout) browser.getParent()).removeView(browser);
+            if(browser.getParent() instanceof android.view.ViewGroup)((android.view.ViewGroup)browser.getParent()).removeView(browser);
             browser.destroy();
             browser = null;
         }

@@ -1,5 +1,6 @@
 const origin = 'https://appassets.androidplatform.net'
 const timeout = 2500
+const choiceTimeout=62000
 let port
 let pending
 let nextId = 0
@@ -18,7 +19,7 @@ function acceptPort(event){
     port.onmessage = ({data})=>{
         try{
             const reply = JSON.parse(data)
-            if(pending && reply.id === pending.id) pending.finish(reply.opened === true)
+            if(pending&&reply.id===pending.id){if(reply.pending===true)pending.waitForChoice();else pending.finish(reply.opened===true)}
         }catch(ignored){}
     }
 }
@@ -40,14 +41,13 @@ function open(data, youtube = false){
     const id = ++nextId
     let resolve
     const promise = new Promise(complete=>{ resolve = complete })
-    const timer = setTimeout(()=>finish(false), timeout)
+    let timer=setTimeout(()=>finish(false),timeout),waiting=false
     function finish(opened){
-        clearTimeout(timer)
-        pending = null
-        resolve(opened)
+        if(!pending||pending.id!==id)return
+        clearTimeout(timer);pending=null;resolve(opened)
     }
-
-    pending = {id, promise, finish}
+    function waitForChoice(){if(waiting)return;waiting=true;clearTimeout(timer);timer=setTimeout(()=>finish(false),choiceTimeout)}
+    pending={id,promise,finish,waitForChoice}
     try{
         const seconds = Number(data.timeline?.time) || 0
         port.postMessage(JSON.stringify({
