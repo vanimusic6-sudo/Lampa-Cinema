@@ -26,8 +26,8 @@ android {
         applicationId = "com.vanimusic.lampa.offline.player"
         minSdk = 24
         targetSdk = 35
-        versionCode = 37
-        versionName = "0.7.9"
+        versionCode = 38
+        versionName = "0.8.0"
     }
     signingConfigs {
         create("permanent") {
@@ -55,10 +55,10 @@ android {
 }
 tasks.named("preBuild") { dependsOn(webAssets) }
 dependencies {
-    implementation("androidx.activity:activity-compose:1.10.0")
-    implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
-    implementation("androidx.compose.ui:ui:1.7.8")
-    implementation("androidx.compose.foundation:foundation:1.7.8")
-    implementation("androidx.compose.animation:animation:1.7.8")
-    implementation("androidx.compose.material3:material3:1.3.1")
+    implementation("androidx.activity:activity-compose:1.10.1")
+    implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.9.1")
+    implementation("androidx.compose.ui:ui:1.8.3")
+    implementation("androidx.compose.foundation:foundation:1.8.3")
+    implementation("androidx.compose.animation:animation:1.8.3")
+    implementation("androidx.compose.material3:material3:1.3.2")
 }

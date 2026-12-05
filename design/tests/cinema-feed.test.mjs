@@ -37,3 +37,9 @@ test('continues well beyond five rails across both providers',async()=>{
  let next;const first=await new Promise((resolve,reject)=>{next=feed([provider('tmdb'),provider('cub')],{},resolve,reject)})
  try{const rows=[...first];for(let i=0;i<30;i++){const value=await nextResult(next);if(value.error)break;rows.push(...value.rows)}assert.equal(rows.length,18)}finally{next.cancel()}
 })
+
+test('the same film remains in distinct thematic collections',async()=>{
+ const p={name:'tmdb',main:(params,ok)=>{ok([{...row('tmdb',1,7),title:'Popular',total_pages:1},{...row('tmdb',1,7),title:'Adventure',total_pages:1}]);return(_,fail)=>fail({end:true})},get:()=>{}};
+ let next;const first=await new Promise((resolve,reject)=>{next=feed([p],{},resolve,reject)});
+ try{assert.equal(first.length,2);assert.equal(first[0].results[0].id,first[1].results[0].id)}finally{next.cancel()}
+})

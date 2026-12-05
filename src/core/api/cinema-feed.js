@@ -1,7 +1,7 @@
 /* GPL-2.0-only. One feed, independent providers, real page boundaries. */
 export default function cinemaFeed(providers, params, onRows, onError){
     const states=providers.map(p=>({p,next:null,started:false,busy:false,ended:false,paused:false,failures:0}))
-    const tracks=new Map(),seen=new Set(),external=new Set(),ready=[]
+    const tracks=new Map(),rowSeen=new Map(),ready=[]
     let waiter=null,closed=false,cursor=0,scheduled=false
     const timers=new Set()
     function schedule(){
@@ -24,19 +24,21 @@ export default function cinemaFeed(providers, params, onRows, onError){
                 (source==='tmdb'?/^(movie|tv|trending|discover)\//.test(url):/^(\?|top\/|collections\/)/.test(url))
             const page=Number(row.page||1),total=Math.min(500,Number(row.total_pages)||0)
             if(!track&&safe&&Number.isInteger(page)&&page>=1&&total>page){
-                const key=source+'|'+url
+                const key=source+'|'+url+'|'+(row.title||'')
                 if(!tracks.has(key))tracks.set(key,{key,state,url,title:row.title||'',page,total,busy:false,failures:0,ended:false})
             }
             // Don't deduplicate special plugin cards, trailers, or layout-specific rows.
-            const ordinary=!row.params?.createInstance&&!row.params?.type
+            const ordinary=!!url&&!row.params?.createInstance&&!row.params?.type
+            const rowKey=track?.key||source+'|'+url+'|'+(row.title||'')
+            if(ordinary&&!rowSeen.has(rowKey))rowSeen.set(rowKey,new Set())
+            const seen=ordinary?rowSeen.get(rowKey):new Set()
             const results=row.results.filter(item=>{
                 if(!item||typeof item!=='object')return false
                 if(!ordinary)return true
                 const id=identity(item,source)
                 if(!id)return true
-                const imdb=typeof item.imdb_id==='string'&&/^tt\d+$/.test(item.imdb_id)?item.imdb_id:null
-                if(seen.has(id)||(imdb&&external.has(imdb)))return false
-                seen.add(id);if(imdb)external.add(imdb)
+                if(seen.has(id))return false
+                seen.add(id)
                 return true
             })
             if(results.length)ready.push({...row,source,results})
@@ -73,7 +75,7 @@ export default function cinemaFeed(providers, params, onRows, onError){
             }
             schedule()
         }
-        const timer=setTimeout(()=>finish(null,{end:false}),32000)
+        const timer=setTimeout(()=>finish(null,{end:false}),52000)
         timers.add(timer)
         try{
             if(track)state.p.get(track.url,{...params,source:state.p.name,page:track.page+1,cinemaFeed:true},row=>finish(row),()=>finish(null,{end:false}))
@@ -98,14 +100,14 @@ export default function cinemaFeed(providers, params, onRows, onError){
             if(!s.busy&&!s.ended&&!s.paused){run(s);count++}
         }
         cursor=(cursor+1)%states.length
-        if(count)return
-        // Once original thematic rows are exhausted, continue their actual provider pages.
-        const next=[...tracks.values()].filter(t=>!t.ended&&!t.busy&&!t.paused)
-        if(next.length){
+        // A finished provider can continue pages even while the other provider is slow.
+        const next=[...tracks.values()].filter(t=>!t.ended&&!t.busy&&!t.paused&&(t.state.ended||t.state.paused))
+        if(next.length&&count<2){
             next.sort((a,b)=>a.page-b.page||a.state.p.name.localeCompare(b.state.p.name))
-            next.slice(0,2).forEach(t=>run(t.state,t))
+            next.slice(0,2-count).forEach(t=>run(t.state,t))
             return
         }
+        if(count)return
         const w=waiter;waiter=null;
         const retry=states.some(s=>s.paused&&!s.ended)||[...tracks.values()].some(t=>t.paused&&!t.ended)
         w.fail({end:!retry})
@@ -116,7 +118,7 @@ export default function cinemaFeed(providers, params, onRows, onError){
         for(const s of [...states,...tracks.values()])if(s.paused){s.paused=false;s.failures=0}
         waiter={ok,fail};schedule()
     }
-    next.cancel=()=>{closed=true;waiter=null;timers.forEach(clearTimeout);timers.clear();ready.length=0;tracks.clear();seen.clear();external.clear()}
+    next.cancel=()=>{closed=true;waiter=null;timers.forEach(clearTimeout);timers.clear();ready.length=0;tracks.clear();rowSeen.clear()}
     next(onRows,onError)
     return next
 }

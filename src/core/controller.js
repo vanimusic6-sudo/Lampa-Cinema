@@ -419,8 +419,8 @@ function collectionSet(html, append = false, visible_only = false){
         collection = collection.concat(Array.from(append.querySelectorAll('.selector')))
     }
 
+    if(active&&html&&html.nodeType===1)cinemaRoots.set(active,html)
     if(collection.length || active.invisible){
-        if(active&&html&&html.nodeType===1)cinemaRoots.set(active,html)
         clearSelects()
 
         Navigator.setCollection(collection)

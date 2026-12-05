@@ -49,6 +49,7 @@ function get(method, params = {}, oncomplete, onerror, cache = false){
     if(window.CinemaNative)network.timeout(10000)
     
     network.silent(u,(json)=>{
+        if(!json||typeof json!=='object'||Array.isArray(json)||json.success===false){if(onerror)onerror({cinemaFailure:true});return}
         json.url = method
         json.source = source
 
@@ -116,7 +117,7 @@ function main(params = {}, oncomplete, onerror){
             },call, {life: day * 7})
         },
         (call)=>{
-            get('?cat='+params.url+'&sort=latest&uhd=true',params,(json)=>{
+            get((params.url?'?cat='+params.url+'&':'?')+'sort=latest&uhd=true',params,(json)=>{
                 json.title = Lang.translate('title_in_high_quality')
                 
                 json.results.forEach(card=>{
@@ -205,10 +206,13 @@ function main(params = {}, oncomplete, onerror){
     })
 
     if(!Permit.child_small){
+        parts_data.push((done)=>{
         network.silent(Utils.protocol() + Manifest.cub_domain + '/api/collections/list?category=new',(data)=>{
+            if(!data||!Array.isArray(data.results))return done({cinemaFailure:true})
             data.results.forEach((collection,index)=>{
+                if(!collection||collection.id==null||typeof collection.title!=='string')return
                 let event = (call_inner)=>{
-                    get('collections/'+collection.id,{},(json)=>{
+                    get('collections/'+encodeURIComponent(String(collection.id)),{cinemaFeed:params.cinemaFeed},(json)=>{
                         json.title        = Utils.capitalizeFirstLetter(collection.title)
                         json.icon_svg     = Template.string('icon_collection')
                         json.icon_color   = '#fff'
@@ -226,7 +230,9 @@ function main(params = {}, oncomplete, onerror){
             })
 
             Arrays.shuffleArrayFromIndex(parts_data, start_shuffle)
-        },false, false, {cache:  {life: day * 3}})
+            done()
+        },()=>done({cinemaFailure:true}), false, {cache:  {life: day * 3}})
+        })
     }
 
     function loadPart(partLoaded, partEmpty){

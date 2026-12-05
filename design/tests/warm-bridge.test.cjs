@@ -184,3 +184,21 @@ test('16 catalogue rails survive inherited legacy viewport visibility',()=>{
 test('explicitly hidden catalogue rows remain excluded',()=>{
  const r=runtime({component:'main'});const line={...r.sibling,closest:()=>({}),querySelectorAll:()=>[]};r.root.querySelectorAll=s=>s==='.items-line'?[line]:[];assert.equal(r.api.snapshot().rows.length,0);
 });
+
+test('CUB mirror poster and remote plugin poster have separate restricted routes',()=>{
+ const r=runtime({component:'main'});
+ const films=[{...r.sibling,card_data:{id:7,title:'CUB',poster:'https://cub.best/img/poster.jpg'}},{...r.sibling,card_data:{id:8,title:'Other',poster:'https://example.org/poster.jpg'}}];
+ r.root.querySelectorAll=s=>s==='.card.selector,.full-person,.full-episode'?films:[];
+ const view=r.api.snapshot();assert.equal(view.rows[0].cards[0].poster,'https://cub.best/img/poster.jpg');assert.equal(/^webart:[0-9]+$/.test(view.rows[0].cards[1].poster),true);
+});
+
+test('local address cannot be projected as remote artwork',()=>{
+ const r=runtime({component:'main'});
+ const film={...r.sibling,card_data:{id:7,title:'Local',poster:'https://127.0.0.1/poster.jpg'}};
+ r.root.querySelectorAll=s=>s==='.card.selector,.full-person,.full-episode'?[film]:[];
+ assert.equal(r.api.snapshot().rows[0].cards[0].poster,'');
+});
+test('native refresh keeps the existing activity instead of reloading WebView',()=>{
+ const r=runtime({component:'main'});let calls=0;r.current.activity.refresh=()=>calls++;
+ assert.equal(r.api.command('refresh',''),true);assert.equal(calls,1);
+});

@@ -409,8 +409,12 @@ function partPersons(parts, parts_limit, type, shift = 0){
 const cinemaFeeds=new WeakMap()
 function nativePartNext(parts,limit,loaded,empty){
     let feed=cinemaFeeds.get(parts)
-    if(!feed){feed={ready:[],pending:0,waiter:null,scheduled:false,retries:new WeakMap()};cinemaFeeds.set(parts,feed)}
+    if(!feed){feed={ready:[],pending:0,waiter:null,scheduled:false,retries:new WeakMap(),failed:new Set()};cinemaFeeds.set(parts,feed)}
     if(feed.waiter)return empty({end:false})
+    if(!feed.pending&&!feed.ready.length&&!parts.some(p=>typeof p==='function')&&feed.failed.size){
+        for(const piece of feed.failed){feed.retries.delete(piece);parts.push(piece)}
+        feed.failed.clear()
+    }
     feed.waiter={loaded,empty,rounds:0}
     const schedule=()=>{
         if(feed.scheduled)return
@@ -426,7 +430,7 @@ function nativePartNext(parts,limit,loaded,empty){
         }
         if(feed.pending)return
         const pieces=parts.filter(p=>typeof p==='function').slice(0,Math.max(1,Math.min(limit,4)))
-        if(!pieces.length){feed.waiter=null;waiter.empty({end:true});return}
+        if(!pieces.length){feed.waiter=null;waiter.empty({end:feed.failed.size===0});return}
         if(waiter.rounds>=2){feed.waiter=null;waiter.empty({end:false});return}
         waiter.rounds++
         pieces.forEach(p=>{const index=parts.indexOf(p);if(index>=0)parts[index]=false})
@@ -437,11 +441,11 @@ function nativePartNext(parts,limit,loaded,empty){
                 if(called)return
                 called=true;clearTimeout(timer)
                 if(row&&Array.isArray(row.results)&&row.results.length)feed.ready.push(row)
-                else if(row&&row.cinemaFailure){const attempt=feed.retries.get(piece)||0;if(attempt<1){feed.retries.set(piece,attempt+1);parts.push(piece)}}
+                else if(row&&row.cinemaFailure){const attempt=feed.retries.get(piece)||0;if(attempt<1){feed.retries.set(piece,attempt+1);parts.push(piece)}else feed.failed.add(piece)}
                 feed.pending--;schedule()
             }
-            timer=setTimeout(()=>finish({cinemaFailure:true}),12000)
-            try{piece(finish)}catch(e){finish()}
+            timer=setTimeout(()=>finish({cinemaFailure:true}),24000)
+            try{piece(finish)}catch(e){finish({cinemaFailure:true})}
         })
     }
     pump()

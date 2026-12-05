@@ -144,22 +144,22 @@ function releaseDate(id, done){
 
     let finish = (date)=>{
         let calls = released_waiting[id]
-
+        if(!calls)return
         delete released_waiting[id]
 
         if(date !== null) released_dates[id] = {date: date, time: Date.now()}
 
-        calls.forEach(call=>call(date))
+        calls.forEach(call=>{try{call(date)}catch(e){}})
     }
 
     network_released.timeout(1000 * 10)
     network_released.silent(TMDB.api('movie/' + id + '/release_dates?api_key=' + TMDB.key()), (json)=>{
         let dates = []
-
+        if(!json||typeof json!=='object'||!Array.isArray(json.results))return finish(null)
         if(json.results && Arrays.isArray(json.results)){
             json.results.forEach(country=>{
-                (country.release_dates || []).forEach(release=>{
-                    if(release.type >= 4 && release.release_date) dates.push(release.release_date.slice(0, 10))
+                (Array.isArray(country?.release_dates)?country.release_dates:[]).forEach(release=>{
+                    if(release&&release.type >= 4 && typeof release.release_date==='string') dates.push(release.release_date.slice(0, 10))
                 })
             })
         }
@@ -209,8 +209,10 @@ function releasedFilter(method, json, call){
     if(!check.length) return call()
 
     let status = new Status(check.length)
-
+    let completed=false,timer
     status.onComplite = (result)=>{
+        if(completed)return
+        completed=true;clearTimeout(timer);status.stop()
         // При ошибке сети фильм показываем
         json.results = json.results.filter(item=>{
             let date = result[item.id]
@@ -221,6 +223,7 @@ function releasedFilter(method, json, call){
         call()
     }
 
+    if(window.CinemaNative)timer=setTimeout(()=>status.onComplite(status.data),11500)
     check.forEach(item=>{
         releaseDate(item.id, (date)=>{
             status.append(item.id, date)
@@ -275,6 +278,7 @@ function get(method, params = {}, oncomplete, onerror, cache = false){
     
     network.timeout(1000 * 10)
     network.silent(u,(json)=>{
+        if(!json||typeof json!=='object'||Array.isArray(json)||json.success===false){if(onerror)onerror({cinemaFailure:true});return}
         json.url    = method
         json.source = source
 
