@@ -122,7 +122,8 @@ class CinemaActivity : MainActivity() {
     private var generation = 0L
     private var loadingSince = 0L
     private var forceFrame = true
-    private var queryPending: Pair<String,String>? = null
+    private val dispatch = CinemaDispatch()
+    private fun commandScope():String = screen.route+":"+screen.scope+":"+screen.offlineRevision
     private var pageInFlight=false
     private data class PageDemand(val scope:String,val revision:Int,val target:Int=0)
     private var pagePending: PageDemand? = null
@@ -252,30 +253,32 @@ class CinemaActivity : MainActivity() {
                     if(screen!=next)screen=next
                 }finally{
                     inFlight=false
-                    if(!busy){flushQuery();if(stamp!=generation&&view===web)poll() else flushPage()}
+                    if(!busy&&view===web&&!isFinishing){if(forceFrame)poll() else drainCommands()}
                 }
             }
         }
     }
 
-    private fun flushQuery(){
-        val queued=queryPending?:return
-        queryPending=null
-        if(screen.route=="search"&&screen.scope==queued.first)command("query",queued.second)
+    private fun send(script:String, kind:String="action"){
+        if(!trustedOrigin()||isFinishing)return
+        dispatch.offer(CinemaDispatch.Request(commandScope(),kind,script))
+        drainCommands()
     }
 
-    private fun send(script:String){
+    private fun drainCommands(){
         val view=web?:return
-        if(!trustedOrigin()||busy)return
-        generation++
-        forceFrame=true
+        if(!trustedOrigin()||isFinishing||busy||inFlight||pageInFlight)return
+        if(forceFrame){poll();return}
+        val request=dispatch.take(commandScope())
+        if(request==null){flushPage();return}
+        val stamp=++generation
         busy=true
-        view.evaluateJavascript(script){
+        view.evaluateJavascript(request.script){raw->
+            if(view!==web||stamp!=generation||isFinishing)return@evaluateJavascript
             busy=false
-            if(view===web&&!isFinishing){
-                flushQuery()
-                poll()
-            }
+            if(request.kind=="back"&&raw=="\"exit\""){dispatch.clear();finish();return@evaluateJavascript}
+            forceFrame=true
+            poll()
         }
     }
 
@@ -287,7 +290,7 @@ class CinemaActivity : MainActivity() {
     private fun flushPage(){
         val request=pagePending?:return
         val view=web?:return
-        if(!trustedOrigin()||busy||inFlight||pageInFlight)return
+        if(!trustedOrigin()||busy||inFlight||pageInFlight||dispatch.hasPending())return
         pagePending=null
         if(screen.route !in setOf("home","catalog")||request.scope!=screen.scope||!screen.canLoadMore)return
         if(request.target==0&&(request.revision!=screen.pageRevision||screen.loading))return
@@ -302,7 +305,7 @@ class CinemaActivity : MainActivity() {
 
     private fun command(name: String, value: String = "") {
         if (name !in setOf("home","menu","search","settings","query","back","playpause","skipback","skipforward","seek","playeroptions","nextpage","inputSubmit","inputCancel","inputLinks","reload","refresh","menuclose","menu_settings","cancel_online","close_player","offline_previous","offline_next","offline_fit","offline_speed","offline_auto") || value.length > (if(name=="inputSubmit")4096 else 256)) return
-        if(name=="reload"){if(trustedOrigin()){generation++;forceFrame=true;queryPending=null;lastGoodFrame=android.os.SystemClock.elapsedRealtime();screen=Screen();Artwork.clearSession();web?.reload()};return}
+        if(name=="reload"){if(trustedOrigin()){generation++;forceFrame=true;dispatch.clear();pagePending=null;busy=false;lastGoodFrame=android.os.SystemClock.elapsedRealtime();screen=Screen();Artwork.clearSession();web?.reload()};return}
         if(name=="nextpage"){
             val target=value.toIntOrNull()?.takeIf{it in 1..400}?:0
             if(value.isNotEmpty()&&target==0)return
@@ -315,22 +318,22 @@ class CinemaActivity : MainActivity() {
             return
         }
         pagePending=null
-        if(name=="query"&&busy){queryPending=screen.scope to value;return}
         if (name == "back") { onBackPressed(); return }
-        send("window.CinemaNative && window.CinemaNative.command(" + JSONObject.quote(name) + "," + JSONObject.quote(value) + ")")
+        send("window.CinemaNative && window.CinemaNative.command(" + JSONObject.quote(name) + "," + JSONObject.quote(value) + ")",if(name in setOf("close_player","cancel_online","inputCancel","menuclose"))"back" else name)
     }
 
     @Deprecated("Existing Lampa back-stack integration")
     override fun onBackPressed() {
-        if(screen.route=="offline_player"){send("window.CinemaNative && window.CinemaNative.command(\"back\",\"\")");return}
+        if(screen.route=="offline_player"){send("window.CinemaNative && window.CinemaNative.command(\"back\",\"\")","back");return}
         if(screen.route=="player"){command("close_player");return}
         if(screen.route=="detail"&&screen.onlineMode=="film"){command("cancel_online");return}
         if(screen.route=="input"){command("inputCancel","");return}
-        if(screen.route=="surface"&&screen.widget){send("window.CinemaNative && window.CinemaNative.command(\"back\",\"\")");return}
+        if(screen.route=="surface"&&screen.widget){send("window.CinemaNative && window.CinemaNative.command(\"back\",\"\")","back");return}
         if(screen.route=="menu"){command("menuclose");return}
         if(screen.scope=="language")return
-        generation++;forceFrame=true;queryPending=null
-        super.onBackPressed()
+        if(web==null||!trustedOrigin()){super.onBackPressed();return}
+        pagePending=null
+        send("(function(){var l=window.Lampa;if(!window.appready||!l)return 'exit';var a=l.Activity.active(),c=l.Controller.enabled().name;if(a&&a.component==='main'&&c==='content')return 'exit';l.Controller.back();return 'handled';})()","back")
     }
 
     private suspend fun proxyArtwork(url:String):ByteArray?=withContext(Dispatchers.Main){
@@ -356,5 +359,5 @@ class CinemaActivity : MainActivity() {
         }
     }
 
-    override fun onDestroy() { generation++; web = null; Artwork.proxy=null; super.onDestroy() }
+    override fun onDestroy() { generation++; dispatch.clear(); web = null; Artwork.proxy=null; super.onDestroy() }
 }

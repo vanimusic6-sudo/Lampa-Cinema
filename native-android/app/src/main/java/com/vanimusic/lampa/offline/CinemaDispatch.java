@@ -12,9 +12,15 @@ final class CinemaDispatch {
     }
     private final ArrayDeque<Request> pending=new ArrayDeque<>();
     void offer(Request request) {
-        if ("back".equals(request.kind)) pending.clear();
+        if ("back".equals(request.kind)) {
+            pending.clear();
+            pending.addFirst(request);
+            return;
+        }
+        if(pending.stream().anyMatch(item->item.scope.equals(request.scope)&&"back".equals(item.kind))) return;
         if ("query".equals(request.kind)||"seek".equals(request.kind))
             pending.removeIf(item->item.kind.equals(request.kind)&&item.scope.equals(request.scope));
+        if(pending.stream().anyMatch(item->item.scope.equals(request.scope)&&item.kind.equals(request.kind)&&item.script.equals(request.script))) return;
         if(pending.size()<16) pending.addLast(request);
     }
     Request take(String scope) {
