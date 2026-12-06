@@ -487,7 +487,8 @@ function snapshotCore(){
   var used=new Set(result.actions.map(function(a){return a.id;}));
   result.rows.forEach(function(r){r.cards.forEach(function(a){used.add(a.id);});r.actions.forEach(function(a){used.add(a.id);});});
   result.extraActions=actions(root,'.selector:not(.card):not(.items-line__more):not(.more)',c).filter(function(a){return !used.has(a.id);});
-  result.rows.forEach(function(row){row.actions.filter(function(a){return a.kind==='comments';}).forEach(function(a){result.extraActions.push(a);});});
+  result.rows.forEach(function(row){row.actions.filter(function(a){return a.kind==='comments';}).forEach(function(a){result.extraActions.push(a);});row.actions=row.actions.filter(function(a){return a.kind!=='comments';});});
+  result.rows=result.rows.filter(function(row){return row.cards.length||row.actions.length;});
   if(!result.actions.length&&!result.rows.length)result.notice='Загрузка информации…';
   // Stock film detail is always native. Unlabelled actionable elements retain a token.
   var represented=new Set(result.actions.concat(result.extraActions).map(function(a){return a.id;}));

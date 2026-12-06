@@ -158,9 +158,9 @@ import javax.net.ssl.HttpsURLConnection
                         },ContentScale.Crop)
                         Box(Modifier.align(Alignment.TopCenter).fillMaxWidth().height(70.dp).clip(RoundedCornerShape(0.dp))){
                             Art(s.poster,Modifier.matchParentSize().blur(20.dp),ContentScale.Crop)
-                            Box(Modifier.matchParentSize().background(Brush.verticalGradient(Ink.copy(alpha=.65f),Color.Transparent)))
+                            Box(Modifier.matchParentSize().background(Brush.verticalGradient(listOf(Ink.copy(alpha=.65f),Color.Transparent))))
                         }
-                        Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(80.dp).background(Brush.verticalGradient(Color.Transparent,Ink.copy(alpha=.95f))))
+                        Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(80.dp).background(Brush.verticalGradient(listOf(Color.Transparent,Ink.copy(alpha=.95f)))))
                     }
                     if(wide)Box(Modifier.matchParentSize().background(Brush.horizontalGradient(0f to Ink,.34f to Ink.copy(alpha=.72f),.78f to Color.Transparent)))
                     if(titleInHero)Row(Modifier.align(Alignment.BottomStart).fillMaxWidth(.76f).padding(horizontal=gutter,vertical=20.dp),verticalAlignment=Alignment.Bottom,horizontalArrangement=Arrangement.spacedBy(24.dp)){

@@ -14,7 +14,7 @@ export function tasteProfile(favorite){
   cards.forEach((c,i)=>{
    if(!valid(c))return
    const id=key(c), w=weight/(1+i*.045)
-   if(['viewed','history','thrown'].includes(kind))seen.add(id)
+   if(['like','viewed','book','continued','history','thrown'].includes(kind))seen.add(id)
    if(kind==='thrown')rejected.add(id)
    for(const genre of genres(c))weights.set(genre,(weights.get(genre)||0)+w)
    affinity.set(type(c),(affinity.get(type(c))||0)+w)
@@ -62,12 +62,14 @@ export function rankRecommendations(pools,profile,now=Date.now()){
 }
 export function recommendationProvider(favorite,tmdb,active){
  return {name:'tmdb',main(params,ok,fail){
+  if(!active()){fail({end:true});return}
   const profile=tasteProfile(favorite), requests=profile.seeds.map(s=>({url:type(s.card)+'/'+s.card.id+'/recommendations',weight:s.weight}))
   if(!requests.length){fail({end:true});return}
   let closed=false,remaining=requests.length,timer=null,pools=[]
   const finish=()=>{if(closed)return;closed=true;clearTimeout(timer);if(!active())return fail({end:true});const results=rankRecommendations(pools,profile);if(results.length<3)return fail({end:true});ok([{source:'tmdb',title:'Для вас',results,total_pages:1,page:1}])}
   timer=setTimeout(finish,6500)
   requests.forEach(req=>{
+   if(closed)return;
    let settled=false
    const done=data=>{if(settled||closed)return;settled=true;if(data&&Array.isArray(data.results))pools.push({results:data.results,weight:req.weight});if(--remaining===0)finish()}
    try{tmdb.get(req.url,{...params,source:'tmdb',cinemaFeed:true},done,()=>done(null),{life:60*24})}catch(e){done(null)}
