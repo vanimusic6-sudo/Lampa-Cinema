@@ -7,7 +7,7 @@ internal fun detailActions(s:Screen,reactions:Boolean):DetailActions {
     val all=(card+s.headerActions).distinctBy{it.id}.filter{reactions||it.kind!="reaction"}
     val primary=card.firstOrNull{it.kind=="online"}?:card.firstOrNull{it.kind=="play"}
     val download=card.firstOrNull{it.kind=="download"}
-    val rest=all.filter{it.id!=primary?.id&&it.id!=download?.id}
+    val rest=all.filter{it.id!=primary?.id&&it.id!=download?.id&&it.kind !in setOf("comment","comment_add","comments")}
     val quick=listOf("bookmark","reaction","subscribe").mapNotNull{k->rest.firstOrNull{it.kind==k&&card.any{c->c.id==it.id}}}
     return DetailActions(primary,download,quick,rest.filter{a->quick.none{it.id==a.id}})
 }

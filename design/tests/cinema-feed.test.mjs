@@ -140,3 +140,18 @@ test('metadata tokens never move to another host',()=>{
  const src=readFileSync('src/core/cinema-network.js','utf8').replace(/export function/g,'function');const r=new Function('URL',src+';return {routeCandidates}')(URL);
  const url='https://tmdb.cub.best/movie?access_token=private';assert.deepEqual(r.routeCandidates(url,'cub'),[url]);assert.deepEqual(r.routeCandidates(url,'toString'),[]);
 });
+
+const recSource=readFileSync('src/core/api/cinema-recommendations.js','utf8')
+const rec=await import('data:text/javascript;base64,'+Buffer.from(recSource).toString('base64'))
+test('recommendations exclude watched, rejected, adult and future cards; diversify and use taste',()=>{
+ const card=(id,genre,extra={})=>({id,title:'Film '+id,source:'tmdb',poster_path:'/p.jpg',genre_ids:[genre],vote_average:8,vote_count:500,...extra});
+ const profile=rec.tasteProfile({get:({type})=>type==='like'?[card(1,28)]:type==='history'?[card(2,28)]:type==='thrown'?[card(3,28)]:[]});
+ const result=rec.rankRecommendations([{weight:5,results:[card(2,28),card(3,28),card(4,28),card(5,18),card(6,28,{adult:true}),card(7,28,{release_date:'2099-01-01'})]}],profile,Date.UTC(2026,11,6));
+ assert.deepEqual(result.map(c=>c.id),[4,5]);
+});
+test('recommendations provider uses existing profile, returns only once, skips empty profile',()=>{
+ let calls=0,rows=[];const card=id=>({id,title:'Film '+id,poster_path:'/p.jpg',genre_ids:[28],vote_average:8,vote_count:200});
+ const p=rec.recommendationProvider({get:({type})=>type==='like'?[card(1)]:[]},{get:(url,params,ok)=>{calls++;ok({results:[card(2),card(3),card(4)]});ok({results:[card(5)]})}},()=>true);
+ const next=p.main({},r=>rows.push(...r),()=>assert.fail());assert.equal(calls,1);assert.equal(rows.length,1);assert.equal(rows[0].results.length,3);next.cancel();
+ rec.recommendationProvider({get:()=>[]},{get:()=>assert.fail()},()=>true).main({},()=>assert.fail(),e=>assert.equal(e.end,true));
+});

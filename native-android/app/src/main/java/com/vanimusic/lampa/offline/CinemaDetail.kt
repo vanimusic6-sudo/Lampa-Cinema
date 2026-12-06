@@ -115,6 +115,7 @@ import javax.net.ssl.HttpsURLConnection
     val prefs=LocalUiPrefs.current
     val actions=remember(s.actions,s.extraActions,s.headerActions,prefs.reactions){detailActions(s,prefs.reactions)}
     val (primary,download,quick,other)=actions
+    val comments=remember(s.actions,s.extraActions){(s.actions+s.extraActions).distinctBy{it.id}.filter{it.kind in setOf("comment","comment_add","comments")}}
     var moreActions by remember(s.scope){mutableStateOf(false)}
     val gutter=if(wide)36.dp else 18.dp
     val scroll=rememberLazyListState()
@@ -132,17 +133,35 @@ import javax.net.ssl.HttpsURLConnection
     val artHeight=CinemaLayout.detailArtHeight(maxWidth.value,maxHeight.value,wide,portraitArt).dp
     val heroHeight=if(showPoster||showBackdrop)artHeight else 0.dp
     val titleInHero=wide&&heroHeight>=320.dp
-    val posterHeight=(heroHeight-28.dp).coerceAtLeast(1.dp)
     LazyColumn(Modifier.fillMaxSize(),state=scroll,contentPadding=PaddingValues(bottom=40.dp),verticalArrangement=Arrangement.spacedBy(if(wide)24.dp else 18.dp)){
         item(key="film"){
             Column{
+                Box(Modifier.fillMaxWidth()){
+                    val atmosphere=s.backdrop.takeIf{showBackdrop}?:s.poster.takeIf{showPoster}.orEmpty()
+                    if(atmosphere.isNotBlank()){
+                        Art(atmosphere,Modifier.matchParentSize().blur(30.dp),ContentScale.Crop)
+                        Box(Modifier.matchParentSize().background(Brush.verticalGradient(0f to Ink.copy(alpha=.35f),.45f to Ink.copy(alpha=.64f),1f to Ink)))
+                    }
+                Column{
                 if(heroHeight>0.dp)Box(Modifier.fillMaxWidth().height(heroHeight).clip(RoundedCornerShape(0.dp)).background(Ink)){
                     val image=if(showBackdrop)s.backdrop else s.poster
-                    if(image.isNotBlank())Art(image,Modifier.matchParentSize().then(if(portraitArt)Modifier.blur(24.dp) else Modifier).graphicsLayer{translationY=drift.coerceAtMost(10.dp.toPx());scaleX=if(tv||!prefs.animation||!prefs.advanced)1f else 1.025f;scaleY=scaleX},if(wide&&!showBackdrop)ContentScale.Fit else ContentScale.Crop){
+                    if(image.isNotBlank()&&!portraitArt)Art(image,Modifier.matchParentSize().graphicsLayer{translationY=drift.coerceAtMost(10.dp.toPx());scaleX=if(tv||!prefs.animation||!prefs.advanced)1f else 1.025f;scaleY=scaleX},if(wide&&!showBackdrop)ContentScale.Fit else ContentScale.Crop){
                         Text(s.title,Modifier.padding(24.dp),color=Quiet,fontSize=22.sp,textAlign=androidx.compose.ui.text.style.TextAlign.Center,maxLines=4,overflow=TextOverflow.Ellipsis)
                     }
                     Box(Modifier.matchParentSize().background(Brush.verticalGradient(0f to Ink.copy(alpha=if(portraitArt).46f else .16f),.24f to Ink.copy(alpha=if(portraitArt).32f else 0f),.70f to Ink.copy(alpha=if(portraitArt).65f else 0f),1f to Ink)))
-                    if(portraitArt)Art(s.poster,Modifier.align(Alignment.BottomCenter).padding(bottom=8.dp).height(posterHeight).aspectRatio(2f/3f).clip(RoundedCornerShape(12.dp)),ContentScale.Fit)
+                    if(portraitArt){
+                        Art(s.poster,Modifier.matchParentSize().graphicsLayer{
+                            val shift=drift.coerceAtMost(12.dp.toPx())
+                            translationY=shift
+                            scaleX=if(tv||!prefs.animation)1f else 1f+(shift/size.height.coerceAtLeast(1f)).coerceIn(0f,.035f)
+                            scaleY=scaleX
+                        },ContentScale.Crop)
+                        Box(Modifier.align(Alignment.TopCenter).fillMaxWidth().height(70.dp).clip(RoundedCornerShape(0.dp))){
+                            Art(s.poster,Modifier.matchParentSize().blur(20.dp),ContentScale.Crop)
+                            Box(Modifier.matchParentSize().background(Brush.verticalGradient(Ink.copy(alpha=.65f),Color.Transparent)))
+                        }
+                        Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(80.dp).background(Brush.verticalGradient(Color.Transparent,Ink.copy(alpha=.95f))))
+                    }
                     if(wide)Box(Modifier.matchParentSize().background(Brush.horizontalGradient(0f to Ink,.34f to Ink.copy(alpha=.72f),.78f to Color.Transparent)))
                     if(titleInHero)Row(Modifier.align(Alignment.BottomStart).fillMaxWidth(.76f).padding(horizontal=gutter,vertical=20.dp),verticalAlignment=Alignment.Bottom,horizontalArrangement=Arrangement.spacedBy(24.dp)){
                         if(showPoster&&showBackdrop)Art(s.poster,Modifier.width((heroHeight*.48f).coerceIn(150.dp,240.dp)).aspectRatio(2f/3f).clip(RoundedCornerShape(12.dp)))
@@ -181,6 +200,8 @@ import javax.net.ssl.HttpsURLConnection
                         Column(Modifier.fillMaxWidth(),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(4.dp)){Glyph("more",Ivory);Text("Ещё",color=Ivory,fontSize=12.sp,maxLines=1)}
                     }
                 }
+                }
+                }
                 if(s.description.isNotBlank())Column(Modifier.padding(horizontal=gutter).then(if(LocalCinemaTv.current)Modifier else Modifier.animateContentSize(tween(280,easing=FastOutSlowInEasing))),verticalArrangement=Arrangement.spacedBy(7.dp)){
                     Text("Описание",color=Ivory,fontSize=20.sp,fontWeight=FontWeight.SemiBold)
                     Text(s.description,color=Quiet,fontSize=15.sp,lineHeight=23.sp,maxLines=if(expanded||wide)Int.MAX_VALUE else 4,overflow=TextOverflow.Ellipsis,onTextLayout={if(!expanded&&!wide)truncated=it.hasVisualOverflow})
@@ -188,7 +209,21 @@ import javax.net.ssl.HttpsURLConnection
                 }
             }
         }
-        items(s.rows,key={it.id}){rail->RailView(rail,wide,act,detail=true)}
+        if(comments.isNotEmpty())item(key="comments"){
+            Column(Modifier.fillMaxWidth().padding(horizontal=gutter),verticalArrangement=Arrangement.spacedBy(10.dp)){
+                Text("Комментарии",color=Ivory,fontSize=20.sp,fontWeight=FontWeight.SemiBold)
+                comments.forEach{a->
+                    FocusTile(Modifier.fillMaxWidth().heightIn(min=52.dp),shape=RoundedCornerShape(CinemaGeometry.control),color=Panel,onClick={act(a.id,false)},onLong={act(a.id,true)}){
+                        Row(Modifier.fillMaxWidth().padding(14.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
+                            Glyph("comments",Quiet,Modifier.size(20.dp))
+                            Text(if(a.kind=="comment_add")"Написать комментарий" else if(a.kind=="comments")"Все комментарии" else a.title,Modifier.weight(1f),color=Ivory,fontSize=14.sp,lineHeight=20.sp,maxLines=4,overflow=TextOverflow.Ellipsis)
+                            Glyph("next",Quiet,Modifier.size(16.dp))
+                        }
+                    }
+                }
+            }
+        }
+        items(s.rows.filterNot{rail->rail.cards.isEmpty()&&rail.actions.isNotEmpty()&&rail.actions.all{a->a.kind in setOf("comment","comment_add","comments")}},key={it.id}){rail->RailView(rail,wide,act,detail=true)}
     }
     Box(Modifier.align(Alignment.TopCenter).fillMaxWidth().height(if(wide)92.dp else 84.dp).drawBehind{
         val a=toolbarAlpha

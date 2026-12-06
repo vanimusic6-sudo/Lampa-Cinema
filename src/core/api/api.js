@@ -12,6 +12,7 @@ import Offline from '../offline'
 import LineModule from '../../interaction/items/line/module/module'
 import Permit from '../account/permit'
 import cinemaFeed from './cinema-feed'
+import {recommendationProvider} from './cinema-recommendations'
 
 /**
  * Источники
@@ -73,6 +74,7 @@ function main(params = {}, oncomplete, onerror){
     if(window.CinemaNative&&!Permit.child){
         const providers=[{name:'tmdb',main:TMDB.main,get:TMDB.get},{name:'cub',main:CUB.main,get:CUB.get}]
         if(name==='cub')providers.reverse()
+        providers.push(recommendationProvider(Favorite,TMDB,()=>valid()&&!Permit.child))
         const next=cinemaFeed(providers,params,complete,onerror)
         const load=(ok,fail)=>{if(!valid())return fail({stale:true,end:true});return next(rows=>{if(!valid())return fail({stale:true,end:true});remember(rows);ok(rows)},fail)}
         load.cancel=next.cancel

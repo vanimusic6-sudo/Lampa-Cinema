@@ -193,9 +193,9 @@ internal fun optionSubtitle(a:Action):String{
 }
 @Composable internal fun SettingsGroupTile(a:Action,wide:Boolean,act:(String,Boolean)->Unit){
     val accent=Ivory
-    FocusTile(Modifier.fillMaxWidth().heightIn(min=if(wide)58.dp else 54.dp),shape=RoundedCornerShape(CinemaGeometry.control),color=Panel,onClick={act(a.id,false)},onLong={act(a.id,true)}){
-        Row(Modifier.fillMaxWidth().padding(horizontal=12.dp,vertical=8.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(13.dp)){
-            Box(Modifier.size(34.dp).background(Raised,RoundedCornerShape(9.dp)),contentAlignment=Alignment.Center){ActionGlyph(a,accent,Modifier.size(20.dp))}
+    FocusTile(Modifier.fillMaxWidth().heightIn(min=if(wide)58.dp else 54.dp),shape=RoundedCornerShape(CinemaGeometry.control),color=Color.Transparent,onClick={act(a.id,false)},onLong={act(a.id,true)}){
+        Row(Modifier.fillMaxWidth().padding(horizontal=12.dp,vertical=9.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(13.dp)){
+            Box(Modifier.size(38.dp).background(Raised,RoundedCornerShape(12.dp)),contentAlignment=Alignment.Center){ActionGlyph(a,accent,Modifier.size(20.dp))}
             Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(3.dp)){
                 Text(a.title,color=Ivory,fontSize=if(wide)19.sp else 16.sp,fontWeight=FontWeight.SemiBold,lineHeight=21.sp)
                 val subtitle=optionSubtitle(a)
@@ -216,8 +216,13 @@ internal fun optionSubtitle(a:Action):String{
             val titles=listOf("Аккаунт","Интерфейс и воспроизведение","Источники","Прочее")
             groups.forEach{(group,entries)->
                 item(key="group-"+group){Text(titles.getOrElse(group){"Настройки"},Modifier.padding(top=12.dp,bottom=2.dp,start=4.dp),color=Quiet,fontSize=13.sp,fontWeight=FontWeight.SemiBold)}
-                items(entries,key={it.id}){a->
-                    SettingsGroupTile(a,wide,act)
+                item(key="settings-block-$group"){
+                    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Panel).padding(vertical=4.dp)){
+                        entries.forEachIndexed{index,a->
+                            SettingsGroupTile(a,wide,act)
+                            if(index<entries.lastIndex)HorizontalDivider(Modifier.padding(start=64.dp,end=12.dp),color=Hairline.copy(alpha=.48f))
+                        }
+                    }
                 }
             }
         }else{

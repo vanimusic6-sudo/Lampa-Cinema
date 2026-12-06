@@ -150,6 +150,8 @@ function action(el,c){
   else if(el.classList.contains('open--search'))title='Поиск';
   else if(el.classList.contains('open--settings'))title='Настройки';
  }
+ if(el.matches('.full-review'))title=label(el,'.full-review__text',300)||'Комментарий';
+ if(el.matches('.full-review-add'))title='Написать комментарий';
  if(!title){
   var use=q(el,'svg use'), href=use&&(use.getAttribute('href')||use.getAttribute('xlink:href'));
   if(href&&href.indexOf('#sprite-')===0) title=href.slice(8).replace(/[-_]/g,' ');
@@ -183,7 +185,10 @@ function action(el,c){
  if(kind==='input'||/password|token|secret|key/i.test(settingName))value=value?'••••••':'';
 
  if(!settingRow&&!menuRow){
- if(el.classList.contains('cinema-notifications'))kind='notification';
+ if(el.matches('.full-review'))kind='comment';
+ else if(el.matches('.full-review-add'))kind='comment_add';
+ else if(el.matches('.items-line__more,.card-more,.more')&&el.closest('.items-line')&&q(el.closest('.items-line'),'.full-review,.full-review-add'))kind='comments';
+ else if(el.classList.contains('cinema-notifications'))kind='notification';
  else if(el.classList.contains('view--torrent'))kind='torrent';
  else if(el.classList.contains('button--play'))kind='play';
  else if(el.classList.contains('button--book'))kind='bookmark';
@@ -482,6 +487,7 @@ function snapshotCore(){
   var used=new Set(result.actions.map(function(a){return a.id;}));
   result.rows.forEach(function(r){r.cards.forEach(function(a){used.add(a.id);});r.actions.forEach(function(a){used.add(a.id);});});
   result.extraActions=actions(root,'.selector:not(.card):not(.items-line__more):not(.more)',c).filter(function(a){return !used.has(a.id);});
+  result.rows.forEach(function(row){row.actions.filter(function(a){return a.kind==='comments';}).forEach(function(a){result.extraActions.push(a);});});
   if(!result.actions.length&&!result.rows.length)result.notice='Загрузка информации…';
   // Stock film detail is always native. Unlabelled actionable elements retain a token.
   var represented=new Set(result.actions.concat(result.extraActions).map(function(a){return a.id;}));
@@ -610,6 +616,11 @@ function command(name,value){
  }
  if(name==='search'&&inSearch(c))return true;
  if(inSearch(c)&&['home','menu','settings'].indexOf(name)>=0){Lampa.Search.close();c=state();}
+ if((c.ctl==='settings'||c.ctl==='settings_component')&&['home','search','menu','settings'].indexOf(name)>=0){
+  if(c.ctl==='settings_component')Lampa.Controller.back();
+  c=state();if(c.ctl==='settings')Lampa.Controller.back();
+  c=state();if(name==='settings')return normal.indexOf(c.ctl)>=0;
+ }
  if(normal.indexOf(c.ctl)<0)return false;
  if(name==='nextpage'){
   if(!c.a||!c.root)return false;

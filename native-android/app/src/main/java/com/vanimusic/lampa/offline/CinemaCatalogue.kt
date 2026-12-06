@@ -117,7 +117,7 @@ import javax.net.ssl.HttpsURLConnection
     val nearEnd by remember(isGrid,gridState,listState){derivedStateOf{if(isGrid){val l=gridState.layoutInfo;l.totalItemsCount>0&&(l.visibleItemsInfo.maxOfOrNull{it.index}?:-1)>=l.totalItemsCount-12}else{val l=listState.layoutInfo;l.totalItemsCount>0&&(l.visibleItemsInfo.maxOfOrNull{it.index}?:-1)>=l.totalItemsCount-4}}}
     val interactive=LocalCinemaInteractive.current
     val home=s.route=="home"
-    val heroes=remember(s.rows,s.route){if(home)s.rows.asSequence().flatMap{it.cards.asSequence()}.filter{!it.disabled&&(it.backdrop.isNotBlank()||it.poster.isNotBlank())&&it.shape=="poster"}.distinctBy{it.title}.take(5).toList() else emptyList()}
+    val heroes=remember(s.rows,s.route){if(home)s.rows.sortedBy{if(it.title=="Для вас")0 else 1}.asSequence().flatMap{it.cards.asSequence()}.filter{!it.disabled&&(it.backdrop.isNotBlank()||it.poster.isNotBlank())&&it.shape=="poster"}.distinctBy{it.title}.take(5).toList() else emptyList()}
     val headerItems=(if(heroes.isNotEmpty())1 else 0)+(if(!home&&s.actions.isNotEmpty()&&s.rows.isNotEmpty())1 else 0)
     // Keep four rows beyond the visible rows. Quantize demand to pairs of rows
     // so a moving viewport does not issue a command for every pixel or frame.
@@ -192,8 +192,8 @@ import javax.net.ssl.HttpsURLConnection
 @Composable internal fun Featured(f:Film,wide:Boolean,onClick:()->Unit,onLong:()->Unit){
     BoxWithConstraints(Modifier.fillMaxWidth()){
         val height=if(wide)(maxWidth*.48f).coerceIn(240.dp,370.dp) else (maxWidth*.98f).coerceIn(270.dp,390.dp)
-        FocusTile(Modifier.fillMaxWidth(),shape=RoundedCornerShape(if(wide)14.dp else 12.dp),color=Panel,onClick=onClick,onLong=onLong){
-            Box(Modifier.fillMaxWidth().heightIn(min=height)){
+        FocusTile(Modifier.fillMaxWidth(),shape=RoundedCornerShape(18.dp),color=Panel,onClick=onClick,onLong=onLong){
+            Box(Modifier.fillMaxWidth().heightIn(min=height).clip(RoundedCornerShape(18.dp))){
                 Art(f.backdrop.ifBlank{f.poster},Modifier.matchParentSize())
                 Box(Modifier.matchParentSize().background(Brush.verticalGradient(0f to Color.Transparent,.40f to Color.Transparent,.60f to Ink.copy(alpha=.33f),.83f to Ink.copy(alpha=.86f),1f to Ink)))
                 if(wide)Box(Modifier.matchParentSize().background(Brush.horizontalGradient(0f to Ink.copy(alpha=.96f),.40f to Ink.copy(alpha=.70f),.82f to Color.Transparent)))

@@ -21,5 +21,7 @@ fun main(){
     check(detailMetadata("2019, Испания · 01:36 · Комедия · 6+")==("2019, Испания · 01:36" to "Комедия · 6+"))
     check(detailMetadata("")==("" to ""))
     check(extensionActionTitle(a("1","unknown").copy(title="friends"),0)=="Друзья")
-    println("15 presentation policy checks passed")
+    val comment=a("8","comment")
+    check(detailActions(s.copy(extraActions=s.extraActions+comment),true).more.none{it.id==comment.id})
+    println("16 presentation policy checks passed")
 }
