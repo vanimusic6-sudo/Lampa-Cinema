@@ -63,16 +63,17 @@ function show(){
  * Найти текущий элемент в плейлисте и установить его позицию
  */
 function active(){
+    position=-1
     playlist.forEach(p=> p.selected = false)
 
     let find = playlist.find(l=>l.url == current)
-    let data = Player.playdata()
+    let data = Player.playdata()||{}
 
     // Если текущий урл не найден в плейлисте, то ищем по урлу из плеера
     if(!find) find = playlist.find(l=>l.url == data.url)
     
     // Пробуем найти по эпизоду и сезону, если есть
-    if(!find) find = playlist.find(l=>l.episode == data.episode && l.season == data.season)
+    if(!find&&data.episode!=null&&data.season!=null) find = playlist.find(l=>l.episode == data.episode && l.season == data.season)
     
     if(find){
         position = playlist.indexOf(find)
@@ -116,7 +117,7 @@ function next(){
 function canNext(){
     active()
 
-    return position < playlist.length - 1
+    return position >= 0 && position < playlist.length - 1
 }
 
 /**
@@ -124,7 +125,7 @@ function canNext(){
  * @param {[{title:string, url:string, thumbnail:string}]} p
  */
 function set(p){
-    playlist = p
+    playlist = Array.isArray(p)?p.filter(item=>item&&typeof item==='object'&&(typeof item.url==='string'||typeof item.url==='function')):[]
 
     active()
 
@@ -140,6 +141,14 @@ function set(p){
  */
 function get(){
     return playlist
+}
+
+function selectAt(index){
+    if(!Player.opened()||!Number.isSafeInteger(index)||index<0||index>=playlist.length)return false
+    active()
+    if(index===position)return false
+    listener.send('select',{playlist,item:playlist[index],position:index})
+    return true
 }
 
 /**
@@ -170,6 +179,7 @@ export default {
     prev,
     next,
     canNext,
+    selectAt,
     position: ()=> position,
     destroy
 }

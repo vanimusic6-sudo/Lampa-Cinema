@@ -141,6 +141,8 @@ function init(){
     /** Ошибка при попытки возпроизвести */
     Video.listener.follow('error', (e)=>{
         // Если есть резервная ссылка, то пробуем её
+        if(!work)return
+        const failing=work, epoch=cinemaEpoch,owner=cinemaOwner
         if(e.fatal && work.url_reserve){
             Video.destroy(true)
 
@@ -149,10 +151,12 @@ function init(){
             Timeline.resetContinue()
 
             delete work.url_reserve
+            return
         }
 
         // Если есть резервная ссылка и есть обработчик ошибки, то пробуем её через обработчик
         if(e.fatal && work.error) work.error(work, (reserve_url)=>{
+            if(work!==failing||!cinemaGuard(epoch,owner)||typeof reserve_url!=='string'||!reserve_url)return
             Video.destroy(true)
 
             Video.url(reserve_url, true)
@@ -225,10 +229,12 @@ function init(){
 
     /** Событие на переключение серии */
     Playlist.listener.follow('select',(e)=>{
+        if(!e.item||!is_opened)return
         let type = typeof e.item.url
         const epoch=cinemaEpoch,owner=cinemaOwner
         let call = ()=>{
             if(window.CinemaNative&&(!is_opened||!cinemaGuard(epoch,owner)))return
+            if(window.CinemaNative&&typeof e.item.url!=='string'){wait_for_loading_url=false;return}
             let params = Video.saveParams()
             let keepPip = !window.CinemaNative && document.pictureInPictureElement === Video.video() && typeof e.item.url == 'string' && !Video.verifyTube(e.item.url)
 
@@ -241,6 +247,7 @@ function init(){
 
             // Помечаем как продолжение воспроизведения
             e.item.continue_play = true
+            if(window.CinemaNative)e.item.launch_player='inner'
 
             play(e.item)
 
@@ -257,7 +264,7 @@ function init(){
 
             wait_for_loading_url = true
 
-            e.item.url(call)
+            try{e.item.url(call)}catch(e){wait_for_loading_url=false;if(window.CinemaNative)Noty.show('Не удалось открыть серию')}
         } 
     })
 
@@ -645,16 +652,6 @@ function start(data, need, inner, valid=()=>true){
     if(cinema)launch_player=OfflinePlayer.cinemaPlaybackMode(launch_player,Storage.field(player_need))
 
     if(launch_player == 'lampa' || launch_player == 'inner' || Video.verifyTube(data.url)) launchInner()
-    else if(cinema&&launch_player==='android_native'){
-        Preroll.show(data,()=>{
-            if(!valid())return
-            OfflinePlayer.open({...data,url:Torserver.toPlayUrl(data.url)},false,true).then(opened=>{
-                if(!valid())return
-                if(opened)listener.send('external',data)
-                else Noty.show('Не удалось открыть встроенный Android-плеер')
-            })
-        })
-    }
     else if(need!=='iptv' && OfflinePlayer.available() &&
             (cinema ? launch_player==='android_external' : (launch_player == 'android' || Storage.field(player_need) == 'android'))){
         if(launch_player == 'android'||launch_player==='android_external') launch_player = ''
@@ -1085,5 +1082,12 @@ export default {
     getUrlQuality,
     loading,
     timecodeRecording: Timeline.setRecording,
+    cinemaRetry: ()=>{
+        if(!window.CinemaNative||!is_opened||!work||typeof work.url!=='string')return false
+        const data={...work,launch_player:'inner',continue_play:true}, queue=Playlist.get().slice(), position=Video.video().currentTime
+        if(data.timeline&&Number.isFinite(position)&&position>0)data.timeline={...data.timeline,time:position}
+        const params=Video.saveParams()
+        destroy(false);play(data);Video.setParams(params);Playlist.set(queue);return true
+    },
     playdata: ()=>work
 }

@@ -84,7 +84,6 @@ function reset(){
 function cinemaPlaybackMode(requested, stored){
     const mode=requested||stored
     if(mode==='android_external')return mode
-    if(mode==='inner'||mode==='lampa')return 'inner'
-    return 'android_native'
+    return 'inner'
 }
 export default {available, open, reset, cinemaPlaybackMode}

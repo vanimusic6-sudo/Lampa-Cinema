@@ -20,20 +20,19 @@ let listener = Subscribe()
 function init(){
     if(OfflinePlayer.available()){
         const players = {
-            'android_native': 'Android-плеер (в приложении)',
-            'inner': 'HTML-плеер Lampa',
+            'inner': 'Lampa Cinema',
             'android_external': 'Внешний Android-плеер'
         }
-        // Migrate the previous build's forced HTML default once. Keep explicit future choices.
-        if(!Storage.get('cinema_native_player_migrated_v1',false)){
+        // Migrate the failed VideoView route once; preserve explicit external selection.
+        if(!Storage.get('cinema_own_player_v2',false)){
             for(const name of ['player','player_torrent']){
-                if(['android','inner'].includes(Storage.get(name,'inner')))Storage.set(name,'android_native')
+                if(['android','android_native'].includes(Storage.get(name,'inner')))Storage.set(name,'inner')
             }
-            Storage.set('cinema_native_player_migrated_v1',true)
+            Storage.set('cinema_own_player_v2',true)
         }
-        select('player', players, 'android_native')
+        select('player', players, 'inner')
         select('player_launch_trailers', {inner:players.inner,android:'Внешний Android-плеер',youtube:'YouTube'}, 'inner')
-        select('player_torrent', players, 'android_native')
+        select('player_torrent', players, 'inner')
     }
 
     else if(Platform.is('tizen')){

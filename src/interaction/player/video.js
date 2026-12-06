@@ -828,6 +828,7 @@ function speed(value){
  * @param {number} type
  */
 function to(seconds){
+    const wasPaused=window.CinemaNative&&video.paused
     pause()
 
     try{
@@ -836,7 +837,7 @@ function to(seconds){
     }
     catch(e){}
 
-    play()
+    if(!wasPaused)play()
 }
 
 /**
@@ -1013,6 +1014,7 @@ export default {
     play,
     pause,
     size,
+    nativeSize: ()=>need_scale_last||'default',
     speed,
     subsview,
     to,

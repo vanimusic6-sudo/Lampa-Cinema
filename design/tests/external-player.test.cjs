@@ -29,9 +29,9 @@ test('external player timeout and invalid URLs settle safely',async()=>{
 
 test('Cinema keeps ordinary playback inside the app; external Android is opt-in',()=>{
  const mode=runtime().api.cinemaPlaybackMode;
- assert.equal(mode(undefined,'android'),'android_native');
- assert.equal(mode('android','inner'),'android_native');
- assert.equal(mode(undefined,'android_native'),'android_native');
+ assert.equal(mode(undefined,'android'),'inner');
+ assert.equal(mode('android','inner'),'inner');
+ assert.equal(mode(undefined,'android_native'),'inner');
  assert.equal(mode(undefined,'inner'),'inner');
  assert.equal(mode(undefined,'android_external'),'android_external');
  assert.equal(mode('android_external','inner'),'android_external');
@@ -57,4 +57,11 @@ test('native Android playback uses same-app request and records only matching re
  r.reply({id,playback:true,position:30,duration:100});
  assert.deepEqual(saved,[[30,30,100]]);
  r.reply({id,playback:true,position:80,duration:100});assert.equal(saved.length,1);
+});
+
+test('own player never routes through failing VideoView by default',()=>{
+ const player=fs.readFileSync('src/interaction/player.js','utf8');
+ assert.ok(!player.includes("else if(cinema&&launch_player==='android_native')"));
+ const bridge=fs.readFileSync('index/android-offline/cinema-native.js','utf8');
+ for(const command of ['player_episode','player_previous','player_next','player_speed','player_fit','player_volume','player_auto','player_retry'])assert.ok(bridge.includes("name==='"+command+"'"));
 });
