@@ -139,7 +139,7 @@ import javax.net.ssl.HttpsURLConnection
             Column{
                 Box(Modifier.fillMaxWidth()){
                     val atmosphere=if(portraitArt)s.poster else if(showBackdrop)s.backdrop else s.poster.takeIf{showPoster}.orEmpty()
-                    if(atmosphere.isNotBlank()){
+                    if(atmosphere.isNotBlank()&&prefs.background){
                         if(!wide)DetailAtmosphere(atmosphere,heroHeight,statusHeight,drift,Modifier.matchParentSize())
                         else {
                             Art(atmosphere,Modifier.matchParentSize().blur(30.dp),ContentScale.Crop)
@@ -147,7 +147,9 @@ import javax.net.ssl.HttpsURLConnection
                         }
                     }
                 Column{
-                if(heroHeight>0.dp&&!wide)Spacer(Modifier.fillMaxWidth().height(heroHeight))
+                if(heroHeight>0.dp&&!wide){
+                    if(prefs.background)Spacer(Modifier.fillMaxWidth().height(heroHeight)) else Box(Modifier.fillMaxWidth().height(heroHeight)){Art(if(portraitArt)s.poster else s.backdrop.ifBlank{s.poster},Modifier.matchParentSize())}
+                }
                 if(heroHeight>0.dp&&wide)Box(Modifier.fillMaxWidth().height(heroHeight).clip(RoundedCornerShape(0.dp)).background(Ink)){
                     val image=if(showBackdrop)s.backdrop else s.poster
                     if(image.isNotBlank()&&!portraitArt)Art(image,Modifier.matchParentSize().graphicsLayer{translationY=drift.coerceAtMost(10.dp.toPx());scaleX=if(tv||!prefs.animation||!prefs.advanced)1f else 1.025f;scaleY=scaleX},if(!showBackdrop)ContentScale.Fit else ContentScale.Crop){

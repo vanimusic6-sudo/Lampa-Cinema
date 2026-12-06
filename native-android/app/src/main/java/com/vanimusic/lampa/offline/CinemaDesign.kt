@@ -121,13 +121,14 @@ import javax.net.ssl.HttpsURLConnection
     val interaction=remember{MutableInteractionSource()}
     val pressed by interaction.collectIsPressedAsState()
     val tv=LocalCinemaTv.current
-    val motion=LocalUiPrefs.current.animation
+    val prefs=LocalUiPrefs.current
+    val motion=prefs.animation&&!prefs.light
     val scale by animateFloatAsState(if(tv||!motion||!interactive)1f else if(pressed).96f else 1f,
         spring(dampingRatio=.86f,stiffness=Spring.StiffnessMedium),label="tileMotion")
     val ring by animateColorAsState(if(focused&&interactive)Ivory else Color.Transparent,tween(if(!motion)0 else if(tv)90 else 170),label="focusRing")
     val fill=when { !enabled&&color!=Color.Transparent -> color.copy(alpha=.45f); focused&&interactive&&color==Color.Transparent -> Ivory.copy(alpha=.09f); focused&&interactive&&color!=Ivory&&color!=Accent -> androidx.compose.ui.graphics.lerp(color,Raised,.35f); else -> color }
     Box(modifier.then(if(tv)Modifier else Modifier.graphicsLayer{scaleX=scale;scaleY=scale})
-        .clip(shape).background(fill).drawBehind{if(pressed&&interactive)drawRect(if(color==Ivory)Ink.copy(alpha=.08f) else Ivory.copy(alpha=.06f))}
+        .clip(shape).background(if(fill==Panel||fill==Raised)fill.copy(alpha=prefs.surfaceOpacity()) else fill).drawBehind{if(pressed&&interactive)drawRect(if(color==Ivory)Ink.copy(alpha=.08f) else Ivory.copy(alpha=.06f))}
         .focusProperties { canFocus=interactive }
         .onFocusChanged { focused=it.isFocused }
         .border(if(tv)CinemaGeometry.focus else 1.dp,ring,shape)
@@ -210,10 +211,10 @@ internal fun actionIcon(a:Action):String{
 @Composable internal fun Glyph(name:String,tint:Color=Ivory,modifier:Modifier=Modifier.size(23.dp)){
     Canvas(modifier){
         scale(size.width/24f,size.height/24f,pivot=Offset.Zero){
-            fun line(x:Float,y:Float,a:Float,b:Float)=drawLine(tint,Offset(x,y),Offset(a,b),2.1f,cap=StrokeCap.Round)
-            val stroke=Stroke(2.1f,cap=StrokeCap.Round,join=androidx.compose.ui.graphics.StrokeJoin.Round)
+            fun line(x:Float,y:Float,a:Float,b:Float)=drawLine(tint,Offset(x,y),Offset(a,b),2.3f,cap=StrokeCap.Round)
+            val stroke=Stroke(2.3f,cap=StrokeCap.Round,join=androidx.compose.ui.graphics.StrokeJoin.Round)
             when(name){
-                "movie"->{drawPath(Path().apply{moveTo(3f,8f);lineTo(21f,8f);lineTo(21f,20f);lineTo(3f,20f);close()},tint,style=stroke);line(3f,8f,20f,3f);line(7f,7f,10f,3f);line(14f,5f,17f,1f)}
+                "movie"->{drawRoundRect(tint,Offset(3f,8f),Size(18f,12f),androidx.compose.ui.geometry.CornerRadius(3f),style=stroke);line(3f,8f,20f,3f);line(7f,7f,10f,3f);line(14f,5f,17f,1f)}
                 "sort"->{line(4f,6f,20f,6f);line(4f,12f,15f,12f);line(4f,18f,10f,18f)}
                 "home" -> {drawPath(Path().apply{moveTo(3f,10f);quadraticBezierTo(3f,9f,5f,7.5f);lineTo(10.5f,3.5f);quadraticBezierTo(12f,2.5f,13.5f,3.5f);lineTo(19f,7.5f);quadraticBezierTo(21f,9f,21f,10f);lineTo(21f,19f);quadraticBezierTo(21f,21f,19f,21f);lineTo(15f,21f);lineTo(15f,15f);quadraticBezierTo(15f,13f,13f,13f);lineTo(11f,13f);quadraticBezierTo(9f,13f,9f,15f);lineTo(9f,21f);lineTo(5f,21f);quadraticBezierTo(3f,21f,3f,19f);close()},tint,style=stroke)}
                 "search" -> {drawCircle(tint,6.7f,Offset(10.5f,10.5f),style=stroke);line(15.5f,15.5f,21f,21f)}
@@ -227,7 +228,7 @@ internal fun actionIcon(a:Action):String{
                 "more" -> {for(x in listOf(5f,12f,19f))drawCircle(tint,1.5f,Offset(x,12f))}
                 "download" -> {line(12f,3f,12f,14f);line(7f,10f,12f,15f);line(12f,15f,17f,10f);drawPath(Path().apply{moveTo(4f,15f);lineTo(4f,19f);quadraticBezierTo(4f,21f,6f,21f);lineTo(18f,21f);quadraticBezierTo(20f,21f,20f,19f);lineTo(20f,15f)},tint,style=stroke)}
                 "bookmark" -> {drawPath(Path().apply{moveTo(8f,3f);lineTo(16f,3f);quadraticBezierTo(19f,3f,19f,6f);lineTo(19f,20f);lineTo(12f,16f);lineTo(5f,20f);lineTo(5f,6f);quadraticBezierTo(5f,3f,8f,3f);close()},tint,style=stroke)}
-                "trailer" -> {drawPath(Path().apply{moveTo(3f,5f);lineTo(21f,5f);lineTo(21f,19f);lineTo(3f,19f);close()},tint,style=stroke);drawPath(Path().apply{moveTo(10f,8f);lineTo(16f,12f);lineTo(10f,16f);close()},tint)}
+                "trailer" -> {drawRoundRect(tint,Offset(3f,5f),Size(18f,14f),androidx.compose.ui.geometry.CornerRadius(3f),style=stroke);drawPath(Path().apply{moveTo(10f,8f);lineTo(16f,12f);lineTo(10f,16f);close()},tint)}
                 "account"->{drawCircle(tint,4f,Offset(12f,7f),style=stroke);drawPath(Path().apply{moveTo(4f,21f);quadraticBezierTo(4f,13f,12f,13f);quadraticBezierTo(20f,13f,20f,21f)},tint,style=stroke)}
                 "plugin"->{drawPath(Path().apply{moveTo(4f,4f);lineTo(9f,4f);quadraticBezierTo(9f,0f,12f,2f);quadraticBezierTo(15f,2f,15f,4f);lineTo(20f,4f);lineTo(20f,9f);quadraticBezierTo(24f,9f,22f,12f);quadraticBezierTo(22f,15f,20f,15f);lineTo(20f,20f);lineTo(15f,20f);quadraticBezierTo(15f,16f,12f,18f);quadraticBezierTo(9f,18f,9f,20f);lineTo(4f,20f);close()},tint,style=stroke)}
                 "display","player"->{drawRoundRect(tint,Offset(3f,4f),Size(18f,13f),androidx.compose.ui.geometry.CornerRadius(2f),style=stroke);line(8f,21f,16f,21f);if(name=="player")drawPath(Path().apply{moveTo(10f,7f);lineTo(15f,10.5f);lineTo(10f,14f);close()},tint)}
@@ -235,7 +236,7 @@ internal fun actionIcon(a:Action):String{
                 "channels"->{drawRoundRect(tint,Offset(3f,6f),Size(18f,13f),androidx.compose.ui.geometry.CornerRadius(2f),style=stroke);line(7f,2f,12f,6f);line(17f,2f,12f,6f);line(7f,22f,17f,22f)}
                 "parser"->{drawPath(Path().apply{moveTo(3f,4f);lineTo(21f,4f);lineTo(15f,12f);lineTo(15f,20f);lineTo(9f,17f);lineTo(9f,12f);close()},tint,style=stroke)}
                 "database"->{drawOval(tint,topLeft=Offset(3f,3f),size=androidx.compose.ui.geometry.Size(18f,7f),style=stroke);line(3f,6.5f,3f,18f);line(21f,6.5f,21f,18f);drawArc(tint,0f,180f,false,topLeft=Offset(3f,14f),size=androidx.compose.ui.geometry.Size(18f,8f),style=stroke);drawArc(tint,0f,180f,false,topLeft=Offset(3f,8f),size=androidx.compose.ui.geometry.Size(18f,8f),style=stroke)}
-                "server"->{for(y in listOf(4f,13f)){drawPath(Path().apply{moveTo(3f,y);lineTo(21f,y);lineTo(21f,y+7f);lineTo(3f,y+7f);close()},tint,style=stroke);drawCircle(tint,1f,Offset(7f,y+3.5f));line(11f,y+3.5f,17f,y+3.5f)}}
+                "server"->{for(y in listOf(4f,13f)){drawRoundRect(tint,Offset(3f,y),Size(18f,7f),androidx.compose.ui.geometry.CornerRadius(2.5f),style=stroke);drawCircle(tint,1f,Offset(7f,y+3.5f));line(11f,y+3.5f,17f,y+3.5f)}}
                 "shield"->{drawPath(Path().apply{moveTo(12f,3f);lineTo(20f,6f);lineTo(19f,15f);quadraticBezierTo(17f,20f,12f,22f);quadraticBezierTo(7f,20f,5f,15f);lineTo(4f,6f);close()},tint,style=stroke);line(8f,12f,11f,15f);line(11f,15f,16f,9f)}
                 "sync","history"->{drawArc(tint,35f,290f,false,topLeft=Offset(3f,3f),size=Size(18f,18f),style=stroke);if(name=="history"){line(12f,7f,12f,12f);line(12f,12f,16f,14f)}else{line(20f,4f,20f,10f);line(20f,10f,14f,10f)}}
                 "info"->{drawCircle(tint,9f,Offset(12f,12f),style=stroke);drawCircle(tint,1.3f,Offset(12f,7f));line(12f,11f,12f,17f)}

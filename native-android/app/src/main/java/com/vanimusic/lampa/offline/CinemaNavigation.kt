@@ -130,18 +130,21 @@ private fun navSelected(s:Screen,id:String)=(s.route=="home"&&id=="home")||(s.ro
     val index=controls.indexOfFirst{navSelected(s,it.first)}
     val active by animateFloatAsState(index.coerceAtLeast(0).toFloat(),spring(dampingRatio=.88f,stiffness=Spring.StiffnessMedium),label="navBubble")
     val capsule=RoundedCornerShape(50)
-    BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal=12.dp,vertical=8.dp).shadow(8.dp,capsule).clip(capsule).background(Panel.copy(alpha=.98f)).border(1.dp,Hairline.copy(alpha=.72f),capsule).padding(4.dp)){
+    val prefs=LocalUiPrefs.current
+    val glassAlpha=if(prefs.black)1f else if(prefs.glass)prefs.surfaceOpacity() else .88f
+    val glassColor=if(prefs.black)Color.Black else Color(0xff302b29)
+    BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal=12.dp,vertical=8.dp).shadow(4.dp,capsule).clip(capsule).background(Brush.verticalGradient(listOf(glassColor.copy(alpha=glassAlpha),glassColor.copy(alpha=(glassAlpha+.12f).coerceAtMost(1f))))).padding(5.dp)){
         if(controls.isNotEmpty()){
             val cell=maxWidth/controls.size
-            if(index>=0)Box(Modifier.offset(x=cell*(if(motion)active.coerceIn(0f,(controls.size-1).toFloat()) else index.toFloat())).width(cell).height(60.dp).clip(capsule).background(Raised))
+            if(index>=0)Box(Modifier.offset(x=cell*(if(motion)active.coerceIn(0f,(controls.size-1).toFloat()) else index.toFloat())).width(cell).height(60.dp).clip(capsule).background(Ivory.copy(alpha=.085f)))
             Row(Modifier.fillMaxWidth()){
                 controls.forEach{(id,title)->
                     val selected=navSelected(s,id)
-                    val tint by animateColorAsState(if(selected)Accent else Quiet,tween(if(motion)140 else 0),label="navIcon")
+                    val tint by animateColorAsState(if(selected)Ivory else Quiet,tween(if(motion)140 else 0),label="navIcon")
                     FocusTile(Modifier.weight(1f).height(60.dp).semantics{contentDescription=title;this.selected=selected},shape=capsule,color=Color.Transparent,onClick={cmd(if(id=="settings"&&s.route=="settings")"back" else id,"")}){
                         Column(Modifier.fillMaxWidth().padding(horizontal=3.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(4.dp)){
                             Glyph(id,tint,Modifier.size(24.dp))
-                            Text(title,fontSize=10.sp,color=if(selected)Ivory else Quiet,fontWeight=if(selected)FontWeight.SemiBold else FontWeight.Medium,maxLines=1,overflow=TextOverflow.Ellipsis,lineHeight=13.sp)
+                            Text(title,fontSize=11.sp,color=if(selected)Ivory else Quiet,fontWeight=if(selected)FontWeight.SemiBold else FontWeight.Medium,maxLines=1,overflow=TextOverflow.Ellipsis,lineHeight=13.sp)
                         }
                     }
                 }

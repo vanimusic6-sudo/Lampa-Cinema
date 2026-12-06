@@ -204,7 +204,8 @@ function action(el,c){
  if(el.classList.contains('selectbox-item--checkbox'))kind='checkbox';
  }
  var description=label(el,'.settings-param__descr,.settings-param__description,.selectbox-item__subtitle',400);
- if(settingRow&&['background','background_type','black_style','glass_style','glass_opacity','mask','scroll_type','menu_always'].includes(settingName))description='Только HTML-экраны';
+ if(settingRow&&settingName==='scroll_type')description='Тип прокрутки веб-экранов; нативные используют Compose';
+ if(settingRow&&settingName==='mask')description='Затемнение краёв и фокус в веб-экранах';
  return {id:remember(el,c),title:title.slice(0,300),value:value,description:description,kind:kind,glyph:nativeGlyph,settingKey:settingRow?settingName:'',icon:nativeGlyph?'':elementArt(el),selected:toggle!==null?toggle:el.classList.contains('active')||el.classList.contains('selected')||el.classList.contains('picked')||el.classList.contains('selectbox-item--checked')};
 }
 function card(el,c){
@@ -534,7 +535,7 @@ function snapshot(){
  var root=result.surface||null;
  var film=onlineFilm(activeContext||state());if(result.route==='detail'&&film){result.onlineMode='film';result.loading=true;result.position=Number.isFinite(film.progress)?Math.max(0,Math.min(100,film.progress)):0;}
  // Read the actual Lampa settings, never mirror preference writes in native state.
- try{var field=function(n){return Lampa.Storage.field(n);};var enabled=function(n){return String(field(n))==='true';};var size=String(field('interface_size'));result.ui={animation:enabled('animation'),advanced:enabled('advanced_animation'),size:['small','normal','bigger'].includes(size)?size:'normal',poster:enabled('card_interfice_poster'),cover:enabled('card_interfice_cover'),reactions:enabled('card_interfice_reactions')};}catch(e){}
+ try{var field=function(n){return Lampa.Storage.field(n);};var enabled=function(n){return String(field(n))==='true';};var size=String(field('interface_size'));result.ui={animation:enabled('animation'),advanced:enabled('advanced_animation'),size:['small','normal','bigger'].includes(size)?size:'normal',poster:enabled('card_interfice_poster'),cover:enabled('card_interfice_cover'),reactions:enabled('card_interfice_reactions'),background:enabled('background'),backgroundType:String(field('background_type')),black:enabled('black_style'),glass:enabled('glass_style'),glassOpacity:String(field('glass_opacity')),mask:enabled('mask'),menuAlways:enabled('menu_always'),light:enabled('light_version')};}catch(e){}
  delete result.surface;
  // The app has one native shell. Only a concrete active HTML subtree may be displayed.
  if((result.route==='surface'||result.route==='offline_player')&&!root)result.route='pending';

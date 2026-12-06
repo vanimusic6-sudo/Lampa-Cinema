@@ -117,8 +117,9 @@ import javax.net.ssl.HttpsURLConnection
     val nearEnd by remember(isGrid,gridState,listState){derivedStateOf{if(isGrid){val l=gridState.layoutInfo;l.totalItemsCount>0&&(l.visibleItemsInfo.maxOfOrNull{it.index}?:-1)>=l.totalItemsCount-12}else{val l=listState.layoutInfo;l.totalItemsCount>0&&(l.visibleItemsInfo.maxOfOrNull{it.index}?:-1)>=l.totalItemsCount-4}}}
     val interactive=LocalCinemaInteractive.current
     val home=s.route=="home"
+    val prefs=LocalUiPrefs.current
     val heroes=remember(s.rows,s.route){if(home)s.rows.sortedBy{if(it.title=="Для вас")0 else 1}.asSequence().flatMap{it.cards.asSequence()}.filter{!it.disabled&&(it.backdrop.isNotBlank()||it.poster.isNotBlank())&&it.shape=="poster"}.distinctBy{it.title}.take(5).toList() else emptyList()}
-    val headerItems=(if(heroes.isNotEmpty())1 else 0)+(if(!home&&s.actions.isNotEmpty()&&s.rows.isNotEmpty())1 else 0)
+    val headerItems=(if(heroes.isNotEmpty()&&!prefs.light)1 else 0)+(if(!home&&s.actions.isNotEmpty()&&s.rows.isNotEmpty())1 else 0)
     // Keep four rows beyond the visible rows. Quantize demand to pairs of rows
     // so a moving viewport does not issue a command for every pixel or frame.
     val target by remember(listState,headerItems,s.rows.size){derivedStateOf{
@@ -140,7 +141,7 @@ import javax.net.ssl.HttpsURLConnection
         }
     } else LazyColumn(Modifier.fillMaxSize(),state=listState,contentPadding=PaddingValues(top=topInset,bottom=bottomInset),verticalArrangement=Arrangement.spacedBy(CinemaGeometry.sectionGap)){
         if(!home&&s.actions.isNotEmpty()&&s.rows.isNotEmpty())item(key="filters"){ActionStrip(s.actions,act,wide)}
-        if(heroes.isNotEmpty())item(key="hero"){HeroDeck(heroes,wide,act)}
+        if(heroes.isNotEmpty()&&!prefs.light)item(key="hero"){HeroDeck(heroes,wide,act)}
         items(s.rows,key={it.id}){rail->RailView(rail,wide,act)}
         if((s.loading||s.pageError)&&s.rows.isNotEmpty())item(key="more-content"){PageStatus(s,nextPage)}
         if(s.rows.isEmpty()&&s.loading)item(key="initial-load"){

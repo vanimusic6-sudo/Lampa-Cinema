@@ -194,19 +194,21 @@ internal object Artwork {
     var bitmap by remember(url){mutableStateOf(Artwork.cached(url))}
     LaunchedEffect(url){if(url.isNotBlank()&&bitmap==null)bitmap=Artwork.load(url)}
     val source=bitmap?:return
-    val reduced=remember(source){
-        if(android.os.Build.VERSION.SDK_INT>=31)source else {
+    val prefs=LocalUiPrefs.current
+    val reduced=remember(source,prefs.light){
+        if(android.os.Build.VERSION.SDK_INT>=31&&!prefs.light)source else {
             val ratio=32f/maxOf(source.width,source.height)
             if(ratio>=1f)source else Bitmap.createScaledBitmap(source,(source.width*ratio).toInt().coerceAtLeast(1),(source.height*ratio).toInt().coerceAtLeast(1),true)
         }
     }
     Box(modifier.clip(RoundedCornerShape(0.dp))){
-        DetailArtLayer(reduced,source.width,source.height,heroHeight,statusHeight,drift,false,Modifier.matchParentSize().then(if(android.os.Build.VERSION.SDK_INT>=31)Modifier.blur(22.dp) else Modifier))
+        DetailArtLayer(reduced,source.width,source.height,heroHeight,statusHeight,drift,false,Modifier.matchParentSize().then(if(android.os.Build.VERSION.SDK_INT>=31)Modifier.blur(if(prefs.light)8.dp else 14.dp) else Modifier))
         Canvas(Modifier.matchParentSize()){
             val edge=(heroHeight.toPx()/size.height.coerceAtLeast(1f)).coerceIn(.02f,.96f)
             val lower=(edge+(32.dp.toPx()/size.height.coerceAtLeast(1f))).coerceAtMost(.98f)
             // The continuation under the metadata and actions darkens gradually, not at the crop boundary.
-            drawRect(Brush.verticalGradient(0f to Ink.copy(alpha=.18f),edge to Ink.copy(alpha=.36f),lower to Ink.copy(alpha=.72f),1f to Ink))
+            val dark=prefs.canvasColor()
+            drawRect(Brush.verticalGradient(0f to dark.copy(alpha=.08f),edge to dark.copy(alpha=.48f),lower to dark.copy(alpha=.82f),1f to dark))
         }
         DetailArtLayer(source,source.width,source.height,heroHeight,statusHeight,drift,true,Modifier.matchParentSize())
     }
@@ -232,9 +234,9 @@ internal object Artwork {
         if(sharp){
             val h=size.height
             val top=(statusHeight.toPx()/h).coerceIn(0f,.25f)
-            val topEnd=(top+if(statusHeight>0.dp)24.dp.toPx()/h else 0f).coerceAtMost(.32f)
-            val bottom=((hero-72.dp.toPx())/h).coerceIn(topEnd,.98f)
-            val bottomEnd=((hero+36.dp.toPx())/h).coerceIn(bottom,1f)
+            val topEnd=(top+if(statusHeight>0.dp)32.dp.toPx()/h else 0f).coerceAtMost(.32f)
+            val bottom=((hero-44.dp.toPx())/h).coerceIn(topEnd,.98f)
+            val bottomEnd=((hero+54.dp.toPx())/h).coerceIn(bottom,1f)
             val topColor=if(statusHeight>0.dp)Color.Transparent else Color.White
             drawRect(Brush.verticalGradient(0f to topColor,top to Color.White.copy(alpha=if(statusHeight>0.dp).55f else 1f),topEnd to Color.White,bottom to Color.White,bottomEnd to Color.Transparent,1f to Color.Transparent),blendMode=BlendMode.DstIn)
         }

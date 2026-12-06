@@ -71,6 +71,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -128,11 +129,19 @@ import javax.net.ssl.HttpsURLConnection
     val interactive=LocalCinemaInteractive.current
     val tv=LocalCinemaTv.current
     val navigation=s.route in setOf("home","catalog","search")||(s.route=="settings"&&s.settingsRoot)
-    BoxWithConstraints(Modifier.fillMaxSize().background(Ink).semantics{contentDescription="Cinema screen: "+s.route}){
+    BoxWithConstraints(Modifier.fillMaxSize().background(s.ui.canvasColor()).semantics{contentDescription="Cinema screen: "+s.route}){
         val layout=CinemaLayout.from(maxWidth.value,maxHeight.value,tv)
         val overlay=!layout.wide&&s.route in setOf("home","catalog")
+        val backgroundFilm=remember(s.rows){s.rows.asSequence().flatMap{it.cards.asSequence()}.firstOrNull{it.backdrop.isNotBlank()||it.poster.isNotBlank()}}
+        if(s.ui.background&&!s.ui.black&&!s.ui.light&&s.route in setOf("home","catalog","search")){
+            val url=backgroundFilm?.let{if(s.ui.backgroundType=="poster")it.poster.ifBlank{it.backdrop} else it.backdrop.ifBlank{it.poster}}.orEmpty()
+            if(url.isNotBlank()){
+                Art(url,Modifier.matchParentSize().then(if(s.ui.backgroundType=="poster")Modifier else Modifier.blur(if(s.ui.backgroundType=="complex")32.dp else 18.dp)))
+                Box(Modifier.matchParentSize().background(Brush.verticalGradient(listOf(Ink.copy(alpha=.92f),Ink.copy(alpha=if(s.ui.backgroundType=="poster").92f else .83f),Ink))))
+            }
+        }
         Row(Modifier.fillMaxSize()){
-            if(layout.wide&&navigation)NavigationRailContent(s,layout,cmd)
+            if(layout.wide&&(navigation||(s.ui.menuAlways&&tv&&s.route in setOf("settings","extensions","choice"))))NavigationRailContent(s,layout,cmd)
             Box(Modifier.weight(1f).fillMaxHeight()){
                 Column(Modifier.fillMaxSize()){
                     if(s.route !in setOf("detail","pending","online"))Header(s,layout.wide,cmd,act)

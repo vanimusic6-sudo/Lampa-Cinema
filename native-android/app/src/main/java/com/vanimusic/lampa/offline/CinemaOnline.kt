@@ -113,6 +113,10 @@ import javax.net.ssl.HttpsURLConnection
 @Composable internal fun CapsuleOnlinePage(s:Screen,wide:Boolean,act:(String,Boolean)->Unit,back:()->Unit){
     val downloading=s.onlineMode in setOf("download","manage")
     val library=s.onlineMode in setOf("library","manage")
+    val controls=remember(s.onlineControls){s.onlineControls.filterNot{item->
+        val kind=item.kind.lowercase();val title=item.title.lowercase().trim()
+        kind in setOf("source","voice","translation","provider","voiceover","dub","audio","voice_select","source_select","select_voice","select_source")||title.startsWith("источник")||title.startsWith("озвучка")||title.startsWith("озвучивание")||title.startsWith("перевод")||title.startsWith("source:")||title.startsWith("voice:")
+    }}
     BoxWithConstraints(Modifier.fillMaxSize().background(Ink)){
         val layout=CinemaLayout.from(maxWidth.value,maxHeight.value,LocalCinemaTv.current)
         val gutter=layout.gutter.dp
@@ -128,7 +132,7 @@ import javax.net.ssl.HttpsURLConnection
                     VerticalDivider(color=Hairline.copy(alpha=.5f))
                 }
                 LazyColumn(Modifier.weight(1f).fillMaxHeight(),contentPadding=PaddingValues(start=gutter,end=gutter,top=10.dp,bottom=24.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
-                    if(s.onlineControls.isNotEmpty())item(key="controls"){Column(verticalArrangement=Arrangement.spacedBy(8.dp)){Text(if(downloading)"Управление загрузками" else "Параметры просмотра",color=Quiet,fontSize=13.sp,fontWeight=FontWeight.Medium);OnlineControls(s.onlineControls,act)}}
+                    if(controls.isNotEmpty())item(key="controls"){Column(verticalArrangement=Arrangement.spacedBy(8.dp)){Text(if(downloading)"Управление загрузками" else "Параметры просмотра",color=Quiet,fontSize=13.sp,fontWeight=FontWeight.Medium);OnlineControls(controls,act)}}
                     if(!sideSeasons&&s.onlineSeasons.isNotEmpty())item(key="seasons"){
                         Column(verticalArrangement=Arrangement.spacedBy(6.dp)){Text("Сезоны",color=Quiet,fontSize=12.sp,fontWeight=FontWeight.Medium);OnlineControls(s.onlineSeasons,act)}
                     }
