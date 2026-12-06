@@ -194,7 +194,7 @@ internal fun clockTime(value:Double):String {
                 Slider(value=position.coerceIn(0f,maxDuration),onValueChange={scrub.drag(it.toDouble());position=scrub.position().toFloat();seeking=scrub.dragging();touch()},valueRange=0f..maxDuration,enabled=s.duration>0,onValueChangeFinished={val target=scrub.release(android.os.SystemClock.elapsedRealtime());seeking=false;if(target.isFinite()){cmd("seek",target.toString());seekTicket++};touch()},colors=SliderDefaults.colors(thumbColor=Ivory,activeTrackColor=Accent,inactiveTrackColor=Color.White.copy(alpha=.24f)))
                 Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){Text(clockTime(position.toDouble()),fontSize=12.sp,color=Ivory);Text(clockTime(s.duration),fontSize=12.sp,color=Quiet)}
                 if(compact||s.loading||s.notice.isNotBlank())Box(Modifier.fillMaxWidth(),contentAlignment=Alignment.Center){transport()}
-                if(offline&&s.extraActions.size>1)FocusTile(Modifier.align(Alignment.CenterHorizontally).heightIn(min=40.dp).padding(top=if(compact)0.dp else 4.dp),shape=RoundedCornerShape(12.dp),color=Color.Transparent,onClick={panel="queue";touch()}){
+                if(offline&&s.extraActions.size>1)FocusTile(Modifier.align(Alignment.CenterHorizontally).heightIn(min=40.dp).padding(top=if(compact)0.dp else 4.dp),shape=RoundedCornerShape(CinemaGeometry.control),color=Color.Transparent,onClick={panel="queue";touch()}){
                     Row(Modifier.padding(horizontal=14.dp,vertical=8.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(7.dp)){Glyph("menu",Ivory,Modifier.size(18.dp));Text("Эпизоды",color=Ivory,fontSize=13.sp);Text(s.extraActions.size.toString(),color=Quiet,fontSize=12.sp)}
                 }
             }
@@ -220,7 +220,7 @@ internal fun clockTime(value:Double):String {
     FocusTile(Modifier.size(size).semantics{contentDescription=label},shape=RoundedCornerShape(50),color=Color.Transparent,onClick=onClick,enabled=enabled){Glyph(glyph,if(enabled)Ivory else Quiet.copy(alpha=.38f),Modifier.size(if(size>50.dp)26.dp else 22.dp))}
 }
 @Composable private fun PlayerMenuRow(title:String,value:String,glyph:String,selected:Boolean,onClick:()->Unit){
-    FocusTile(Modifier.fillMaxWidth().heightIn(min=52.dp),shape=RoundedCornerShape(12.dp),color=if(selected)Raised else Color.Transparent,onClick=onClick){
+    FocusTile(Modifier.fillMaxWidth().heightIn(min=52.dp),shape=RoundedCornerShape(CinemaGeometry.control),color=if(selected)Raised else Color.Transparent,onClick=onClick){
         Row(Modifier.fillMaxWidth().padding(horizontal=12.dp,vertical=10.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
             Glyph(glyph,if(selected)Accent else Quiet,Modifier.size(22.dp))
             Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(3.dp)){Text(title,fontSize=15.sp,color=Ivory,fontWeight=FontWeight.Medium,maxLines=2,overflow=TextOverflow.Ellipsis);if(value.isNotBlank())Text(value,fontSize=12.sp,color=Quiet,maxLines=2,overflow=TextOverflow.Ellipsis)}

@@ -121,8 +121,8 @@ internal val Hairline = Color(0xff38332e)
 internal val LocalCinemaTv=staticCompositionLocalOf{false}
 internal object CinemaGeometry {
     val poster = 12.dp
-    val control = 14.dp
-    val sheet = 20.dp
+    val control = 18.dp
+    val sheet = 28.dp
     val posterGap = 12.dp
     val sectionGap = 26.dp
     val focus = 2.dp

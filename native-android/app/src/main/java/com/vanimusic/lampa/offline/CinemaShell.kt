@@ -130,24 +130,18 @@ import javax.net.ssl.HttpsURLConnection
     val navigation=s.route in setOf("home","catalog","search")||(s.route=="settings"&&s.settingsRoot)
     BoxWithConstraints(Modifier.fillMaxSize().background(Ink).semantics{contentDescription="Cinema screen: "+s.route}){
         val layout=CinemaLayout.from(maxWidth.value,maxHeight.value,tv)
-        val overlay=false
+        val overlay=!layout.wide&&s.route in setOf("home","catalog")
         Row(Modifier.fillMaxSize()){
             if(layout.wide&&navigation)NavigationRailContent(s,layout,cmd)
             Box(Modifier.weight(1f).fillMaxHeight()){
                 Column(Modifier.fillMaxSize()){
-                    if(!overlay&&s.route !in setOf("detail","pending","online"))Header(s,layout.wide,cmd,act)
+                    if(s.route !in setOf("detail","pending","online"))Header(s,layout.wide,cmd,act)
                     Box(Modifier.weight(1f).fillMaxWidth()){
                         CinemaPageContent(s,layout,interactive,act,cmd,overlay)
                     }
                     if(!overlay&&!layout.wide&&navigation)BottomNavigation(s,mobileNavigation,cmd)
                 }
                 if(overlay){
-                    Box(Modifier.align(Alignment.TopCenter).fillMaxWidth()){
-                        Box(Modifier.fillMaxWidth().height((layout.headerHeight+30).dp).drawBehind{
-                            drawRect(Brush.verticalGradient(0f to Ink,.50f to Ink.copy(alpha=.92f),1f to Color.Transparent))
-                        })
-                        Header(s,false,cmd,act)
-                    }
                     Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth()){BottomNavigation(s,mobileNavigation,cmd)}
                 }
             }
@@ -167,15 +161,18 @@ import javax.net.ssl.HttpsURLConnection
             if(s.onlineMode=="film"&&s.loading)FilmResolveOverlay(s,cmd)
         }
         "pending"->PendingPage(s,cmd)
-        else->Catalogue(s,wide,act,{cmd("nextpage","")},prefetch={cmd("nextpage",it.toString())},topInset=if(overlay)(layout.headerHeight+8).dp else 0.dp,bottomInset=if(overlay)(layout.bottomHeight+20).dp else 0.dp,openMenu={cmd("menu","")},reload={cmd("refresh","")})
+        else->Catalogue(s,wide,act,{cmd("nextpage","")},prefetch={cmd("nextpage",it.toString())},topInset=0.dp,bottomInset=if(overlay)94.dp else 16.dp,openMenu={cmd("menu","")},reload={cmd("refresh","")})
     }
 }
 @Composable private fun FilmResolveOverlay(s:Screen,cmd:(String,String)->Unit){
-    Box(Modifier.fillMaxSize().background(Ink.copy(alpha=.82f)),contentAlignment=Alignment.Center){
-        Column(horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(14.dp)){
-            CircularProgressIndicator(progress={ (s.position/100.0).toFloat().coerceIn(0f,1f) },modifier=Modifier.size(60.dp),color=if(s.position<35)Color(0xffe35a59) else if(s.position<75)Accent else Color(0xff56c995),trackColor=Hairline,strokeWidth=4.dp)
-            Text("Подбираем видео",color=Ivory,fontWeight=FontWeight.SemiBold)
-            TextButton(onClick={cmd("cancel_online","")}){Text("Отмена",color=Accent)}
+    Box(Modifier.fillMaxSize().background(Ink.copy(alpha=.78f)),contentAlignment=Alignment.Center){
+        Surface(Modifier.padding(24.dp).widthIn(max=320.dp),shape=RoundedCornerShape(30.dp),color=Panel,contentColor=Ivory){
+            Column(Modifier.padding(24.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(14.dp)){
+                CinemaProgress(s.position.toFloat(),Modifier.size(92.dp),showPercent=true)
+                Text("Подбираем видео",color=Ivory,fontSize=20.sp,fontWeight=FontWeight.SemiBold)
+                Text(s.title, color=Quiet,fontSize=13.sp,maxLines=2,overflow=TextOverflow.Ellipsis,textAlign=androidx.compose.ui.text.style.TextAlign.Center)
+                CinemaButton("Отмена","close",Modifier.fillMaxWidth(),primary=false,onClick={cmd("cancel_online","")})
+            }
         }
     }
 }

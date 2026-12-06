@@ -206,7 +206,7 @@ internal object Artwork {
             val edge=(heroHeight.toPx()/size.height.coerceAtLeast(1f)).coerceIn(.02f,.96f)
             val lower=(edge+(32.dp.toPx()/size.height.coerceAtLeast(1f))).coerceAtMost(.98f)
             // The continuation under the metadata and actions darkens gradually, not at the crop boundary.
-            drawRect(Brush.verticalGradient(0f to Ink.copy(alpha=.48f),edge to Ink.copy(alpha=.30f),lower to Ink.copy(alpha=.58f),1f to Ink))
+            drawRect(Brush.verticalGradient(0f to Ink.copy(alpha=.18f),edge to Ink.copy(alpha=.36f),lower to Ink.copy(alpha=.72f),1f to Ink))
         }
         DetailArtLayer(source,source.width,source.height,heroHeight,statusHeight,drift,true,Modifier.matchParentSize())
     }
@@ -232,11 +232,11 @@ internal object Artwork {
         if(sharp){
             val h=size.height
             val top=(statusHeight.toPx()/h).coerceIn(0f,.25f)
-            val topEnd=(top+if(statusHeight>0.dp)12.dp.toPx()/h else 0f).coerceAtMost(.30f)
-            val bottom=((hero-52.dp.toPx())/h).coerceIn(topEnd,.98f)
-            val bottomEnd=((hero+18.dp.toPx())/h).coerceIn(bottom,1f)
+            val topEnd=(top+if(statusHeight>0.dp)24.dp.toPx()/h else 0f).coerceAtMost(.32f)
+            val bottom=((hero-72.dp.toPx())/h).coerceIn(topEnd,.98f)
+            val bottomEnd=((hero+36.dp.toPx())/h).coerceIn(bottom,1f)
             val topColor=if(statusHeight>0.dp)Color.Transparent else Color.White
-            drawRect(Brush.verticalGradient(0f to topColor,top to topColor,topEnd to Color.White,bottom to Color.White,bottomEnd to Color.Transparent,1f to Color.Transparent),blendMode=BlendMode.DstIn)
+            drawRect(Brush.verticalGradient(0f to topColor,top to Color.White.copy(alpha=if(statusHeight>0.dp).55f else 1f),topEnd to Color.White,bottom to Color.White,bottomEnd to Color.Transparent,1f to Color.Transparent),blendMode=BlendMode.DstIn)
         }
     }
 }

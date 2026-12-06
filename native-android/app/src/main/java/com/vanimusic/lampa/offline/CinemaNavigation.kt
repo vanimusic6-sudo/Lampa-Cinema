@@ -126,13 +126,30 @@ internal val mobileNavigation=listOf("home" to "Главная","search" to "П�
 
 private fun navSelected(s:Screen,id:String)=(s.route=="home"&&id=="home")||(s.route=="search"&&id=="search")||(s.route in setOf("catalog","menu")&&id=="menu")||(s.route=="settings"&&id=="settings")
 @Composable internal fun BottomNavigation(s:Screen,controls:List<Pair<String,String>>,cmd:(String,String)->Unit){
-    Column(Modifier.fillMaxWidth().background(Ink)){
-        HorizontalDivider(color=Hairline.copy(alpha=.65f))
-        Row(Modifier.fillMaxWidth().padding(horizontal=8.dp,vertical=2.dp),horizontalArrangement=Arrangement.spacedBy(2.dp)){
-            controls.forEach{(id,title)->NavItem(id,title,navSelected(s,id),Modifier.weight(1f)){name,value->cmd(if(name=="settings"&&s.route=="settings")"back" else name,value)}}
+    val motion=LocalUiPrefs.current.animation
+    val index=controls.indexOfFirst{navSelected(s,it.first)}
+    val active by animateFloatAsState(index.coerceAtLeast(0).toFloat(),spring(dampingRatio=.88f,stiffness=Spring.StiffnessMedium),label="navBubble")
+    val capsule=RoundedCornerShape(50)
+    BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal=12.dp,vertical=8.dp).shadow(8.dp,capsule).clip(capsule).background(Panel.copy(alpha=.98f)).border(1.dp,Hairline.copy(alpha=.72f),capsule).padding(4.dp)){
+        if(controls.isNotEmpty()){
+            val cell=maxWidth/controls.size
+            if(index>=0)Box(Modifier.offset(x=cell*(if(motion)active.coerceIn(0f,(controls.size-1).toFloat()) else index.toFloat())).width(cell).height(60.dp).clip(capsule).background(Raised))
+            Row(Modifier.fillMaxWidth()){
+                controls.forEach{(id,title)->
+                    val selected=navSelected(s,id)
+                    val tint by animateColorAsState(if(selected)Accent else Quiet,tween(if(motion)140 else 0),label="navIcon")
+                    FocusTile(Modifier.weight(1f).height(60.dp).semantics{contentDescription=title;this.selected=selected},shape=capsule,color=Color.Transparent,onClick={cmd(if(id=="settings"&&s.route=="settings")"back" else id,"")}){
+                        Column(Modifier.fillMaxWidth().padding(horizontal=3.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(4.dp)){
+                            Glyph(id,tint,Modifier.size(24.dp))
+                            Text(title,fontSize=10.sp,color=if(selected)Ivory else Quiet,fontWeight=if(selected)FontWeight.SemiBold else FontWeight.Medium,maxLines=1,overflow=TextOverflow.Ellipsis,lineHeight=13.sp)
+                        }
+                    }
+                }
+            }
         }
     }
 }
+
 @Composable internal fun NavItem(id:String,title:String,selected:Boolean,modifier:Modifier,cmd:(String,String)->Unit){
     val tv=LocalCinemaTv.current
     val motion=LocalUiPrefs.current.animation
@@ -160,11 +177,11 @@ private fun navSelected(s:Screen,id:String)=(s.route=="home"&&id=="home")||(s.ro
         val drawerWidth=CinemaLayout.from(maxWidth.value,maxHeight.value,tv).drawerWidth.dp
         background()
         Box(Modifier.fillMaxSize().drawBehind{drawRect(Color.Black.copy(alpha=.66f*progress.value))}.pointerInput(s.scope){detectTapGestures{currentCmd("menuclose","")}})
-        Column(Modifier.width(drawerWidth).fillMaxHeight().graphicsLayer{translationX=if(tv)0f else -(1f-progress.value)*size.width}.clip(RoundedCornerShape(topEnd=20.dp,bottomEnd=20.dp)).background(Panel).padding(horizontal=12.dp,vertical=12.dp)){
+        Column(Modifier.width(drawerWidth).fillMaxHeight().graphicsLayer{translationX=if(tv)0f else -(1f-progress.value)*size.width}.clip(RoundedCornerShape(topEnd=28.dp,bottomEnd=28.dp)).background(Panel).padding(horizontal=12.dp,vertical=12.dp)){
             Row(Modifier.fillMaxWidth().padding(start=6.dp,bottom=8.dp),verticalAlignment=Alignment.CenterVertically){
                 LampMark(Modifier.size(32.dp));Spacer(Modifier.width(8.dp))
                 Text("Lampa",Modifier.weight(1f),fontSize=23.sp,fontWeight=FontWeight.SemiBold,color=Ivory,maxLines=1)
-                FocusTile(Modifier.size(44.dp).focusRequester(focus).semantics{contentDescription="Закрыть разделы"},shape=RoundedCornerShape(10.dp),color=Color.Transparent,onClick={cmd("menuclose","")}){Glyph("close",Quiet)}
+                FocusTile(Modifier.size(44.dp).focusRequester(focus).semantics{contentDescription="Закрыть разделы"},shape=RoundedCornerShape(50),color=Raised,onClick={cmd("menuclose","")}){Glyph("close",Quiet)}
             }
             HorizontalDivider(color=Hairline)
             LazyColumn(Modifier.weight(1f).fillMaxWidth(),contentPadding=PaddingValues(top=4.dp,bottom=8.dp),verticalArrangement=Arrangement.spacedBy(2.dp)){
@@ -215,7 +232,7 @@ private fun navSelected(s:Screen,id:String)=(s.route=="home"&&id=="home")||(s.ro
                 Box(Modifier.fillMaxSize(),contentAlignment=Alignment.Center){Glyph("back")}
             }
         }
-        if(menu)FocusTile(Modifier.size(42.dp).semantics{contentDescription="Разделы"},shape=RoundedCornerShape(12.dp),color=Panel,onClick={cmd("menu","")}){Glyph("menu",Ivory)}
+        if(menu)FocusTile(Modifier.size(42.dp).semantics{contentDescription="Разделы"},shape=RoundedCornerShape(CinemaGeometry.control),color=Panel,onClick={cmd("menu","")}){Glyph("menu",Ivory)}
         Column(Modifier.weight(1f)){
             if(s.route=="home"){
                 Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(5.dp)){
@@ -239,8 +256,8 @@ private fun navSelected(s:Screen,id:String)=(s.route=="home"&&id=="home")||(s.ro
     if(more&&interactive) CinemaSheet(dismiss={more=false}) {
             LazyColumn(Modifier.fillMaxWidth().heightIn(max=440.dp).padding(12.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
                 item{CinemaHeading("Действия",modifier=Modifier.padding(12.dp))}
-                if(s.route=="home"||s.route=="catalog")item{FocusTile(Modifier.fillMaxWidth().heightIn(min=52.dp),shape=RoundedCornerShape(14.dp),color=Color.Transparent,onClick={more=false;cmd("refresh","")}){Row(Modifier.fillMaxWidth().padding(12.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){Glyph("sync",Quiet);Text("Обновить каталог",color=Ivory,fontSize=16.sp)}}}
-                if(s.route=="home"||s.route=="catalog")item{FocusTile(Modifier.fillMaxWidth().heightIn(min=52.dp),shape=RoundedCornerShape(12.dp),color=Color.Transparent,onClick={more=false;cmd("settings","")}){Row(Modifier.fillMaxWidth().padding(12.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){Glyph("settings",Ivory);Text("Настройки",color=Ivory,fontSize=16.sp)}}}
+                if(s.route=="home"||s.route=="catalog")item{FocusTile(Modifier.fillMaxWidth().heightIn(min=52.dp),shape=RoundedCornerShape(CinemaGeometry.control),color=Color.Transparent,onClick={more=false;cmd("refresh","")}){Row(Modifier.fillMaxWidth().padding(12.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){Glyph("sync",Quiet);Text("Обновить каталог",color=Ivory,fontSize=16.sp)}}}
+                if(s.route=="home"||s.route=="catalog")item{FocusTile(Modifier.fillMaxWidth().heightIn(min=52.dp),shape=RoundedCornerShape(CinemaGeometry.control),color=Color.Transparent,onClick={more=false;cmd("settings","")}){Row(Modifier.fillMaxWidth().padding(12.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){Glyph("settings",Ivory);Text("Настройки",color=Ivory,fontSize=16.sp)}}}
                 if(overflow.isNotEmpty())item(key="header-actions-label"){Text("Расширения и сервисы",Modifier.padding(horizontal=12.dp,vertical=8.dp),color=Quiet,fontSize=12.sp)}
                 items(overflow.mapIndexed{index,a->a.copy(title=extensionActionTitle(a,index))},key={it.id}){a->OptionRow(a,{id,longPress->more=false;act(id,longPress)},false)}
                 if(homeActions.isNotEmpty())item(key="home-actions-label"){Text("Дополнительно на главной",Modifier.padding(horizontal=12.dp,vertical=8.dp),color=Quiet,fontSize=12.sp)}

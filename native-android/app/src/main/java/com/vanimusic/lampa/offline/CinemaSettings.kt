@@ -217,7 +217,7 @@ internal fun optionSubtitle(a:Action):String{
             groups.forEach{(group,entries)->
                 item(key="group-"+group){Text(titles.getOrElse(group){"Настройки"},Modifier.padding(top=12.dp,bottom=2.dp,start=4.dp),color=Quiet,fontSize=13.sp,fontWeight=FontWeight.SemiBold)}
                 item(key="settings-block-$group"){
-                    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Panel).padding(vertical=4.dp)){
+                    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(Panel).padding(vertical=4.dp)){
                         entries.forEachIndexed{index,a->
                             SettingsGroupTile(a,wide,act)
                             if(index<entries.lastIndex)HorizontalDivider(Modifier.padding(start=64.dp,end=12.dp),color=Hairline.copy(alpha=.48f))
@@ -232,7 +232,7 @@ internal fun optionSubtitle(a:Action):String{
                     items(section.entries,key={it.id}){item->OptionRow(item,act,false);HorizontalDivider(Modifier.padding(start=16.dp),color=Hairline.copy(alpha=.30f))}
                 }
                 if(advanced.isNotEmpty()){
-                item(key="advanced-toggle"){FocusTile(Modifier.fillMaxWidth().padding(top=12.dp).heightIn(min=52.dp),shape=RoundedCornerShape(12.dp),color=Panel,onClick={expanded=!expanded}){Row(Modifier.fillMaxWidth().padding(14.dp),verticalAlignment=Alignment.CenterVertically){Glyph("settings",Accent);Spacer(Modifier.width(12.dp));Text(if(expanded)"Скрыть дополнительные" else "Дополнительные настройки",Modifier.weight(1f),fontWeight=FontWeight.Medium);Glyph("next",Quiet)}}}
+                item(key="advanced-toggle"){FocusTile(Modifier.fillMaxWidth().padding(top=12.dp).heightIn(min=52.dp),shape=RoundedCornerShape(CinemaGeometry.control),color=Panel,onClick={expanded=!expanded}){Row(Modifier.fillMaxWidth().padding(14.dp),verticalAlignment=Alignment.CenterVertically){Glyph("settings",Accent);Spacer(Modifier.width(12.dp));Text(if(expanded)"Скрыть дополнительные" else "Дополнительные настройки",Modifier.weight(1f),fontWeight=FontWeight.Medium);Glyph("next",Quiet)}}}
                 if(expanded)advanced.forEachIndexed{index,section->
                     if(section.title.isNotBlank())item(key="advanced-heading-$index"){SettingHeading(section.title)}
                     items(section.entries,key={it.id}){item->OptionRow(item,act,false)}
@@ -249,7 +249,7 @@ internal fun optionSubtitle(a:Action):String{
 }
 
 @Composable internal fun OptionRow(a:Action,act:(String,Boolean)->Unit,choice:Boolean){
-    FocusTile(Modifier.fillMaxWidth().heightIn(min=56.dp),shape=RoundedCornerShape(12.dp),color=if(a.kind=="button")Panel else Color.Transparent,onClick={act(a.id,false)},onLong={act(a.id,true)}){
+    FocusTile(Modifier.fillMaxWidth().heightIn(min=56.dp),shape=RoundedCornerShape(CinemaGeometry.control),color=if(a.kind=="button")Panel else Color.Transparent,onClick={act(a.id,false)},onLong={act(a.id,true)}){
         Row(Modifier.fillMaxWidth().padding(horizontal=16.dp,vertical=14.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(14.dp)){
             if(!choice && a.kind !in setOf("switch","toggle","select","input","button"))Box(Modifier.size(30.dp),contentAlignment=Alignment.Center){
                 ActionGlyph(a,Accent,Modifier.size(22.dp))

@@ -125,7 +125,7 @@ import javax.net.ssl.HttpsURLConnection
     val drift by remember(tv,prefs.animation,prefs.advanced){derivedStateOf{if(!tv&&prefs.animation&&prefs.advanced&&scroll.firstVisibleItemIndex==0)scroll.firstVisibleItemScrollOffset*.06f else 0f}}
     val collapseOffset=with(androidx.compose.ui.platform.LocalDensity.current){120.dp.roundToPx()}
     val collapsed by remember(scroll,collapseOffset){derivedStateOf{scroll.firstVisibleItemIndex>0||scroll.firstVisibleItemScrollOffset>collapseOffset}}
-    val toolbarAlpha by animateFloatAsState(if(collapsed).98f else if(wide).65f else .12f,tween(if(!prefs.animation)0 else if(tv)100 else 240),label="detailToolbar")
+    val toolbarAlpha by animateFloatAsState(if(collapsed).98f else if(wide).65f else 0f,tween(if(!prefs.animation)0 else if(tv)100 else 240),label="detailToolbar")
     BoxWithConstraints(Modifier.fillMaxSize()){
     val showPoster=prefs.poster&&s.poster.isNotBlank()
     val showBackdrop=prefs.cover&&s.backdrop.isNotBlank()
@@ -202,14 +202,24 @@ import javax.net.ssl.HttpsURLConnection
             }
         }
         if(comments.isNotEmpty())item(key="comments"){
-            Column(Modifier.fillMaxWidth().padding(horizontal=gutter),verticalArrangement=Arrangement.spacedBy(10.dp)){
-                Text("Комментарии",color=Ivory,fontSize=20.sp,fontWeight=FontWeight.SemiBold)
-                comments.forEach{a->
-                    FocusTile(Modifier.fillMaxWidth().heightIn(min=52.dp),shape=RoundedCornerShape(CinemaGeometry.control),color=Panel,onClick={act(a.id,false)},onLong={act(a.id,true)}){
-                        Row(Modifier.fillMaxWidth().padding(14.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
-                            Glyph("comments",Quiet,Modifier.size(20.dp))
-                            Text(if(a.kind=="comment_add")"Написать комментарий" else if(a.kind=="comments")"Все комментарии" else a.title,Modifier.weight(1f),color=Ivory,fontSize=14.sp,lineHeight=20.sp,maxLines=4,overflow=TextOverflow.Ellipsis)
-                            Glyph("next",Quiet,Modifier.size(16.dp))
+            Column(verticalArrangement=Arrangement.spacedBy(12.dp)){
+                Row(Modifier.fillMaxWidth().padding(horizontal=gutter),verticalAlignment=Alignment.CenterVertically){
+                    Text("Комментарии",Modifier.weight(1f),color=Ivory,fontSize=20.sp,fontWeight=FontWeight.SemiBold)
+                    comments.firstOrNull{it.kind=="comments"}?.let{a->FocusTile(Modifier.heightIn(min=40.dp),color=Color.Transparent,onClick={act(a.id,false)}){Text("Все",Modifier.padding(horizontal=12.dp),color=Quiet,fontSize=13.sp)}}
+                }
+                BoxWithConstraints(Modifier.fillMaxWidth()){
+                    val cardWidth=(maxWidth*.74f).coerceIn(180.dp,320.dp)
+                    LazyRow(contentPadding=PaddingValues(horizontal=gutter),horizontalArrangement=Arrangement.spacedBy(12.dp)){
+                        items(comments.filter{it.kind!="comments"},key={it.id}){a->
+                            FocusTile(Modifier.width(cardWidth).height(146.dp),shape=RoundedCornerShape(22.dp),color=Panel,onClick={act(a.id,false)},onLong={act(a.id,true)}){
+                                Column(Modifier.fillMaxSize().padding(16.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
+                                    Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                                        Box(Modifier.size(30.dp).background(Raised,RoundedCornerShape(50)),contentAlignment=Alignment.Center){Glyph("comments",Accent,Modifier.size(17.dp))}
+                                        Text(if(a.kind=="comment_add")"Ваше мнение" else "Отзыв",color=Quiet,fontSize=12.sp)
+                                    }
+                                    Text(if(a.kind=="comment_add")"Написать комментарий" else a.title,Modifier.weight(1f),color=Ivory,fontSize=14.sp,lineHeight=20.sp,maxLines=3,overflow=TextOverflow.Ellipsis)
+                                }
+                            }
                         }
                     }
                 }

@@ -122,12 +122,12 @@ import javax.net.ssl.HttpsURLConnection
     val pressed by interaction.collectIsPressedAsState()
     val tv=LocalCinemaTv.current
     val motion=LocalUiPrefs.current.animation
-    val scale by animateFloatAsState(if(tv||!motion||!interactive)1f else if(pressed).98f else 1f,
-        spring(dampingRatio=.92f,stiffness=Spring.StiffnessMedium),label="tileMotion")
+    val scale by animateFloatAsState(if(tv||!motion||!interactive)1f else if(pressed).96f else 1f,
+        spring(dampingRatio=.86f,stiffness=Spring.StiffnessMedium),label="tileMotion")
     val ring by animateColorAsState(if(focused&&interactive)Ivory else Color.Transparent,tween(if(!motion)0 else if(tv)90 else 170),label="focusRing")
     val fill=when { !enabled&&color!=Color.Transparent -> color.copy(alpha=.45f); focused&&interactive&&color==Color.Transparent -> Ivory.copy(alpha=.09f); focused&&interactive&&color!=Ivory&&color!=Accent -> androidx.compose.ui.graphics.lerp(color,Raised,.35f); else -> color }
     Box(modifier.then(if(tv)Modifier else Modifier.graphicsLayer{scaleX=scale;scaleY=scale})
-        .clip(shape).background(fill)
+        .clip(shape).background(fill).drawBehind{if(pressed&&interactive)drawRect(if(color==Ivory)Ink.copy(alpha=.08f) else Ivory.copy(alpha=.06f))}
         .focusProperties { canFocus=interactive }
         .onFocusChanged { focused=it.isFocused }
         .border(if(tv)CinemaGeometry.focus else 1.dp,ring,shape)
@@ -210,8 +210,8 @@ internal fun actionIcon(a:Action):String{
 @Composable internal fun Glyph(name:String,tint:Color=Ivory,modifier:Modifier=Modifier.size(23.dp)){
     Canvas(modifier){
         scale(size.width/24f,size.height/24f,pivot=Offset.Zero){
-            fun line(x:Float,y:Float,a:Float,b:Float)=drawLine(tint,Offset(x,y),Offset(a,b),1.8f,cap=StrokeCap.Round)
-            val stroke=Stroke(1.8f,cap=StrokeCap.Round,join=androidx.compose.ui.graphics.StrokeJoin.Round)
+            fun line(x:Float,y:Float,a:Float,b:Float)=drawLine(tint,Offset(x,y),Offset(a,b),2.1f,cap=StrokeCap.Round)
+            val stroke=Stroke(2.1f,cap=StrokeCap.Round,join=androidx.compose.ui.graphics.StrokeJoin.Round)
             when(name){
                 "movie"->{drawPath(Path().apply{moveTo(3f,8f);lineTo(21f,8f);lineTo(21f,20f);lineTo(3f,20f);close()},tint,style=stroke);line(3f,8f,20f,3f);line(7f,7f,10f,3f);line(14f,5f,17f,1f)}
                 "sort"->{line(4f,6f,20f,6f);line(4f,12f,15f,12f);line(4f,18f,10f,18f)}
@@ -248,7 +248,7 @@ internal fun actionIcon(a:Action):String{
                 "check"->{line(5f,12f,10f,17f);line(10f,17f,20f,7f)}
                 "rewind","forward"->{val start=if(name=="rewind")19f else 5f;val end=if(name=="rewind")5f else 19f;drawPath(Path().apply{moveTo(start,5f);lineTo(end,12f);lineTo(start,19f);close()},tint,style=stroke);line(end,5f,end,19f)}
                 "close" -> {line(6f,6f,18f,18f);line(18f,6f,6f,18f)}
-                "menu" -> {line(4f,6f,20f,6f);line(4f,12f,17f,12f);line(4f,18f,20f,18f)}
+                "menu" -> {for(y in listOf(4f,13f))for(x in listOf(4f,13f))drawRoundRect(tint,Offset(x,y),Size(7f,7f),androidx.compose.ui.geometry.CornerRadius(2.5f),style=stroke)}
                 "collection"->{for(x in listOf(4f,10f,16f)){drawPath(Path().apply{moveTo(x,4f);lineTo(x+4f,4f);lineTo(x+4f,20f);lineTo(x,20f);close()},tint,style=stroke)}}
                 else -> {line(9f,5f,16f,12f);line(16f,12f,9f,19f)}
             }
@@ -325,5 +325,27 @@ internal fun actionIcon(a:Action):String{
         AnimatedVisibility(slow,modifier=Modifier.align(Alignment.BottomCenter).padding(24.dp),enter=fadeIn()){
             Surface(shape=RoundedCornerShape(20.dp),color=Raised){Column(Modifier.padding(18.dp),horizontalAlignment=Alignment.CenterHorizontally){Text(s.notice.ifBlank{"Подключаемся к источнику"},color=Ivory,fontSize=16.sp);TextButton(onClick={cmd("reload","")}){Text("Повторить",color=Accent)}}}
         }
+    }
+}
+
+// The ring reports real source progress; no fabricated percentage or timed completion.
+@Composable internal fun CinemaProgress(progress:Float,modifier:Modifier=Modifier.size(42.dp),showPercent:Boolean=false){
+    val motion=LocalUiPrefs.current.animation&&!LocalCinemaTv.current
+    val known=progress.isFinite()&&progress>=0f
+    val target=if(known)progress.coerceIn(0f,100f)/100f else 0f
+    val value by animateFloatAsState(target,tween(if(motion)240 else 0),label="cinemaProgress")
+    val red=Color(0xffe97970);val yellow=Color(0xfff3c078);val green=Color(0xff7bcda0)
+    val color=when{value<.5f->androidx.compose.ui.graphics.lerp(red,yellow,value*2f);else->androidx.compose.ui.graphics.lerp(yellow,green,(value-.5f)*2f)}
+    Box(modifier.semantics{contentDescription=if(known)"Прогресс: "+progress.coerceIn(0f,100f).toInt()+"%" else "Загрузка"},contentAlignment=Alignment.Center){
+        if(!known)CircularProgressIndicator(Modifier.fillMaxSize(),color=Accent,trackColor=Hairline,strokeWidth=4.dp)
+        else Canvas(Modifier.fillMaxSize()){
+            val strokeWidth=if(showPercent)6.dp.toPx() else 3.dp.toPx()
+            val inset=strokeWidth/2
+            val arcSize=Size((size.width-strokeWidth).coerceAtLeast(0f),(size.height-strokeWidth).coerceAtLeast(0f))
+            val style=Stroke(strokeWidth,cap=StrokeCap.Round)
+            drawArc(Hairline,0f,360f,false,Offset(inset,inset),arcSize,style=style)
+            if(value>0f)drawArc(color,-90f,360f*value,false,Offset(inset,inset),arcSize,style=style)
+        }
+        if(known&&showPercent)Text(progress.coerceIn(0f,100f).toInt().toString()+"%",color=Ivory,fontSize=22.sp,fontWeight=FontWeight.SemiBold)
     }
 }
