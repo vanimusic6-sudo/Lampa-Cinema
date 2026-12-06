@@ -63,3 +63,12 @@ test('playlist rejects invalid selections and finds actual current episode',()=>
  assert.equal(queue.position(),1);assert.equal(queue.selectAt(-1),false);assert.equal(queue.selectAt(1),false);assert.equal(queue.selectAt(2),true);assert.equal(events.at(-1).payload.item.title,'3');
  data={url:'other'};queue.active();assert.equal(queue.position(),-1);assert.equal(queue.canNext(),false);
 });
+
+test('Cinema background media service is private and uses actual playback commands',()=>{
+ const manifest=fs.readFileSync('native-android/app/src/main/AndroidManifest.xml','utf8');
+ const bridge=fs.readFileSync('index/android-offline/cinema-native.js','utf8');
+ const service=fs.readFileSync('native-android/app/src/main/java/com/vanimusic/lampa/offline/CinemaMediaService.kt','utf8');
+ assert.match(manifest,/CinemaMediaService" android:exported="false" android:foregroundServiceType="mediaPlayback"/);
+ assert.ok(bridge.includes("name==='media_play'"));assert.ok(bridge.includes("name==='media_pause'"));
+ assert.ok(service.includes('FLAG_IMMUTABLE'));assert.ok(service.includes('START_NOT_STICKY'));
+});

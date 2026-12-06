@@ -129,6 +129,8 @@ class CinemaActivity : MainActivity() {
     private var pagePending: PageDemand? = null
     private var lastGoodFrame = android.os.SystemClock.elapsedRealtime()
     private var mediaActive=false
+    private var mediaRetryAfter=0L
+    private var pausedSince=0L
     private var backgroundPoll:kotlinx.coroutines.Job?=null
 
     override fun installContent(root: FrameLayout, view: WebView) {
@@ -400,12 +402,20 @@ class CinemaActivity : MainActivity() {
 
     private fun syncMedia(s:Screen){
         if(s.route!="player"||s.notice.isNotBlank()){releaseMedia();return}
-        if(!mediaActive&&(!s.paused&&!s.loading)&&lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)){
+        val now=android.os.SystemClock.elapsedRealtime()
+        if(s.paused){if(pausedSince==0L)pausedSince=now;if(now-pausedSince>120000L){releaseMedia();return}}else pausedSince=0L
+        if(!mediaActive&&!s.paused&&!s.loading&&now>=mediaRetryAfter&&lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)){
             mediaActive=CinemaMediaService.begin(this,s)
+            if(!mediaActive)mediaRetryAfter=now+30000L
         }else if(mediaActive)CinemaMediaService.update(this,s)
     }
     private fun releaseMedia(){
+        pausedSince=0L
         if(mediaActive){mediaActive=false;CinemaMediaService.end(this)}
+    }
+    internal fun mediaServiceFailed(){
+        releaseMedia();mediaRetryAfter=android.os.SystemClock.elapsedRealtime()+30000L
+        if(!lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))mediaCommand("media_pause")
     }
     internal fun mediaCommand(name:String,value:String=""){
         if(screen.route!="player"||!trustedOrigin()||isFinishing)return

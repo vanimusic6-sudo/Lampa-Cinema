@@ -49,7 +49,7 @@ class CinemaMediaService : Service() {
     override fun onCreate(){
         super.onCreate()
         running=this
-        if(Build.VERSION.SDK_INT>=26)getSystemService(NotificationManager::class.java).createNotificationChannel(NotificationChannel(CHANNEL,"Воспроизведение",NotificationManager.IMPORTANCE_LOW))
+        if(Build.VERSION.SDK_INT>=26)getSystemService(NotificationManager::class.java)?.createNotificationChannel(NotificationChannel(CHANNEL,"Воспроизведение",NotificationManager.IMPORTANCE_LOW))
         session=MediaSession(this,"Lampa Cinema")
         session.setCallback(object:MediaSession.Callback(){
             override fun onPlay(){dispatch("media_play")}
@@ -81,9 +81,16 @@ class CinemaMediaService : Service() {
     }
     override fun onStartCommand(intent:Intent?,flags:Int,startId:Int):Int {
         val s=snapshot
-        if(s==null||owner.get()==null){stopSelf();return START_NOT_STICKY}
+        if(s==null||owner.get()==null){
+            // A foreground start can race with closing the film. Satisfy the start deadline, then remove it.
+            if(intent?.action==null){
+                val builder=if(Build.VERSION.SDK_INT>=26)Notification.Builder(this,CHANNEL) else Notification.Builder(this)
+                startForeground(ID,builder.setSmallIcon(android.R.drawable.ic_media_play).setContentTitle("Lampa Cinema").build())
+            }
+            stopSelf();return START_NOT_STICKY
+        }
         session.setSessionActivity(openApp())
-        startForeground(ID,notification(s))
+        try{startForeground(ID,notification(s))}catch(e:RuntimeException){owner.get()?.mediaServiceFailed();stopSelf();return START_NOT_STICKY}
         publish(s,true)
         when(intent?.action){
             "media_play"->dispatch("media_play")
@@ -101,13 +108,13 @@ class CinemaMediaService : Service() {
         val now=SystemClock.elapsedRealtime()
         if(!force&&!changed&&now-lastUpdate<1000)return
         last=s;lastUpdate=now
-        if(force||old?.title!=s.title||old.duration!=s.duration)session.setMetadata(MediaMetadata.Builder().putString(MediaMetadata.METADATA_KEY_TITLE,s.title.ifBlank{"Lampa Cinema"}.take(300)).putLong(MediaMetadata.METADATA_KEY_DURATION,(s.duration.coerceAtLeast(0.0)*1000).toLong()).build())
+        if(force||old?.title!=s.title||old?.duration!=s.duration)session.setMetadata(MediaMetadata.Builder().putString(MediaMetadata.METADATA_KEY_TITLE,s.title.ifBlank{"Lampa Cinema"}.take(300)).putLong(MediaMetadata.METADATA_KEY_DURATION,(s.duration.coerceAtLeast(0.0)*1000).toLong()).build())
         var actions=PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or PlaybackState.ACTION_PLAY_PAUSE or PlaybackState.ACTION_STOP or PlaybackState.ACTION_SEEK_TO or PlaybackState.ACTION_REWIND or PlaybackState.ACTION_FAST_FORWARD
         if(s.offlineNext)actions=actions or PlaybackState.ACTION_SKIP_TO_NEXT
         if(s.offlinePrevious)actions=actions or PlaybackState.ACTION_SKIP_TO_PREVIOUS
         val state=if(s.paused)PlaybackState.STATE_PAUSED else if(s.loading)PlaybackState.STATE_BUFFERING else PlaybackState.STATE_PLAYING
         session.setPlaybackState(PlaybackState.Builder().setActions(actions).setState(state,(s.position.coerceAtLeast(0.0)*1000).toLong(),if(state==PlaybackState.STATE_PLAYING)s.playbackSpeed.toFloat() else 0f,now).build())
-        if(force||changed)getSystemService(NotificationManager::class.java).notify(ID,notification(s))
+        if(force||changed)getSystemService(NotificationManager::class.java)?.notify(ID,notification(s))
     }
     override fun onTaskRemoved(rootIntent:Intent?){dispatch("close_player");stopSelf();super.onTaskRemoved(rootIntent)}
     override fun onDestroy(){
