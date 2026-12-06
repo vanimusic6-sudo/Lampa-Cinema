@@ -21,6 +21,9 @@
         android:label="Lampa Cinema"
         android:theme="@style/LampaTheme"
         android:usesCleartextTraffic="false">
+        <activity android:name="com.vanimusic.lampa.offline.CinemaAndroidPlayerActivity"
+            android:exported="false" android:supportsPictureInPicture="false"
+            android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenLayout|screenSize|smallestScreenSize" />
         <activity
             android:name="com.vanimusic.lampa.offline.CinemaActivity"
             android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenLayout|screenSize|smallestScreenSize"

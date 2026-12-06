@@ -645,6 +645,16 @@ function start(data, need, inner, valid=()=>true){
     if(cinema)launch_player=OfflinePlayer.cinemaPlaybackMode(launch_player,Storage.field(player_need))
 
     if(launch_player == 'lampa' || launch_player == 'inner' || Video.verifyTube(data.url)) launchInner()
+    else if(cinema&&launch_player==='android_native'){
+        Preroll.show(data,()=>{
+            if(!valid())return
+            OfflinePlayer.open({...data,url:Torserver.toPlayUrl(data.url)},false,true).then(opened=>{
+                if(!valid())return
+                if(opened)listener.send('external',data)
+                else Noty.show('Не удалось открыть встроенный Android-плеер')
+            })
+        })
+    }
     else if(need!=='iptv' && OfflinePlayer.available() &&
             (cinema ? launch_player==='android_external' : (launch_player == 'android' || Storage.field(player_need) == 'android'))){
         if(launch_player == 'android'||launch_player==='android_external') launch_player = ''

@@ -49,6 +49,8 @@ public class MainActivity extends ComponentActivity {
     private AlertDialog playerDialog;
     private Runnable choiceTimeout;
     private PlayerReply activeReply;
+    private PlayerReply nativeSession;
+    private static final int NATIVE_PLAYER_REQUEST=2714;
     private WebView browser;
     private WebMessagePort playerPort;
     private ConnectivityManager connectivity;
@@ -218,7 +220,7 @@ public class MainActivity extends ComponentActivity {
                     PlayerReply reply=new PlayerReply(port,view,id);
                     if(id<=0||!hasWindowFocus()||!CinemaHostPolicy.fresh(System.currentTimeMillis(),expires)){reply.finish(false);return;}
                     if("reset".equals(request.optString("action"))){reply.finish(resetPlayer());return;}
-                    if(activeReply!=null){reply.finish(false);return;}
+                    if(activeReply!=null||nativeSession!=null){reply.finish(false);return;}
                     activeReply=reply;
                     openPlayer(request,reply);
                 }catch(JSONException|IllegalStateException ignored){}
@@ -227,6 +229,7 @@ public class MainActivity extends ComponentActivity {
         view.postWebMessage(new WebMessage("lampa-offline-player",new WebMessagePort[]{channel[1]}),Uri.parse(APP_ORIGIN));
     }
     private void closePlayerPort(){
+        nativeSession=null;
         if(activeReply!=null){activeReply.finished=true;activeReply=null;}
         clearChoice();
         if(playerPort!=null){try{playerPort.close();}catch(IllegalStateException ignored){}playerPort=null;}
@@ -281,7 +284,16 @@ public class MainActivity extends ComponentActivity {
         Uri uri=Uri.parse(parsed.toASCIIString()).normalizeScheme();
         Intent intent=new Intent(Intent.ACTION_VIEW);
         try{
-            if(request.optBoolean("youtube")){
+            if("native".equals(request.optString("action"))&&!request.optBoolean("youtube")){
+                Intent nativeIntent=new Intent(this,CinemaAndroidPlayerActivity.class);
+                nativeIntent.setData(uri);
+                String nativeTitle=request.optString("title").replaceAll("[\\p{Cntrl}]","");
+                nativeIntent.putExtra("title",nativeTitle.substring(0,Math.min(160,nativeTitle.length())));
+                nativeIntent.putExtra("position",Math.max(0,request.optInt("position")));
+                nativeSession=reply;
+                try{startActivityForResult(nativeIntent,NATIVE_PLAYER_REQUEST);reply.finish(true);}
+                catch(RuntimeException e){nativeSession=null;reply.finish(false);}
+            }else if(request.optBoolean("youtube")){
                 if(!"www.youtube.com".equalsIgnoreCase(parsed.getHost())||parsed.getPort()!=-1||!"/watch".equals(uri.getPath())){reply.finish(false);return;}
                 String id=uri.getQueryParameter("v");
                 if(id==null||!id.matches("[A-Za-z0-9_-]{11}")){reply.finish(false);return;}
@@ -295,6 +307,19 @@ public class MainActivity extends ComponentActivity {
                 chooseVideoPlayer(intent,reply);
             }
         }catch(ActivityNotFoundException|SecurityException|IllegalArgumentException ignored){reply.finish(false);}
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode,int resultCode,Intent data){
+        super.onActivityResult(requestCode,resultCode,data);
+        if(requestCode!=NATIVE_PLAYER_REQUEST)return;
+        PlayerReply session=nativeSession;nativeSession=null;
+        if(session==null||session.port!=playerPort||session.owner!=browser||!isAppPage(browser.getUrl()))return;
+        try{
+            double position=data==null?0:data.getLongExtra("position",0)/1000.0;
+            double duration=data==null?0:data.getLongExtra("duration",0)/1000.0;
+            session.port.postMessage(new WebMessage(new JSONObject().put("id",session.id).put("playback",true).put("position",position).put("duration",duration).toString()));
+        }catch(JSONException|IllegalStateException ignored){}
     }
 
     private static WebResourceResponse loadAsset(AssetManager assets, WebResourceRequest request) {
