@@ -152,6 +152,8 @@ internal fun clockTime(value:Double):String {
         val hasQueue=s.extraActions.size>1
         val ready=s.notice.isBlank()&&!s.loading
         val showEpisodeButtons=hasQueue&&maxWidth>=360.dp
+        val showAudioShortcut=maxWidth>=400.dp
+        val showQualityShortcut=maxWidth>=360.dp
         val quality=s.actions.firstOrNull{it.kind=="quality"}
         val subtitles=s.actions.firstOrNull{it.kind=="subs"}
         val tracks=s.actions.firstOrNull{it.kind=="tracks"}
@@ -227,8 +229,8 @@ internal fun clockTime(value:Double):String {
                 Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp),verticalAlignment=Alignment.CenterVertically){
                     if(hasQueue)PlayerAction("queue","Очередь",Modifier.weight(1f)){panel="queue";touch()}
                     if(!offline&&subtitles!=null)PlayerAction("subtitles","Субтитры",Modifier.weight(1f)){act(subtitles.id,false);touch()}
-                    if(!offline&&tracks!=null&&maxWidth>=400.dp)PlayerAction("audio_track","Звук",Modifier.weight(1f)){act(tracks.id,false);touch()}
-                    if(quality!=null&&maxWidth>=360.dp)PlayerAction("display",quality.value.ifBlank{"Качество"}.take(14),Modifier.weight(1f)){act(quality.id,false);touch()}
+                    if(!offline&&tracks!=null&&showAudioShortcut)PlayerAction("audio_track","Звук",Modifier.weight(1f)){act(tracks.id,false);touch()}
+                    if(quality!=null&&showQualityShortcut)PlayerAction("display",quality.value.ifBlank{"Качество"}.take(14),Modifier.weight(1f)){act(quality.id,false);touch()}
                     PlayerAction("settings","Настройки",Modifier.weight(1f)){panel="settings";touch()}
                 }
             }
