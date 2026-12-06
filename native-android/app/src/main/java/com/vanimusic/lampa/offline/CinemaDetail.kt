@@ -129,8 +129,8 @@ import javax.net.ssl.HttpsURLConnection
     BoxWithConstraints(Modifier.fillMaxSize()){
     val showPoster=prefs.poster&&s.poster.isNotBlank()
     val showBackdrop=prefs.cover&&s.backdrop.isNotBlank()
-    val portraitArt=!wide&&showPoster
-    val artHeight=CinemaLayout.detailArtHeight(maxWidth.value,maxHeight.value,wide,portraitArt).dp
+    val portraitArt=!wide&&showPoster&&!showBackdrop
+    val artHeight=if(wide)CinemaLayout.detailArtHeight(maxWidth.value,maxHeight.value,wide,portraitArt).dp else minOf(430.dp,(maxHeight*.56f).coerceAtLeast(180.dp),(maxWidth*1.12f).coerceAtLeast(180.dp))
     val statusHeight=if(tv)0.dp else WindowInsets.safeDrawing.asPaddingValues().calculateTopPadding()
     val heroHeight=if(showPoster||showBackdrop)artHeight+statusHeight else 0.dp
     val titleInHero=wide&&heroHeight>=320.dp
@@ -148,7 +148,15 @@ import javax.net.ssl.HttpsURLConnection
                     }
                 Column{
                 if(heroHeight>0.dp&&!wide){
-                    if(prefs.background)Spacer(Modifier.fillMaxWidth().height(heroHeight)) else Box(Modifier.fillMaxWidth().height(heroHeight)){Art(if(portraitArt)s.poster else s.backdrop.ifBlank{s.poster},Modifier.matchParentSize())}
+                    Box(Modifier.fillMaxWidth().height(heroHeight)){
+                        if(!prefs.background)Art(if(portraitArt)s.poster else if(showBackdrop)s.backdrop else s.poster,Modifier.matchParentSize())
+                        Box(Modifier.matchParentSize().background(Brush.verticalGradient(0f to Ink.copy(alpha=.10f),.48f to Color.Transparent,1f to Ink.copy(alpha=.82f))))
+                        Column(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(horizontal=gutter,vertical=16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
+                            if(s.rating.isNotBlank())Box(Modifier.clip(RoundedCornerShape(8.dp)).background(Accent.copy(alpha=.18f))){Text("★ "+s.rating,Modifier.padding(horizontal=9.dp,vertical=5.dp),color=Accent,fontSize=13.sp,fontWeight=FontWeight.SemiBold)}
+                            Text(s.title,color=Ivory,fontSize=30.sp,lineHeight=34.sp,fontWeight=FontWeight.Bold,maxLines=2,overflow=TextOverflow.Ellipsis)
+                            if(s.meta.isNotBlank())Text(s.meta,color=Ivory.copy(alpha=.82f),fontSize=13.sp,lineHeight=18.sp,maxLines=2,overflow=TextOverflow.Ellipsis)
+                        }
+                    }
                 }
                 if(heroHeight>0.dp&&wide)Box(Modifier.fillMaxWidth().height(heroHeight).clip(RoundedCornerShape(0.dp)).background(Ink)){
                     val image=if(showBackdrop)s.backdrop else s.poster
@@ -164,18 +172,18 @@ import javax.net.ssl.HttpsURLConnection
                         }
                     }
                 }
-                if(!titleInHero)Column(Modifier.fillMaxWidth().padding(top=if(heroHeight==0.dp)72.dp+statusHeight else 6.dp,bottom=8.dp,start=gutter,end=gutter),horizontalAlignment=Alignment.Start,verticalArrangement=Arrangement.spacedBy(6.dp)){
+                if(!titleInHero&&(wide||heroHeight==0.dp))Column(Modifier.fillMaxWidth().padding(top=if(heroHeight==0.dp)72.dp+statusHeight else 6.dp,bottom=8.dp,start=gutter,end=gutter),horizontalAlignment=Alignment.Start,verticalArrangement=Arrangement.spacedBy(6.dp)){
                     DetailTitle(s,wide)
                 }
                 Column(Modifier.fillMaxWidth().padding(horizontal=gutter,vertical=6.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
                     Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(10.dp)){
-                        if(primary!=null)FocusTile(Modifier.weight(1f).heightIn(min=52.dp),shape=RoundedCornerShape(CinemaGeometry.control),color=Ivory,onClick={act(primary.id,false)},onLong={act(primary.id,true)}){
+                        if(primary!=null)FocusTile(Modifier.weight(1f).heightIn(min=52.dp),shape=RoundedCornerShape(CinemaGeometry.control),color=Accent,onClick={act(primary.id,false)},onLong={act(primary.id,true)}){
                             Row(Modifier.fillMaxWidth().padding(horizontal=12.dp,vertical=15.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.Center){
                                 Glyph("play",Ink,Modifier.size(22.dp));Spacer(Modifier.width(8.dp))
                                 Text(primary.title,Modifier.weight(1f,fill=false),color=Ink,fontWeight=FontWeight.SemiBold,fontSize=15.sp,maxLines=2,overflow=TextOverflow.Ellipsis)
                             }
                         }
-                        if(download!=null)FocusTile((if(primary==null)Modifier.weight(1f) else Modifier.widthIn(min=64.dp,max=if(wide)230.dp else 140.dp)).heightIn(min=52.dp),shape=RoundedCornerShape(CinemaGeometry.control),color=Raised,onClick={act(download.id,false)},onLong={act(download.id,true)}){
+                        if(download!=null)FocusTile((if(primary==null)Modifier.weight(1f) else Modifier.widthIn(min=64.dp,max=if(wide)230.dp else 140.dp)).heightIn(min=52.dp),shape=RoundedCornerShape(16.dp),color=Raised,onClick={act(download.id,false)},onLong={act(download.id,true)}){
                             Row(Modifier.padding(horizontal=12.dp,vertical=15.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(7.dp)){Glyph("download",Ivory,Modifier.size(21.dp));Text(download.title,Modifier.weight(1f,fill=false),color=Ivory,fontSize=13.sp,fontWeight=FontWeight.Medium,maxLines=2,overflow=TextOverflow.Ellipsis)}
                         }
                     }

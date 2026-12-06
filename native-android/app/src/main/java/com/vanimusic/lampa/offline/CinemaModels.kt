@@ -110,21 +110,21 @@ import java.io.ByteArrayOutputStream
 import java.net.URL
 import javax.net.ssl.HttpsURLConnection
 
-internal val Ink = Color(0xff100f0e)
-internal val Panel = Color(0xff1d1b19)
-internal val Raised = Color(0xff2a2723)
-internal val Ivory = Color(0xfff7f3ed)
-internal val Quiet = Color(0xffb7afa6)
-internal val Accent = Color(0xffefb878)
-internal val Hairline = Color(0xff38332e)
+internal val Ink = Color(0xff141210)
+internal val Panel = Color(0xff211e1b)
+internal val Raised = Color(0xff2e2925)
+internal val Ivory = Color(0xfff5eee5)
+internal val Quiet = Color(0xffbcb0a5)
+internal val Accent = Color(0xffe7b98e)
+internal val Hairline = Color(0xff403730)
 // Device capabilities, not orientation, select the motion profile.
 internal val LocalCinemaTv=staticCompositionLocalOf{false}
 internal object CinemaGeometry {
-    val poster = 12.dp
+    val poster = 18.dp
     val control = 18.dp
     val sheet = 28.dp
     val posterGap = 12.dp
-    val sectionGap = 26.dp
+    val sectionGap = 18.dp
     val focus = 2.dp
 }
 internal val CinemaTypography = androidx.compose.material3.Typography(
@@ -146,7 +146,7 @@ internal data class Screen(
     val ready:Boolean=false,val route:String="pending",val title:String="Lampa",
     val rows:List<Rail> = emptyList(),val actions:List<Action> = emptyList(),
     val description:String="",val poster:String="",val backdrop:String="",val meta:String="",val notice:String="",
-    val position:Double=0.0,val duration:Double=0.0,val paused:Boolean=true,val scope:String="",val query:String="",val headerActions:List<Action> = emptyList(),val canLoadMore:Boolean=false,val secret:Boolean=false,val loading:Boolean=false,val pageError:Boolean=false,val extraActions:List<Action> = emptyList(),val rating:String="",val tagline:String="",val settingsRoot:Boolean=false,val offline:Boolean=false,val pageRevision:Int=0,val customStore:Boolean=false,val widget:Boolean=false,val detailPending:Boolean=false,val tmdbProxy:Boolean=false,val ui:UiPrefs=UiPrefs(),val onlineMode:String="",val onlineControls:List<OnlineItem> = emptyList(),val onlineSeasons:List<OnlineItem> = emptyList(),val onlineEntries:List<OnlineItem> = emptyList(),val offlinePrevious:Boolean=false,val offlineNext:Boolean=false,val offlineRevision:Int=0,val playbackSpeed:Double=1.0,val playbackVolume:Double=1.0,val playbackFit:String="default",val playbackAuto:Boolean=false,val buffered:Double=0.0
+    val position:Double=0.0,val duration:Double=0.0,val paused:Boolean=true,val scope:String="",val query:String="",val headerActions:List<Action> = emptyList(),val canLoadMore:Boolean=false,val secret:Boolean=false,val loading:Boolean=false,val pageError:Boolean=false,val extraActions:List<Action> = emptyList(),val rating:String="",val tagline:String="",val settingsRoot:Boolean=false,val offline:Boolean=false,val pageRevision:Int=0,val customStore:Boolean=false,val widget:Boolean=false,val detailPending:Boolean=false,val tmdbProxy:Boolean=false,val ui:UiPrefs=UiPrefs(),val onlineMode:String="",val onlineControls:List<OnlineItem> = emptyList(),val onlineSeasons:List<OnlineItem> = emptyList(),val onlineEntries:List<OnlineItem> = emptyList(),val offlinePrevious:Boolean=false,val offlineNext:Boolean=false,val offlineRevision:Int=0,val playbackSpeed:Double=1.0,val playbackVolume:Double=1.0,val playbackFit:String="default",val playbackAuto:Boolean=false,val buffered:Double=0.0,val destination:String=""
 )
 internal val token = Regex("[0-9]{1,14}")
 internal val artRule = Regex("https://image\\.tmdb\\.org/t/p/w(200|300|342|500|780)/[A-Za-z0-9_-]+\\.(jpg|jpeg|png|webp)", RegexOption.IGNORE_CASE)
@@ -176,7 +176,7 @@ internal fun parseScreen(raw:String?):Screen {
             }.distinctBy { it.id },parseActions(r.optJSONArray("actions")),r.optString("media").take(20))
     }.distinctBy { it.id }
     return Screen(o.optBoolean("ready"),route,o.optString("title").take(400),rows,parseActions(o.optJSONArray("actions")),
-        o.optString("description").take(4000),art(o.optString("poster")),art(o.optString("backdrop")),o.optString("meta").take(300),o.optString("notice").take(300),o.optDouble("position",0.0).takeIf{it.isFinite()}?:0.0,o.optDouble("duration",0.0).takeIf{it.isFinite()}?:0.0,o.optBoolean("paused",true),o.optString("scope").take(128),o.optString("query").take(if(route=="input")4096 else 256),parseActions(o.optJSONArray("headerActions")),o.optBoolean("canLoadMore"),o.optBoolean("secret"),o.optBoolean("loading"),o.optBoolean("pageError"),parseActions(o.optJSONArray("extraActions")),o.optString("rating").take(8),o.optString("tagline").take(250),o.optBoolean("settingsRoot"),o.optBoolean("offline"),o.optInt("pageRevision"),o.optBoolean("customStore"),o.optBoolean("widget"),o.optBoolean("detailPending"),o.optBoolean("tmdbProxy"),o.optJSONObject("ui")?.let{UiPrefs(it.optBoolean("animation",true),it.optBoolean("advanced",true),it.optString("size","normal").takeIf{v->v in setOf("small","normal","bigger") }?:"normal",it.optBoolean("poster",true),it.optBoolean("cover",true),it.optBoolean("reactions",true),it.optBoolean("background",true),it.optString("backgroundType","simple").takeIf{v->v in setOf("simple","complex","poster")}?:"simple",it.optBoolean("black",false),it.optBoolean("glass",true),it.optString("glassOpacity","easy").takeIf{v->v in setOf("easy","medium","blacked")}?:"easy",it.optBoolean("mask",true),it.optBoolean("menuAlways",false),it.optBoolean("light",false))}?:UiPrefs(),o.optString("onlineMode").take(16),parseOnline(o.optJSONArray("onlineControls"),100),parseOnline(o.optJSONArray("onlineSeasons"),80),parseOnline(o.optJSONArray("onlineEntries"),500),o.optBoolean("offlinePrevious"),o.optBoolean("offlineNext"),o.optInt("offlineRevision"),o.optDouble("playbackSpeed",1.0).takeIf{it.isFinite()&&it in .25..4.0}?:1.0,o.optDouble("playbackVolume",1.0).takeIf{it.isFinite()&&it in 0.0..1.0}?:1.0,o.optString("playbackFit","default").take(16),o.optBoolean("playbackAuto"),o.optDouble("buffered",0.0).takeIf{it.isFinite()&&it>=0}?:0.0)
+        o.optString("description").take(4000),art(o.optString("poster")),art(o.optString("backdrop")),o.optString("meta").take(300),o.optString("notice").take(300),o.optDouble("position",0.0).takeIf{it.isFinite()}?:0.0,o.optDouble("duration",0.0).takeIf{it.isFinite()}?:0.0,o.optBoolean("paused",true),o.optString("scope").take(128),o.optString("query").take(if(route=="input")4096 else 256),parseActions(o.optJSONArray("headerActions")),o.optBoolean("canLoadMore"),o.optBoolean("secret"),o.optBoolean("loading"),o.optBoolean("pageError"),parseActions(o.optJSONArray("extraActions")),o.optString("rating").take(8),o.optString("tagline").take(250),o.optBoolean("settingsRoot"),o.optBoolean("offline"),o.optInt("pageRevision"),o.optBoolean("customStore"),o.optBoolean("widget"),o.optBoolean("detailPending"),o.optBoolean("tmdbProxy"),o.optJSONObject("ui")?.let{UiPrefs(it.optBoolean("animation",true),it.optBoolean("advanced",true),it.optString("size","normal").takeIf{v->v in setOf("small","normal","bigger") }?:"normal",it.optBoolean("poster",true),it.optBoolean("cover",true),it.optBoolean("reactions",true),it.optBoolean("background",true),it.optString("backgroundType","simple").takeIf{v->v in setOf("simple","complex","poster")}?:"simple",it.optBoolean("black",false),it.optBoolean("glass",true),it.optString("glassOpacity","easy").takeIf{v->v in setOf("easy","medium","blacked")}?:"easy",it.optBoolean("mask",true),it.optBoolean("menuAlways",false),it.optBoolean("light",false))}?:UiPrefs(),o.optString("onlineMode").take(16),parseOnline(o.optJSONArray("onlineControls"),100),parseOnline(o.optJSONArray("onlineSeasons"),80),parseOnline(o.optJSONArray("onlineEntries"),500),o.optBoolean("offlinePrevious"),o.optBoolean("offlineNext"),o.optInt("offlineRevision"),o.optDouble("playbackSpeed",1.0).takeIf{it.isFinite()&&it in .25..4.0}?:1.0,o.optDouble("playbackVolume",1.0).takeIf{it.isFinite()&&it in 0.0..1.0}?:1.0,o.optString("playbackFit","default").take(16),o.optBoolean("playbackAuto"),o.optDouble("buffered",0.0).takeIf{it.isFinite()&&it>=0}?:0.0,o.optString("destination").takeIf{it in setOf("home","collection","plugins","search","settings","menu")}.orEmpty())
 }
 
 internal fun UiPrefs.surfaceOpacity():Float=if(!glass||black)1f else when(glassOpacity){"blacked"->.94f;"medium"->.83f;else->.70f}

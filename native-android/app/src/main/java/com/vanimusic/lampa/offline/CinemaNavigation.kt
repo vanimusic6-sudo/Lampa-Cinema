@@ -114,7 +114,7 @@ import java.io.ByteArrayOutputStream
 import java.net.URL
 import javax.net.ssl.HttpsURLConnection
 
-internal val mobileNavigation=listOf("home" to "Главная","search" to "Поиск","menu" to "Разделы","settings" to "Настройки")
+internal val mobileNavigation=listOf("home" to "Главная","search" to "Поиск","collection" to "Моё","plugins" to "Плагины","settings" to "Настройки")
 @Composable internal fun NavigationRailContent(s:Screen,layout:CinemaLayout,cmd:(String,String)->Unit){
     Column(Modifier.width(layout.railWidth.dp).fillMaxHeight().background(Ink).verticalScroll(rememberScrollState()).padding(horizontal=6.dp,vertical=16.dp),
         horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(4.dp)){
@@ -124,28 +124,20 @@ internal val mobileNavigation=listOf("home" to "Главная","search" to "П�
     }
 }
 
-private fun navSelected(s:Screen,id:String)=(s.route=="home"&&id=="home")||(s.route=="search"&&id=="search")||(s.route in setOf("catalog","menu")&&id=="menu")||(s.route=="settings"&&id=="settings")
+private fun navSelected(s:Screen,id:String)=when(s.route){"home"->id=="home";"catalog"->id==s.destination.ifBlank{"home"};"search"->id=="search";"extensions"->id=="plugins";"settings"->id=="settings";else->false}
+private fun navGlyph(id:String)=when(id){"collection"->"bookmark";"plugins"->"plugin";else->id}
 @Composable internal fun BottomNavigation(s:Screen,controls:List<Pair<String,String>>,cmd:(String,String)->Unit){
-    val motion=LocalUiPrefs.current.animation
-    val index=controls.indexOfFirst{navSelected(s,it.first)}
-    val active by animateFloatAsState(index.coerceAtLeast(0).toFloat(),spring(dampingRatio=.88f,stiffness=Spring.StiffnessMedium),label="navBubble")
-    val capsule=RoundedCornerShape(50)
     val prefs=LocalUiPrefs.current
-    val glassAlpha=if(prefs.black)1f else if(prefs.glass)prefs.surfaceOpacity() else 1f
-    val glassColor=if(prefs.black)Color.Black else Color(0xff332d2b)
-    BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal=12.dp,vertical=10.dp).shadow(3.dp,capsule).clip(capsule).background(Brush.verticalGradient(listOf(glassColor.copy(alpha=glassAlpha),glassColor.copy(alpha=(glassAlpha+.06f).coerceAtMost(1f))))).padding(5.dp)){
-        if(controls.isNotEmpty()){
-            val cell=maxWidth/controls.size
-            if(index>=0)Box(Modifier.offset(x=cell*(if(motion)active.coerceIn(0f,(controls.size-1).toFloat()) else index.toFloat())).width(cell).height(60.dp).clip(capsule).background(Ivory.copy(alpha=.085f)))
-            Row(Modifier.fillMaxWidth()){
-                controls.forEach{(id,title)->
-                    val selected=navSelected(s,id)
-                    val tint by animateColorAsState(if(selected)Ivory else Quiet,tween(if(motion)140 else 0),label="navIcon")
-                    FocusTile(Modifier.weight(1f).height(60.dp).semantics{contentDescription=title;this.selected=selected},shape=capsule,color=Color.Transparent,onClick={cmd(if(id=="settings"&&s.route=="settings")"back" else id,"")}){
-                        Column(Modifier.fillMaxWidth().padding(horizontal=3.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(4.dp)){
-                            Glyph(id,tint,Modifier.size(24.dp))
-                            Text(title,fontSize=11.sp,color=if(selected)Ivory else Quiet,fontWeight=if(selected)FontWeight.SemiBold else FontWeight.Medium,maxLines=1,overflow=TextOverflow.Ellipsis,lineHeight=13.sp)
-                        }
+    val surface=if(prefs.black)Color.Black else Color(0xff241f1c)
+    val shape=RoundedCornerShape(28.dp)
+    Surface(Modifier.fillMaxWidth().padding(horizontal=16.dp,vertical=10.dp),shape=shape,color=surface.copy(alpha=if(prefs.glass)prefs.surfaceOpacity().coerceAtLeast(.82f) else 1f),border=androidx.compose.foundation.BorderStroke(1.dp,Ivory.copy(alpha=.10f)),shadowElevation=8.dp){
+        Row(Modifier.fillMaxWidth().padding(horizontal=6.dp,vertical=6.dp),horizontalArrangement=Arrangement.spacedBy(2.dp),verticalAlignment=Alignment.CenterVertically){
+            controls.forEach{(id,title)->
+                val selected=navSelected(s,id)
+                FocusTile(Modifier.weight(1f).height(54.dp).semantics{contentDescription=title;this.selected=selected},shape=RoundedCornerShape(20.dp),color=if(selected)Accent.copy(alpha=.17f) else Color.Transparent,onClick={cmd(if(id=="settings"&&s.route=="settings")"back" else id,"")}){
+                    Column(Modifier.fillMaxWidth().padding(horizontal=1.dp,vertical=3.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(3.dp)){
+                        Glyph(navGlyph(id),if(selected)Accent else Quiet,Modifier.size(22.dp))
+                        Text(title,fontSize=10.sp,color=if(selected)Ivory else Quiet,fontWeight=if(selected)FontWeight.SemiBold else FontWeight.Medium,maxLines=1,overflow=TextOverflow.Ellipsis,lineHeight=12.sp)
                     }
                 }
             }
@@ -161,7 +153,7 @@ private fun navSelected(s:Screen,id:String)=(s.route=="home"&&id=="home")||(s.ro
     val directional=if(tv&&interactive)Modifier.onPreviewKeyEvent{event->if(event.type==KeyEventType.KeyUp&&event.key==Key.DirectionLeft){cmd("menu","");true}else event.type==KeyEventType.KeyDown&&event.key==Key.DirectionLeft}else Modifier
     FocusTile(modifier.then(directional).heightIn(min=56.dp).semantics{contentDescription=title;this.selected=selected},shape=RoundedCornerShape(CinemaGeometry.control),color=if(selected)Panel else Color.Transparent,onClick={cmd(id,"")}){
         Column(Modifier.fillMaxWidth().padding(vertical=4.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(4.dp)){
-            Box(Modifier.height(29.dp).fillMaxWidth(),contentAlignment=Alignment.Center){Glyph(id,tint,Modifier.size(24.dp))}
+            Box(Modifier.height(29.dp).fillMaxWidth(),contentAlignment=Alignment.Center){Glyph(navGlyph(id),tint,Modifier.size(24.dp))}
             Text(title,fontSize=11.sp,fontWeight=if(selected)FontWeight.SemiBold else FontWeight.Normal,color=if(selected)Ivory else Quiet,maxLines=1,overflow=TextOverflow.Ellipsis,lineHeight=14.sp)
             Box(Modifier.width(18.dp).height(2.dp).background(if(selected)Accent else Color.Transparent,RoundedCornerShape(2.dp)))
         }
@@ -217,7 +209,7 @@ private fun navSelected(s:Screen,id:String)=(s.route=="home"&&id=="home")||(s.ro
     val plugins=s.headerActions.filter{it.kind!="notification"}
     val notification=s.headerActions.firstOrNull{it.kind=="notification"}
     val back=s.route !in setOf("home","search")&&s.scope!="language"
-    val menu=wide&&s.route in setOf("home","catalog","search")
+    val menu=s.route in setOf("home","catalog","search")
     val interactive=LocalCinemaInteractive.current
     LaunchedEffect(s.route,wide){if(wide&&interactive&&back)runCatching{focus.requestFocus()}}
     val onCommand by rememberUpdatedState(cmd)
@@ -235,7 +227,7 @@ private fun navSelected(s:Screen,id:String)=(s.route=="home"&&id=="home")||(s.ro
                 Box(Modifier.fillMaxSize(),contentAlignment=Alignment.Center){Glyph("back")}
             }
         }
-        if(menu)FocusTile(Modifier.size(42.dp).semantics{contentDescription="Разделы"},shape=RoundedCornerShape(CinemaGeometry.control),color=Panel,onClick={cmd("menu","")}){Glyph("menu",Ivory)}
+        if(menu&&wide)FocusTile(Modifier.size(42.dp).semantics{contentDescription="Разделы"},shape=RoundedCornerShape(CinemaGeometry.control),color=Panel,onClick={cmd("menu","")}){Glyph("menu",Ivory)}
         Column(Modifier.weight(1f)){
             if(s.route=="home"){
                 Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(5.dp)){
@@ -246,7 +238,7 @@ private fun navSelected(s:Screen,id:String)=(s.route=="home"&&id=="home")||(s.ro
         }
         notification?.takeIf{showNotification}?.let{a->FocusTile(Modifier.size(44.dp).semantics{contentDescription=a.title},shape=RoundedCornerShape(22.dp),color=Color.Transparent,onClick={act(a.id,false)}){Box(Modifier.fillMaxSize(),contentAlignment=Alignment.Center){Glyph("subscribe",Quiet)}}}
         direct.forEach{a->FocusTile(Modifier.size(if(wide)48.dp else 38.dp).semantics{contentDescription=a.title},shape=RoundedCornerShape(20.dp),color=Panel.copy(alpha=.72f),onClick={act(a.id,false)},onLong={act(a.id,true)}){Box(Modifier.fillMaxSize(),contentAlignment=Alignment.Center){ActionGlyph(a,Ivory,Modifier.size(22.dp))}}}
-        if(overflow.isNotEmpty()||homeActions.isNotEmpty()||s.route=="home"||s.route=="catalog")FocusTile(Modifier.size(44.dp).semantics{contentDescription="Дополнительно"},shape=RoundedCornerShape(22.dp),color=Color.Transparent,onClick={more=true}){
+        if(overflow.isNotEmpty()||homeActions.isNotEmpty()||menu)FocusTile(Modifier.size(44.dp).semantics{contentDescription="Дополнительно"},shape=RoundedCornerShape(22.dp),color=Color.Transparent,onClick={more=true}){
             Box(Modifier.fillMaxSize(),contentAlignment=Alignment.Center){Glyph("more",Ivory)}
         }
         if(s.route=="home"&&wide){
@@ -259,6 +251,7 @@ private fun navSelected(s:Screen,id:String)=(s.route=="home"&&id=="home")||(s.ro
     if(more&&interactive) CinemaSheet(dismiss={more=false}) {
             LazyColumn(Modifier.fillMaxWidth().heightIn(max=440.dp).padding(12.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
                 item{CinemaHeading("Действия",modifier=Modifier.padding(12.dp))}
+                if(menu)item(key="sections"){FocusTile(Modifier.fillMaxWidth().heightIn(min=52.dp),color=Panel,onClick={more=false;cmd("menu","")}){Row(Modifier.fillMaxWidth().padding(12.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){Glyph("menu",Accent);Text("Все разделы",color=Ivory,fontSize=16.sp)}}}
                 if(s.route=="home"||s.route=="catalog")item{FocusTile(Modifier.fillMaxWidth().heightIn(min=52.dp),shape=RoundedCornerShape(CinemaGeometry.control),color=Color.Transparent,onClick={more=false;cmd("refresh","")}){Row(Modifier.fillMaxWidth().padding(12.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){Glyph("sync",Quiet);Text("Обновить каталог",color=Ivory,fontSize=16.sp)}}}
                 if(s.route=="home"||s.route=="catalog")item{FocusTile(Modifier.fillMaxWidth().heightIn(min=52.dp),shape=RoundedCornerShape(CinemaGeometry.control),color=Color.Transparent,onClick={more=false;cmd("settings","")}){Row(Modifier.fillMaxWidth().padding(12.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){Glyph("settings",Ivory);Text("Настройки",color=Ivory,fontSize=16.sp)}}}
                 if(overflow.isNotEmpty())item(key="header-actions-label"){Text("Расширения и сервисы",Modifier.padding(horizontal=12.dp,vertical=8.dp),color=Quiet,fontSize=12.sp)}

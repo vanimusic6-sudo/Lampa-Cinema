@@ -128,7 +128,7 @@ import javax.net.ssl.HttpsURLConnection
 @Composable internal fun CinemaScreen(s:Screen,act:(String,Boolean)->Unit,cmd:(String,String)->Unit){
     val interactive=LocalCinemaInteractive.current
     val tv=LocalCinemaTv.current
-    val navigation=s.route in setOf("home","catalog","search")||(s.route=="settings"&&s.settingsRoot)
+    val navigation=s.route in setOf("home","catalog","search","extensions")||(s.route=="settings"&&s.settingsRoot)
     BoxWithConstraints(Modifier.fillMaxSize().background(s.ui.canvasColor()).semantics{contentDescription="Cinema screen: "+s.route}){
         val layout=CinemaLayout.from(maxWidth.value,maxHeight.value,tv)
         val overlay=!layout.wide&&s.route in setOf("home","catalog")
@@ -173,7 +173,7 @@ import javax.net.ssl.HttpsURLConnection
             if(s.onlineMode=="film"&&s.loading)FilmResolveOverlay(s,cmd)
         }
         "pending"->PendingPage(s,cmd)
-        else->Catalogue(s,wide,act,{cmd("nextpage","")},prefetch={cmd("nextpage",it.toString())},topInset=0.dp,bottomInset=if(overlay)94.dp else 16.dp,openMenu={cmd("menu","")},reload={cmd("refresh","")})
+        else->Catalogue(s,wide,act,{cmd("nextpage","")},prefetch={cmd("nextpage",it.toString())},topInset=0.dp,bottomInset=if(overlay)94.dp else 16.dp,openMenu={cmd("menu","")},reload={cmd("refresh","")},navigate=cmd)
     }
 }
 @Composable private fun FilmResolveOverlay(s:Screen,cmd:(String,String)->Unit){

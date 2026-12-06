@@ -536,6 +536,7 @@ function snapshotCore(){
   all(root,'.selector').filter(available).filter(function(el){return !el.matches('.card,.items-line__more,.more')&&!represented.has(key(el));}).forEach(function(el,i){result.actions.push({id:remember(el,c),title:el.getAttribute('title')||el.getAttribute('aria-label')||'Действие '+(i+1),kind:'more',value:'',description:'',selected:false});});
   {
    result.route=a.component==='main'?'home':'catalog';
+   result.destination=['favorite','bookmarks','watch_history','subscribes','mytorrents'].includes(a.component)?'collection':'home';
    var comp=paging(c), page=comp&&comp.cinemaPage();result.canLoadMore=!!(page&&page.more)&&result.rows.length<400;result.loading=!!(page&&page.loading);result.pageError=!!(page&&page.error);result.pageRevision=page&&page.revision||0;
    result.offline=navigator.onLine===false;result.notice=result.rows.length?'':(result.offline?'Нет подключения к интернету':label(root,'.empty__title,.empty__text',300)||'Пока нет материалов');
    // Existing V2 web featured card may duplicate the same original catalogue item.
@@ -653,7 +654,7 @@ function command(name,value){
  }
  if(name==='search'&&inSearch(c))return true;
  if(inSearch(c)&&['home','menu','settings'].indexOf(name)>=0){Lampa.Search.close();c=state();}
- if((c.ctl==='settings'||c.ctl==='settings_component')&&['home','search','menu','settings'].indexOf(name)>=0){
+ if((c.ctl==='settings'||c.ctl==='settings_component')&&['home','search','menu','settings','collection','plugins','genre'].indexOf(name)>=0){
   if(c.ctl==='settings_component')Lampa.Controller.back();
   c=state();if(c.ctl==='settings')Lampa.Controller.back();
   c=state();if(name==='settings')return normal.indexOf(c.ctl)>=0;
@@ -667,6 +668,22 @@ function command(name,value){
  }
  if(name==='refresh'){if(c.a&&c.a.activity&&typeof c.a.activity.refresh==='function'){c.a.activity.refresh();return true;}return false;}
  if(name==='menu'){Lampa.Menu.toggle();return true;}
+ if(name==='collection'||name==='genre'){
+  var target=name==='collection'?'favorite':value;
+  if(!['favorite','movie','tv','cartoon','anime','catalog','relise'].includes(target))return false;
+  var entry=q(node(Lampa.Menu.render()),'.menu__item[data-action="'+target+'"]');
+  if(!entry)return false;
+  Lampa.Utils.trigger(entry,'hover:enter');return true;
+ }
+ if(name==='plugins'){
+  var settingsEntry=q(document,'.head .open--settings');
+  if(!settingsEntry)return false;
+  Lampa.Utils.trigger(settingsEntry,'hover:enter');
+  if(state().ctl!=='settings')return true;
+  var pluginEntry=q(document,'.settings__body .settings-folder[data-component="plugins"]');
+  if(pluginEntry)Lampa.Utils.trigger(pluginEntry,'hover:enter');
+  return true;
+ }
  if(name==='home'){
   if(c.a&&c.a.component==='main'){
    if(c.a.source&&c.a.source!=='tmdb'&&c.a.source!=='cub'&&c.a.activity&&typeof c.a.activity.refresh==='function')c.a.activity.refresh();
