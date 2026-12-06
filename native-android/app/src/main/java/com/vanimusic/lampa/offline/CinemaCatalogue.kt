@@ -118,8 +118,8 @@ import javax.net.ssl.HttpsURLConnection
     val interactive=LocalCinemaInteractive.current
     val home=s.route=="home"
     val prefs=LocalUiPrefs.current
-    val heroes=remember(s.rows,s.route){if(home)s.rows.sortedBy{if(it.title=="Для вас")0 else 1}.asSequence().flatMap{it.cards.asSequence()}.filter{!it.disabled&&(it.backdrop.isNotBlank()||it.poster.isNotBlank())&&it.shape=="poster"}.distinctBy{it.title}.take(5).toList() else emptyList()}
-    val headerItems=(if(heroes.isNotEmpty()&&!prefs.light)1 else 0)+(if(home)1 else 0)+(if(!home&&s.actions.isNotEmpty()&&s.rows.isNotEmpty())1 else 0)
+    val heroes=remember(s.rows,home){if(home)homeHeroFilms(s.rows) else emptyList()}
+    val headerItems=homeHeaderCount(home,!home&&s.actions.isNotEmpty()&&s.rows.isNotEmpty())
     // Keep four rows beyond the visible rows. Quantize demand to pairs of rows
     // so a moving viewport does not issue a command for every pixel or frame.
     val target by remember(listState,headerItems,s.rows.size){derivedStateOf{
@@ -141,8 +141,17 @@ import javax.net.ssl.HttpsURLConnection
         }
     } else LazyColumn(Modifier.fillMaxSize(),state=listState,contentPadding=PaddingValues(top=topInset,bottom=bottomInset),verticalArrangement=Arrangement.spacedBy(CinemaGeometry.sectionGap)){
         if(!home&&s.actions.isNotEmpty()&&s.rows.isNotEmpty())item(key="filters"){ActionStrip(s.actions,act,wide)}
-        if(heroes.isNotEmpty()&&!prefs.light)item(key="hero"){HeroDeck(heroes,wide,act)}
-        if(home)item(key="genre-strip"){HomeGenreStrip(wide,navigate)}
+        // The first lazy item must exist before catalogue data arrives. Inserting a new
+        // item above the genre strip would retain its scroll anchor and hide the hero.
+        if(home)item(key="home-header"){
+            Column(verticalArrangement=Arrangement.spacedBy(18.dp)){
+                if(!prefs.light){
+                    if(heroes.isNotEmpty())HeroDeck(heroes,wide,act)
+                    else if(!s.offline&&(s.loading||s.canLoadMore||!s.ready))HeroPlaceholder(wide)
+                }
+                HomeGenreStrip(wide,navigate)
+            }
+        }
         items(s.rows,key={it.id}){rail->RailView(rail,wide,act)}
         if((s.loading||s.pageError)&&s.rows.isNotEmpty())item(key="more-content"){PageStatus(s,nextPage)}
         if(s.rows.isEmpty()&&s.loading)item(key="initial-load"){
@@ -173,10 +182,13 @@ import javax.net.ssl.HttpsURLConnection
     val tv=LocalCinemaTv.current
     val motion=LocalUiPrefs.current.let{it.animation&&it.advanced}
     val interactive=LocalCinemaInteractive.current
+    if(films.isEmpty())return
     val pager=rememberPagerState(pageCount={films.size})
-    LaunchedEffect(pager.currentPage,pager.isScrollInProgress,films.size,motion,interactive){if(!tv&&motion&&interactive&&films.size>1&&!pager.isScrollInProgress){delay(6500L);if(!pager.isScrollInProgress)pager.animateScrollToPage((pager.currentPage+1)%films.size)}}
+    val identities=remember(films){films.map{it.id}}
+    LaunchedEffect(identities){if(!pager.isScrollInProgress&&pager.currentPage !in films.indices)pager.scrollToPage(0)}
+    LaunchedEffect(pager.settledPage,pager.isScrollInProgress,identities,motion,interactive){if(!tv&&motion&&interactive&&films.size>1&&!pager.isScrollInProgress){delay(8000L);if(!pager.isScrollInProgress)pager.animateScrollToPage((pager.currentPage+1)%films.size)}}
     Column(verticalArrangement=Arrangement.spacedBy(12.dp)){
-        HorizontalPager(state=pager,contentPadding=PaddingValues(0.dp),pageSpacing=0.dp){ page ->
+        HorizontalPager(state=pager,contentPadding=PaddingValues(0.dp),pageSpacing=0.dp,key={page->films[page].id}){ page ->
             val f=films.getOrNull(page)?:return@HorizontalPager
             Box(Modifier.fillMaxWidth()){Featured(f,wide,{act(f.id,false)},{act(f.id,true)})}
         }
@@ -184,7 +196,7 @@ import javax.net.ssl.HttpsURLConnection
             repeat(films.size){i->
                 val current=i==pager.currentPage
                 val width by animateFloatAsState(if(current)22f else 5f,animationSpec=tween(if(motion)150 else 0),label="pageIndicator")
-                Box(Modifier.padding(horizontal=3.dp).size(width.dp,5.dp).clip(RoundedCornerShape(50)).background(if(current)Ivory else Hairline))
+                Box(Modifier.padding(horizontal=2.dp).size(width.dp,5.dp).clip(RoundedCornerShape(50)).background(if(current)Accent else Hairline))
             }
         }
     }
@@ -201,13 +213,27 @@ import javax.net.ssl.HttpsURLConnection
     }
 }
 
+@Composable private fun HeroPlaceholder(wide:Boolean){
+    BoxWithConstraints(Modifier.fillMaxWidth()){
+        val height=if(wide)(maxWidth*.48f).coerceIn(300.dp,440.dp) else (maxWidth*1.25f).coerceIn(360.dp,490.dp)
+        Box(Modifier.fillMaxWidth().height(height).background(Brush.verticalGradient(listOf(Panel,Ink))),contentAlignment=Alignment.BottomStart){
+            Column(Modifier.fillMaxWidth().padding(horizontal=if(wide)40.dp else 18.dp,vertical=24.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
+                Box(Modifier.width(64.dp).height(24.dp).background(Raised,RoundedCornerShape(8.dp)))
+                Box(Modifier.fillMaxWidth(.75f).height(30.dp).background(Raised,RoundedCornerShape(9.dp)))
+                Box(Modifier.fillMaxWidth(.48f).height(14.dp).background(Raised,RoundedCornerShape(6.dp)))
+                Row(horizontalArrangement=Arrangement.spacedBy(10.dp)){repeat(2){Box(Modifier.width(126.dp).height(48.dp).background(Raised,RoundedCornerShape(16.dp)))}}
+            }
+        }
+    }
+}
+
 @Composable internal fun Featured(f:Film,wide:Boolean,onClick:()->Unit,onLong:()->Unit){
     BoxWithConstraints(Modifier.fillMaxWidth()){
         val height=if(wide)(maxWidth*.48f).coerceIn(300.dp,440.dp) else (maxWidth*1.25f).coerceIn(360.dp,490.dp)
         val pad=if(wide)40.dp else 18.dp
         Box(Modifier.fillMaxWidth().height(height)){
             Art(f.backdrop.ifBlank{f.poster},Modifier.matchParentSize()){
-                Text(f.title,color=Quiet,fontSize=22.sp,textAlign=androidx.compose.ui.text.style.TextAlign.Center)
+                Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Raised,Panel,Ink))),contentAlignment=Alignment.Center){LampMark(Modifier.size(64.dp),light=.40f)}
             }
             Box(Modifier.matchParentSize().background(Brush.verticalGradient(0f to Ink.copy(alpha=.35f),.45f to Ink.copy(alpha=.15f),.72f to Ink.copy(alpha=.72f),1f to Ink)))
             if(wide)Box(Modifier.matchParentSize().background(Brush.horizontalGradient(0f to Ink.copy(alpha=.92f),.48f to Ink.copy(alpha=.62f),.82f to Color.Transparent)))
@@ -219,11 +245,11 @@ import javax.net.ssl.HttpsURLConnection
                 if(f.meta.isNotBlank())Text(f.meta,color=Ivory.copy(alpha=.82f),fontSize=13.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
                 if(f.description.isNotBlank())Text(f.description,color=Quiet,fontSize=14.sp,lineHeight=19.sp,maxLines=if(wide)3 else 2,overflow=TextOverflow.Ellipsis)
                 Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(10.dp),verticalAlignment=Alignment.CenterVertically){
-                    FocusTile(Modifier.weight(1f,fill=false).heightIn(min=48.dp),shape=RoundedCornerShape(16.dp),color=Accent,onClick=onClick){
-                        Row(Modifier.padding(horizontal=14.dp,vertical=10.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)){Glyph("info",Ink,Modifier.size(20.dp));Text("Подробнее",color=Ink,fontSize=14.sp,fontWeight=FontWeight.SemiBold,maxLines=1)}
+                    FocusTile(Modifier.weight(1f).heightIn(min=48.dp),shape=RoundedCornerShape(16.dp),color=Accent,onClick=onClick){
+                        Row(Modifier.padding(horizontal=14.dp,vertical=10.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)){Glyph("info",Ink,Modifier.size(20.dp));Text("Подробнее",color=Ink,fontSize=14.sp,fontWeight=FontWeight.SemiBold,maxLines=1,overflow=TextOverflow.Ellipsis)}
                     }
-                    FocusTile(Modifier.weight(1f,fill=false).heightIn(min=48.dp),shape=RoundedCornerShape(16.dp),color=Panel.copy(alpha=.85f),onClick=onLong){
-                        Row(Modifier.padding(horizontal=12.dp,vertical=10.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)){Glyph("more",Ivory,Modifier.size(20.dp));Text("Действия",color=Ivory,fontSize=14.sp,maxLines=1)}
+                    FocusTile(Modifier.weight(1f).heightIn(min=48.dp),shape=RoundedCornerShape(16.dp),color=Panel.copy(alpha=.85f),onClick=onLong){
+                        Row(Modifier.padding(horizontal=12.dp,vertical=10.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)){Glyph("more",Ivory,Modifier.size(20.dp));Text("Действия",color=Ivory,fontSize=14.sp,maxLines=1,overflow=TextOverflow.Ellipsis)}
                     }
                 }
             }

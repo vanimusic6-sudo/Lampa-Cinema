@@ -52,3 +52,11 @@ internal fun visibleOnlineControl(item:OnlineItem):Boolean {
     if(kind in setOf("quality","download_quality","download","delete","cancel","select_all","manage"))return true
     return kind !in setOf("source","voice","translation","provider","voiceover","dub","audio","voice_select","source_select","select_voice","select_source") && listOf("источник","озвучка","озвучивание","перевод","source:","voice:","выбрать источник","выбрать озвучку").none{title.startsWith(it)}
 }
+
+/** One stable lazy-list header, independent of network response order. */
+internal fun homeHeaderCount(home:Boolean,filters:Boolean):Int=if(home||filters)1 else 0
+internal fun homeHeroFilms(rows:List<Rail>):List<Film> = rows.sortedBy{if(it.title.trim().equals("Для вас",true))0 else 1}.asSequence().flatMap{it.cards.asSequence()}.filter{!it.disabled&&it.shape=="poster"&&it.title.isNotBlank()&&(it.backdrop.isNotBlank()||it.poster.isNotBlank())}.distinctBy{it.title.trim().lowercase()}.take(5).toList()
+internal fun detailSynopsis(tagline:String,description:String):Pair<String,String>{
+    val desc=description.trim();val slogan=tagline.trim()
+    return slogan.takeUnless{it.isBlank()||it.equals(desc,true)}.orEmpty() to desc
+}

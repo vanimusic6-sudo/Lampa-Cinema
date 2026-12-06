@@ -216,7 +216,7 @@ private fun navGlyph(id:String)=when(id){"collection"->"bookmark";"plugins"->"pl
     val swipe=if(!wide&&interactive&&s.route in setOf("home","catalog","search"))Modifier.pointerInput(s.scope){var travel=0f;detectHorizontalDragGestures(onDragStart={travel=0f},onDragEnd={if(travel < -48.dp.toPx())onCommand("menu","")},onDragCancel={travel=0f}){change,amount->travel+=amount;change.consume()}}else Modifier
     BoxWithConstraints(Modifier.fillMaxWidth()){
     val layout=CinemaLayout.from(maxWidth.value,if(wide)0f else 100000f,wide)
-    val showNotification=notification!=null&&maxWidth>=(if(back&&menu)440.dp else 390.dp)
+    val showNotification=notification!=null&&maxWidth>=(if(back&&menu)440.dp else if(menu)420.dp else 390.dp)
     val direct=plugins.take(layout.headerActions(maxWidth.value,back,menu,showNotification))
     val overflow=s.headerActions.filter{p->direct.none{it.id==p.id}&&(!showNotification||p.id!=notification?.id)}
     val homeActions=if(s.route=="home"&&s.rows.isNotEmpty())s.actions.filter{a->s.headerActions.none{it.id==a.id}} else emptyList()
