@@ -128,7 +128,8 @@ import javax.net.ssl.HttpsURLConnection
     val ring by animateColorAsState(if(focused&&interactive)Ivory else Color.Transparent,tween(if(!motion)0 else if(tv)90 else 170),label="focusRing")
     val fill=when { !enabled&&color!=Color.Transparent -> color.copy(alpha=.45f); focused&&interactive&&color==Color.Transparent -> Ivory.copy(alpha=.09f); focused&&interactive&&color!=Ivory&&color!=Accent -> androidx.compose.ui.graphics.lerp(color,Raised,.35f); else -> color }
     Box(modifier.then(if(tv)Modifier else Modifier.graphicsLayer{scaleX=scale;scaleY=scale})
-        .clip(shape).background(if(fill==Panel||fill==Raised)fill.copy(alpha=prefs.surfaceOpacity()) else fill).drawBehind{if(pressed&&interactive)drawRect(if(color==Ivory)Ink.copy(alpha=.08f) else Ivory.copy(alpha=.06f))}
+        .clip(shape).background(if(fill==Panel||fill==Raised)(if(prefs.black)Color(0xff181818) else fill).copy(alpha=prefs.surfaceOpacity()) else fill).drawBehind{if(pressed&&interactive)drawRect(if(color==Ivory)Ink.copy(alpha=.08f) else Ivory.copy(alpha=.06f))}
+        .then(if(tv&&prefs.mask&&!focused&&interactive)Modifier.graphicsLayer{alpha=.86f} else Modifier)
         .focusProperties { canFocus=interactive }
         .onFocusChanged { focused=it.isFocused }
         .border(if(tv)CinemaGeometry.focus else 1.dp,ring,shape)

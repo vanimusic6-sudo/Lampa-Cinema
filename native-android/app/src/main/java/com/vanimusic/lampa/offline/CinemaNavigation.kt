@@ -131,7 +131,7 @@ private fun navSelected(s:Screen,id:String)=(s.route=="home"&&id=="home")||(s.ro
     val active by animateFloatAsState(index.coerceAtLeast(0).toFloat(),spring(dampingRatio=.88f,stiffness=Spring.StiffnessMedium),label="navBubble")
     val capsule=RoundedCornerShape(50)
     val prefs=LocalUiPrefs.current
-    val glassAlpha=if(prefs.black)1f else if(prefs.glass)prefs.surfaceOpacity() else .88f
+    val glassAlpha=if(prefs.black)1f else if(prefs.glass)prefs.surfaceOpacity() else 1f
     val glassColor=if(prefs.black)Color.Black else Color(0xff302b29)
     BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal=12.dp,vertical=8.dp).shadow(4.dp,capsule).clip(capsule).background(Brush.verticalGradient(listOf(glassColor.copy(alpha=glassAlpha),glassColor.copy(alpha=(glassAlpha+.12f).coerceAtMost(1f))))).padding(5.dp)){
         if(controls.isNotEmpty()){

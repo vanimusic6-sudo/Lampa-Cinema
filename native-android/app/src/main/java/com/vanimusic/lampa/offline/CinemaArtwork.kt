@@ -202,7 +202,7 @@ internal object Artwork {
         }
     }
     Box(modifier.clip(RoundedCornerShape(0.dp))){
-        DetailArtLayer(reduced,source.width,source.height,heroHeight,statusHeight,drift,false,Modifier.matchParentSize().then(if(android.os.Build.VERSION.SDK_INT>=31)Modifier.blur(if(prefs.light)8.dp else 14.dp) else Modifier))
+        DetailArtLayer(reduced,source.width,source.height,heroHeight,statusHeight,drift,false,Modifier.matchParentSize().then(if(android.os.Build.VERSION.SDK_INT>=31&&!prefs.light)Modifier.blur(14.dp) else Modifier))
         Canvas(Modifier.matchParentSize()){
             val edge=(heroHeight.toPx()/size.height.coerceAtLeast(1f)).coerceIn(.02f,.96f)
             val lower=(edge+(32.dp.toPx()/size.height.coerceAtLeast(1f))).coerceAtMost(.98f)

@@ -205,7 +205,7 @@ function action(el,c){
  }
  var description=label(el,'.settings-param__descr,.settings-param__description,.selectbox-item__subtitle',400);
  if(settingRow&&settingName==='scroll_type')description='Тип прокрутки веб-экранов; нативные используют Compose';
- if(settingRow&&settingName==='mask')description='Затемнение краёв и фокус в веб-экранах';
+ if(settingRow&&settingName==='mask')description='Приглушение элементов вне фокуса на телевизоре';
  return {id:remember(el,c),title:title.slice(0,300),value:value,description:description,kind:kind,glyph:nativeGlyph,settingKey:settingRow?settingName:'',icon:nativeGlyph?'':elementArt(el),selected:toggle!==null?toggle:el.classList.contains('active')||el.classList.contains('selected')||el.classList.contains('picked')||el.classList.contains('selectbox-item--checked')};
 }
 function card(el,c){

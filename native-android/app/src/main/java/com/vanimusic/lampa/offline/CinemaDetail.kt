@@ -122,7 +122,7 @@ import javax.net.ssl.HttpsURLConnection
     var expanded by rememberSaveable(s.scope){mutableStateOf(false)}
     var truncated by remember(s.scope,s.description){mutableStateOf(false)}
     val tv=LocalCinemaTv.current
-    val drift by remember(tv,prefs.animation,prefs.advanced){derivedStateOf{if(!tv&&prefs.animation&&prefs.advanced&&scroll.firstVisibleItemIndex==0)scroll.firstVisibleItemScrollOffset*.06f else 0f}}
+    val drift by remember(tv,prefs.animation,prefs.advanced,prefs.light){derivedStateOf{if(!tv&&prefs.animation&&prefs.advanced&&!prefs.light&&scroll.firstVisibleItemIndex==0)scroll.firstVisibleItemScrollOffset*.06f else 0f}}
     val collapseOffset=with(androidx.compose.ui.platform.LocalDensity.current){120.dp.roundToPx()}
     val collapsed by remember(scroll,collapseOffset){derivedStateOf{scroll.firstVisibleItemIndex>0||scroll.firstVisibleItemScrollOffset>collapseOffset}}
     val toolbarAlpha by animateFloatAsState(if(collapsed).98f else if(wide).65f else 0f,tween(if(!prefs.animation)0 else if(tv)100 else 240),label="detailToolbar")
