@@ -145,7 +145,11 @@ class CinemaActivity : MainActivity() {
                 primary = Accent, onPrimary = Ink, background = Ink,
                 surface = Panel, onSurface = Ivory, surfaceVariant = Raised,
                 onSurfaceVariant = Quiet
-            ), typography = CinemaTypography) {
+            ), typography = CinemaTypography, shapes = Shapes(
+                extraSmall=RoundedCornerShape(10.dp), small=RoundedCornerShape(14.dp),
+                medium=RoundedCornerShape(CinemaGeometry.control),large=RoundedCornerShape(24.dp),
+                extraLarge=RoundedCornerShape(CinemaGeometry.sheet)
+            )) {
                 val mode=LocalConfiguration.current.uiMode
                 val isTv=remember(mode){(mode and Configuration.UI_MODE_TYPE_MASK)==Configuration.UI_MODE_TYPE_TELEVISION || packageManager.hasSystemFeature("android.software.leanback")}
                 val density=androidx.compose.ui.platform.LocalDensity.current

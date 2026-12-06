@@ -173,7 +173,7 @@ import javax.net.ssl.HttpsURLConnection
                 Text(item.title,color=if(item.disabled)Quiet else Ivory,fontSize=if(wide)17.sp else 15.sp,fontWeight=FontWeight.SemiBold,maxLines=2,overflow=TextOverflow.Ellipsis)
                 if(item.value.isNotBlank())Text(item.value,color=if(item.selected)Accent else Quiet,fontSize=12.sp,maxLines=2,overflow=TextOverflow.Ellipsis)
                 if(wide&&item.description.isNotBlank())Text(item.description,color=Quiet,fontSize=12.sp,maxLines=2,overflow=TextOverflow.Ellipsis)
-                if(item.progress>=0f&&(downloading||library||item.progress>0f))Text(if(item.progress>=100f)"Готово" else item.progress.coerceIn(0f,100f).toInt().toString()+"%",color=if(item.progress>=100f)Color(0xff7bcda0) else Quiet,fontSize=12.sp)
+                if(item.progress>=0f&&(downloading||library||item.progress>0f))Text(if(item.progress>=100f){if(downloading||library)"Готово" else "Просмотрено"} else item.progress.coerceIn(0f,100f).toInt().toString()+"%",color=if(item.progress>=100f)Color(0xff7bcda0) else Quiet,fontSize=12.sp)
             }
             if(!item.disabled){
                 if(downloading)Box(Modifier.size(30.dp).clip(RoundedCornerShape(50)).border(1.5.dp,if(item.selected)Accent else Quiet,RoundedCornerShape(50)).background(if(item.selected)Accent else Color.Transparent),contentAlignment=Alignment.Center){if(item.selected)Glyph("check",Ink,Modifier.size(18.dp))}

@@ -344,7 +344,7 @@ internal fun actionIcon(a:Action):String{
             val arcSize=Size((size.width-strokeWidth).coerceAtLeast(0f),(size.height-strokeWidth).coerceAtLeast(0f))
             val style=Stroke(strokeWidth,cap=StrokeCap.Round)
             drawArc(Hairline,0f,360f,false,Offset(inset,inset),arcSize,style=style)
-            if(value>0f)drawArc(color,-90f,360f*value,false,Offset(inset,inset),arcSize,style=style)
+            if(value>0f)drawArc(color,-90f,360f*value,false,Offset(inset,inset),arcSize,style=style) else drawCircle(red,strokeWidth/2,Offset(size.width/2,inset))
         }
         if(known&&showPercent)Text(progress.coerceIn(0f,100f).toInt().toString()+"%",color=Ivory,fontSize=22.sp,fontWeight=FontWeight.SemiBold)
     }

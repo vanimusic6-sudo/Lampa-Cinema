@@ -151,8 +151,8 @@ import javax.net.ssl.HttpsURLConnection
                 Box(Modifier.size(86.dp).clip(RoundedCornerShape(26.dp)).background(Panel),contentAlignment=Alignment.Center){LampMark(Modifier.size(70.dp))}
                 Text(if(s.offline)"Кино даже без сети" else s.notice.ifBlank{"Здесь пока пусто"},color=Ivory,fontSize=if(wide)28.sp else 23.sp,fontWeight=FontWeight.SemiBold,textAlign=androidx.compose.ui.text.style.TextAlign.Center)
                 if(s.offline)Text("Скачанные материалы и сохранённые коллекции можно открыть в разделах.",color=Quiet,fontSize=15.sp,lineHeight=22.sp,textAlign=androidx.compose.ui.text.style.TextAlign.Center,modifier=Modifier.widthIn(max=420.dp))
-                if(s.route=="home"&&s.offline)Button(onClick=openMenu){Text("Открыть разделы",color=Ink)}
-                if(!s.offline)Button(onClick=reload){Text("Обновить каталог",color=Ink)}
+                if(s.route=="home"&&s.offline)CinemaButton("Открыть разделы","menu",onClick=openMenu)
+                if(!s.offline)CinemaButton("Обновить каталог","sync",onClick=reload)
                 if(s.actions.isNotEmpty())ActionStrip(s.actions,act,wide)
             }
         }
@@ -264,7 +264,7 @@ import javax.net.ssl.HttpsURLConnection
 @Composable internal fun ActionStrip(actions:List<Action>,act:(String,Boolean)->Unit,wide:Boolean,innerPadding:Boolean=true){
     LazyRow(contentPadding=PaddingValues(horizontal=if(!innerPadding)0.dp else if(wide)24.dp else 16.dp),horizontalArrangement=Arrangement.spacedBy(8.dp)){
         items(actions,key={it.id}){a->
-            FocusTile(Modifier.widthIn(max=if(wide)240.dp else 200.dp).heightIn(min=42.dp),shape=RoundedCornerShape(9.dp),color=if(a.selected)Ivory else Raised,onClick={act(a.id,false)},onLong={act(a.id,true)}){
+            FocusTile(Modifier.widthIn(max=if(wide)240.dp else 200.dp).heightIn(min=42.dp),shape=RoundedCornerShape(CinemaGeometry.control),color=if(a.selected)Ivory else Raised,onClick={act(a.id,false)},onLong={act(a.id,true)}){
                 Row(Modifier.padding(horizontal=12.dp,vertical=10.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
                     ActionGlyph(a,if(a.selected)Ink else Ivory,Modifier.size(19.dp))
                     Text(listOf(a.title,a.value).filter{it.isNotBlank()}.joinToString(" · "),Modifier.weight(1f,fill=false),maxLines=2,overflow=TextOverflow.Ellipsis,fontSize=13.sp,fontWeight=FontWeight.Medium,color=if(a.selected)Ink else Ivory)
