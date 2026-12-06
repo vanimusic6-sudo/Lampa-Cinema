@@ -187,6 +187,7 @@ import javax.net.ssl.HttpsURLConnection
                             Row(Modifier.padding(horizontal=12.dp,vertical=15.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(7.dp)){Glyph("download",Ivory,Modifier.size(21.dp));Text(download.title,Modifier.weight(1f,fill=false),color=Ivory,fontSize=13.sp,fontWeight=FontWeight.Medium,maxLines=2,overflow=TextOverflow.Ellipsis)}
                         }
                     }
+                    if(!wide&&heroHeight>0.dp&&s.tagline.isNotBlank())Text(s.tagline,color=Quiet,fontSize=13.sp,lineHeight=18.sp,maxLines=2,overflow=TextOverflow.Ellipsis)
                     if(primary==null&&s.notice.isNotBlank())Text(s.notice,color=Quiet,fontSize=14.sp)
                 }
                 if(quick.isNotEmpty()||other.isNotEmpty())Row(Modifier.fillMaxWidth().padding(horizontal=gutter,vertical=6.dp),horizontalArrangement=Arrangement.spacedBy(8.dp)){

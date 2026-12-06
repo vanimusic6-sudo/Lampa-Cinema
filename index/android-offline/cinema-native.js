@@ -672,7 +672,7 @@ function command(name,value){
   var target=name==='collection'?'favorite':value;
   if(!['favorite','movie','tv','cartoon','anime','catalog','relise'].includes(target))return false;
   var entry=q(node(Lampa.Menu.render()),'.menu__item[data-action="'+target+'"]');
-  if(!entry)return false;
+  if(!entry||!entry.isConnected)return false;
   Lampa.Utils.trigger(entry,'hover:enter');return true;
  }
  if(name==='plugins'){
