@@ -84,3 +84,11 @@ test('Gemini navigation port uses real menu actions and preserves existing sourc
  assert.ok(host.includes('"collection","plugins","genre"'));
  assert.ok(!bridge.includes('commondatastorage.googleapis.com/gtv-videos-bucket/sample/'));
 });
+
+test('Gemini top-level navigation leaves search and extensions before routing',()=>{
+ const bridge=fs.readFileSync('index/android-offline/cinema-native.js','utf8');
+ assert.ok(bridge.includes("var primaryNavigation=['home','search','menu','settings','collection','plugins','genre']"));
+ assert.ok(bridge.includes('inSearch(c)&&primaryNavigation.includes(name)'));
+ assert.ok(bridge.includes('primaryNavigation.includes(name)&&extensionControllers.includes(c.ctl)'));
+ assert.ok(bridge.includes("name==='settings'&&c.ctl==='settings'"));
+});

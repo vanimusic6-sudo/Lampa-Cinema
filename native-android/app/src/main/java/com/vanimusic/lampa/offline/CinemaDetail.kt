@@ -177,13 +177,13 @@ import javax.net.ssl.HttpsURLConnection
                 }
                 Column(Modifier.fillMaxWidth().padding(horizontal=gutter,vertical=6.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
                     Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(10.dp)){
-                        if(primary!=null)FocusTile(Modifier.weight(1f).height(56.dp),shape=RoundedCornerShape(CinemaGeometry.control),color=Accent,onClick={act(primary.id,false)},onLong={act(primary.id,true)}){
+                        if(primary!=null)FocusTile(Modifier.weight(1f).heightIn(min=56.dp),shape=RoundedCornerShape(CinemaGeometry.control),color=Accent,onClick={act(primary.id,false)},onLong={act(primary.id,true)}){
                             Row(Modifier.fillMaxWidth().padding(horizontal=12.dp,vertical=15.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.Center){
                                 Glyph("play",Ink,Modifier.size(22.dp));Spacer(Modifier.width(8.dp))
                                 Text(primary.title,Modifier.weight(1f,fill=false),color=Ink,fontWeight=FontWeight.SemiBold,fontSize=15.sp,maxLines=2,overflow=TextOverflow.Ellipsis)
                             }
                         }
-                        if(download!=null)FocusTile((if(primary==null)Modifier.weight(1f) else Modifier.widthIn(min=64.dp,max=if(wide)230.dp else 140.dp)).height(56.dp),shape=RoundedCornerShape(16.dp),color=Raised,onClick={act(download.id,false)},onLong={act(download.id,true)}){
+                        if(download!=null)FocusTile((if(primary==null)Modifier.weight(1f) else Modifier.widthIn(min=64.dp,max=if(wide)230.dp else 140.dp)).heightIn(min=56.dp),shape=RoundedCornerShape(16.dp),color=Raised,onClick={act(download.id,false)},onLong={act(download.id,true)}){
                             Row(Modifier.padding(horizontal=12.dp,vertical=15.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(7.dp)){Glyph("download",Ivory,Modifier.size(21.dp));Text(download.title,Modifier.weight(1f,fill=false),color=Ivory,fontSize=13.sp,fontWeight=FontWeight.Medium,maxLines=2,overflow=TextOverflow.Ellipsis)}
                         }
                     }
@@ -219,7 +219,7 @@ import javax.net.ssl.HttpsURLConnection
                     Text("Комментарии",Modifier.weight(1f),color=Ivory,fontSize=20.sp,fontWeight=FontWeight.SemiBold)
                     comments.firstOrNull{it.kind=="comments"}?.let{a->FocusTile(Modifier.heightIn(min=40.dp),color=Color.Transparent,onClick={act(a.id,false)}){Text("Все",Modifier.padding(horizontal=12.dp),color=Quiet,fontSize=13.sp)}}
                 }
-                BoxWithConstraints(Modifier.fillMaxWidth()){
+                if(comments.any{it.kind!="comments"})BoxWithConstraints(Modifier.fillMaxWidth()){
                     val cardWidth=(maxWidth*.74f).coerceIn(180.dp,320.dp)
                     LazyRow(contentPadding=PaddingValues(horizontal=gutter),horizontalArrangement=Arrangement.spacedBy(12.dp)){
                         items(comments.filter{it.kind!="comments"},key={it.id}){a->

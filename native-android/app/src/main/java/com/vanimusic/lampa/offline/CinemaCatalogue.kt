@@ -154,7 +154,7 @@ import javax.net.ssl.HttpsURLConnection
         }
         items(s.rows,key={it.id}){rail->RailView(rail,wide,act)}
         if((s.loading||s.pageError)&&s.rows.isNotEmpty())item(key="more-content"){PageStatus(s,nextPage)}
-        if(s.rows.isEmpty()&&s.loading)item(key="initial-load"){
+        if(s.rows.isEmpty()&&s.loading&&(!home||prefs.light))item(key="initial-load"){
             LoadingSkeleton(wide)
         }
         if(s.rows.isEmpty()&&!s.loading)item{
@@ -188,7 +188,7 @@ import javax.net.ssl.HttpsURLConnection
     LaunchedEffect(identities){if(!pager.isScrollInProgress&&pager.currentPage !in films.indices)pager.scrollToPage(0)}
     LaunchedEffect(pager.settledPage,pager.isScrollInProgress,identities,motion,interactive){if(!tv&&motion&&interactive&&films.size>1&&!pager.isScrollInProgress){delay(8000L);if(!pager.isScrollInProgress)pager.animateScrollToPage((pager.currentPage+1)%films.size)}}
     Column(verticalArrangement=Arrangement.spacedBy(12.dp)){
-        HorizontalPager(state=pager,contentPadding=PaddingValues(0.dp),pageSpacing=0.dp,key={page->films[page].id}){ page ->
+        HorizontalPager(state=pager,contentPadding=PaddingValues(0.dp),pageSpacing=0.dp,key={page->films.getOrNull(page)?.id?:"hero-fallback-$page"}){ page ->
             val f=films.getOrNull(page)?:return@HorizontalPager
             Box(Modifier.fillMaxWidth()){Featured(f,wide,{act(f.id,false)},{act(f.id,true)})}
         }
@@ -221,7 +221,7 @@ import javax.net.ssl.HttpsURLConnection
                 Box(Modifier.width(64.dp).height(24.dp).background(Raised,RoundedCornerShape(8.dp)))
                 Box(Modifier.fillMaxWidth(.75f).height(30.dp).background(Raised,RoundedCornerShape(9.dp)))
                 Box(Modifier.fillMaxWidth(.48f).height(14.dp).background(Raised,RoundedCornerShape(6.dp)))
-                Row(horizontalArrangement=Arrangement.spacedBy(10.dp)){repeat(2){Box(Modifier.width(126.dp).height(48.dp).background(Raised,RoundedCornerShape(16.dp)))}}
+                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(10.dp)){repeat(2){Box(Modifier.weight(1f).height(48.dp).background(Raised,RoundedCornerShape(16.dp)))}}
             }
         }
     }

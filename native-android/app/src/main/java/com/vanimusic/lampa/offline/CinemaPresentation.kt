@@ -55,7 +55,7 @@ internal fun visibleOnlineControl(item:OnlineItem):Boolean {
 
 /** One stable lazy-list header, independent of network response order. */
 internal fun homeHeaderCount(home:Boolean,filters:Boolean):Int=if(home||filters)1 else 0
-internal fun homeHeroFilms(rows:List<Rail>):List<Film> = rows.sortedBy{if(it.title.trim().equals("Для вас",true))0 else 1}.asSequence().flatMap{it.cards.asSequence()}.filter{!it.disabled&&it.shape=="poster"&&it.title.isNotBlank()&&(it.backdrop.isNotBlank()||it.poster.isNotBlank())}.distinctBy{it.title.trim().lowercase()}.take(5).toList()
+internal fun homeHeroFilms(rows:List<Rail>):List<Film> = rows.sortedBy{if(it.title.trim().equals("Для вас",true))0 else 1}.asSequence().flatMap{it.cards.asSequence()}.filter{!it.disabled&&it.shape=="poster"&&it.title.isNotBlank()&&(it.backdrop.isNotBlank()||it.poster.isNotBlank())}.distinctBy{it.id}.distinctBy{it.title.trim().lowercase()}.take(5).toList()
 internal fun detailSynopsis(tagline:String,description:String):Pair<String,String>{
     val desc=description.trim();val slogan=tagline.trim()
     return slogan.takeUnless{it.isBlank()||it.equals(desc,true)}.orEmpty() to desc

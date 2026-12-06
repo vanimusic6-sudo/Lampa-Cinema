@@ -652,12 +652,23 @@ function command(name,value){
   if(name==='seek'){var pos=Number(value);if(!Number.isFinite(pos)||!Number.isFinite(v.duration)||pos<0||pos>v.duration)return false;try{v.currentTime=pos;return true;}catch(e){return false;}}
   if(name==='playeroptions'){var button=q(node(Lampa.PlayerPanel.render()),'.player-panel__settings');if(!button)return false;Lampa.Utils.trigger(button,'hover:enter');return true;}
  }
+ var primaryNavigation=['home','search','menu','settings','collection','plugins','genre'];
+ if(primaryNavigation.includes(name)&&extensionControllers.includes(c.ctl)){
+  if(name==='plugins')return true;
+  Lampa.Controller.back();c=state();
+  if(extensionControllers.includes(c.ctl))return false;
+ }
  if(name==='search'&&inSearch(c))return true;
- if(inSearch(c)&&['home','menu','settings'].indexOf(name)>=0){Lampa.Search.close();c=state();}
- if((c.ctl==='settings'||c.ctl==='settings_component')&&['home','search','menu','settings','collection','plugins','genre'].indexOf(name)>=0){
-  if(c.ctl==='settings_component')Lampa.Controller.back();
-  c=state();if(c.ctl==='settings')Lampa.Controller.back();
-  c=state();if(name==='settings')return normal.indexOf(c.ctl)>=0;
+ if(inSearch(c)&&primaryNavigation.includes(name)){Lampa.Search.close();c=state();}
+ if((c.ctl==='settings'||c.ctl==='settings_component')&&primaryNavigation.includes(name)){
+  if(c.ctl==='settings_component'){Lampa.Controller.back();c=state();}
+  if(name==='settings'&&c.ctl==='settings')return true;
+  if(name==='plugins'&&c.ctl==='settings'){
+   var folder=q(document,'.settings__body .settings-folder[data-component="plugins"]');
+   if(!folder||!folder.isConnected)return false;
+   Lampa.Utils.trigger(folder,'hover:enter');return true;
+  }
+  if(c.ctl==='settings'){Lampa.Controller.back();c=state();}
  }
  if(normal.indexOf(c.ctl)<0)return false;
  if(name==='nextpage'){
