@@ -162,7 +162,7 @@ class CinemaActivity : MainActivity() {
                 val retained=remember{linkedSetOf<String>()}
                 LaunchedEffect(screen.route,screen.scope){
                     val id=screen.route+":"+screen.scope
-                    retained.remove(id);retained.add(id)
+                    if(screen.route!="menu"){retained.remove(id);retained.add(id)}
                     while(retained.size>12){val expired=retained.first();retained.remove(expired);screenStates.removeState(expired)}
                 }
                 LaunchedEffect(Unit) {
@@ -184,7 +184,7 @@ class CinemaActivity : MainActivity() {
                 // Only film detail draws artwork behind the status bar. Other routes keep their existing safe area.
                 val edgeDetail=!starting&&!isTv&&screen.route=="detail"
                 val screenInsets=if(edgeDetail)WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal+WindowInsetsSides.Bottom) else WindowInsets.safeDrawing
-                Box(Modifier.fillMaxSize().background(Ink).windowInsetsPadding(screenInsets)) {
+                Box(Modifier.fillMaxSize().background(screen.ui.canvasColor()).windowInsetsPadding(screenInsets)) {
                     AndroidView(factory = { root }, modifier = Modifier.fillMaxSize().then(
                         if(local) Modifier.padding(top=70.dp,bottom=8.dp,start=8.dp,end=8.dp).clip(RoundedCornerShape(20.dp)) else Modifier
                     ), update = {
@@ -261,7 +261,7 @@ class CinemaActivity : MainActivity() {
                     }
                     val next=withContext(Dispatchers.Default){runCatching{parseScreen(raw)}.getOrNull()}
                     if(stamp!=generation||view!==web||!trustedOrigin()||isFinishing){forceFrame=true;return@launch}
-                    if(next==null){forceFrame=true;if(!screen.ready)screen=Screen(route="error",notice="Не удалось прочитать данные экрана");return@launch}
+                    if(next==null){forceFrame=true;if(android.os.SystemClock.elapsedRealtime()-lastGoodFrame>20000L)screen=Screen(route="error",notice="Не удалось прочитать данные экрана");return@launch}
                     lastGoodFrame=android.os.SystemClock.elapsedRealtime()
                     if(next.route=="pending"&&screen.ready&&screen.route!="pending"){
                         val now=android.os.SystemClock.elapsedRealtime()
@@ -317,16 +317,18 @@ class CinemaActivity : MainActivity() {
         if(request.target==0&&(request.revision!=screen.pageRevision||screen.loading))return
         if(request.target>0&&(screen.route!="home"||screen.pageError||screen.rows.size>=request.target))return
         pageInFlight=true
+        val stamp=generation
         val value=if(request.target>0)request.target.toString() else ""
         view.evaluateJavascript("window.CinemaNative && window.CinemaNative.command(\"nextpage\","+JSONObject.quote(value)+")"){
+            if(stamp!=generation||view!==web||isFinishing)return@evaluateJavascript
             pageInFlight=false
-            if(view===web&&!isFinishing){forceFrame=true;poll()}
+            forceFrame=true;poll()
         }
     }
 
     private fun command(name: String, value: String = "") {
         if (name !in setOf("home","menu","search","settings","query","back","playpause","skipback","skipforward","seek","playeroptions","nextpage","inputSubmit","inputCancel","inputLinks","reload","refresh","menuclose","menu_settings","cancel_online","close_player","offline_previous","offline_next","offline_fit","offline_speed","offline_auto") || value.length > (if(name=="inputSubmit")4096 else 256)) return
-        if(name=="reload"){if(trustedOrigin()){generation++;forceFrame=true;dispatch.clear();pagePending=null;busy=false;lastGoodFrame=android.os.SystemClock.elapsedRealtime();screen=Screen();Artwork.clearSession();web?.reload()};return}
+        if(name=="reload"){if(trustedOrigin()){generation++;forceFrame=true;dispatch.clear();pagePending=null;pageInFlight=false;busy=false;loadingSince=0L;lastGoodFrame=android.os.SystemClock.elapsedRealtime();screen=Screen();Artwork.clearSession();web?.reload()};return}
         if(name=="nextpage"){
             val target=value.toIntOrNull()?.takeIf{it in 1..400}?:0
             if(value.isNotEmpty()&&target==0)return
@@ -352,6 +354,7 @@ class CinemaActivity : MainActivity() {
         if(screen.route=="surface"&&screen.widget){send("window.CinemaNative && window.CinemaNative.command(\"back\",\"\")","back");return}
         if(screen.route=="menu"){command("menuclose");return}
         if(screen.scope=="language")return
+        if(screen.route=="error"){finish();return}
         if(web==null||!trustedOrigin()||!screen.ready){super.onBackPressed();return}
         pagePending=null
         send("(function(){var l=window.Lampa;if(!window.appready||!l)return 'exit';var a=l.Activity.active(),c=l.Controller.enabled().name;if(a&&a.component==='main'&&c==='content')return 'exit';l.Controller.back();return 'handled';})()","back")

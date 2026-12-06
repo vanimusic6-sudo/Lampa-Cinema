@@ -111,7 +111,7 @@ import java.net.URL
 import javax.net.ssl.HttpsURLConnection
 
 internal fun clockTime(value:Double):String {
-    val total=value.coerceIn(0.0,356400.0).toLong()
+    val total=(if(value.isFinite())value else 0.0).coerceIn(0.0,356400.0).toLong()
     val hours=total/3600
     val minutes=(total%3600)/60
     val seconds=total%60
@@ -132,7 +132,7 @@ internal fun clockTime(value:Double):String {
     val currentScreen by rememberUpdatedState(s)
     fun sync(snapshot:Screen){scrub.update(snapshot.position,snapshot.duration,snapshot.offlineRevision,android.os.SystemClock.elapsedRealtime());position=scrub.position().toFloat();seeking=scrub.dragging()}
     val playFocus=remember{FocusRequester()}
-    val maxDuration=s.duration.coerceIn(1.0,356400.0).toFloat()
+    val maxDuration=s.duration.takeIf{it.isFinite()}?.coerceIn(1.0,356400.0)?.toFloat()?:1f
     LaunchedEffect(s.position,s.duration,s.offlineRevision){sync(s)}
     LaunchedEffect(seekTicket){if(seekTicket>0){delay(1700);sync(currentScreen)}}
     LaunchedEffect(s.paused,interaction,seeking,panel,s.loading,visible){
@@ -140,7 +140,7 @@ internal fun clockTime(value:Double):String {
     }
     LaunchedEffect(s.paused,s.notice,s.loading){if(s.paused||s.loading||s.notice.isNotBlank())visible=true}
     LaunchedEffect(s.offlineRevision){visible=true;panel=""}
-    LaunchedEffect(s.scope,visible,panel){if(tv&&visible&&panel.isEmpty())runCatching{playFocus.requestFocus()}}
+    LaunchedEffect(s.scope,visible,panel,s.loading,s.notice){if(tv&&visible&&panel.isEmpty()&&!s.loading&&s.notice.isBlank())runCatching{playFocus.requestFocus()}}
     val fadeDuration=if(motion&&!tv)220 else 0
     fun touch(){visible=true;interaction++}
     BoxWithConstraints(Modifier.fillMaxSize()){
@@ -191,9 +191,9 @@ internal fun clockTime(value:Double):String {
         // The compact layout keeps transport below the timeline to avoid covering the video.
         AnimatedVisibility(visible,modifier=Modifier.align(Alignment.BottomCenter),enter=fadeIn(tween(fadeDuration)),exit=fadeOut(tween(fadeDuration))){
             Column(Modifier.fillMaxWidth().background(Brush.verticalGradient(0f to Color.Transparent,.36f to Color.Black.copy(alpha=.45f),1f to Color.Black.copy(alpha=.94f))).padding(horizontal=gutter,vertical=if(compact)7.dp else if(wide)20.dp else 15.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
-                Slider(value=position.coerceIn(0f,maxDuration),onValueChange={scrub.drag(it.toDouble());position=scrub.position().toFloat();seeking=scrub.dragging();touch()},valueRange=0f..maxDuration,enabled=s.duration>0,onValueChangeFinished={val target=scrub.release(android.os.SystemClock.elapsedRealtime());seeking=false;if(target.isFinite()){cmd("seek",target.toString());seekTicket++};touch()},colors=SliderDefaults.colors(thumbColor=Ivory,activeTrackColor=Accent,inactiveTrackColor=Color.White.copy(alpha=.24f)))
+                Slider(value=position.coerceIn(0f,maxDuration),onValueChange={scrub.drag(it.toDouble());position=scrub.position().toFloat();seeking=scrub.dragging();touch()},valueRange=0f..maxDuration,enabled=s.duration>0&&!s.loading&&s.notice.isBlank(),onValueChangeFinished={val target=scrub.release(android.os.SystemClock.elapsedRealtime());seeking=false;if(target.isFinite()){cmd("seek",target.toString());seekTicket++};touch()},colors=SliderDefaults.colors(thumbColor=Ivory,activeTrackColor=Accent,inactiveTrackColor=Color.White.copy(alpha=.24f)))
                 Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){Text(clockTime(position.toDouble()),fontSize=12.sp,color=Ivory);Text(clockTime(s.duration),fontSize=12.sp,color=Quiet)}
-                if(compact||s.loading||s.notice.isNotBlank())Box(Modifier.fillMaxWidth(),contentAlignment=Alignment.Center){transport()}
+                if(compact&&!s.loading&&s.notice.isBlank())Box(Modifier.fillMaxWidth(),contentAlignment=Alignment.Center){transport()}
                 if(offline&&s.extraActions.size>1)FocusTile(Modifier.align(Alignment.CenterHorizontally).heightIn(min=40.dp).padding(top=if(compact)0.dp else 4.dp),shape=RoundedCornerShape(CinemaGeometry.control),color=Color.Transparent,onClick={panel="queue";touch()}){
                     Row(Modifier.padding(horizontal=14.dp,vertical=8.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(7.dp)){Glyph("menu",Ivory,Modifier.size(18.dp));Text("Эпизоды",color=Ivory,fontSize=13.sp);Text(s.extraActions.size.toString(),color=Quiet,fontSize=12.sp)}
                 }

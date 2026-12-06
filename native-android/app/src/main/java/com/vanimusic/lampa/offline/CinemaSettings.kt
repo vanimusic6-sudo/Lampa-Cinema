@@ -210,7 +210,7 @@ internal fun optionSubtitle(a:Action):String{
     val gutter=if(wide)36.dp else 16.dp
     val advanced=remember(s.actions){settingSections(s.actions,true)}
     val simple=remember(s.actions){settingSections(s.actions,false)}
-    var expanded by rememberSaveable(s.scope){mutableStateOf(false)}
+    var expanded by rememberSaveable(s.scope){mutableStateOf(true)}
     LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(horizontal=gutter,vertical=6.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
         if(s.settingsRoot){
             val titles=listOf("Аккаунт","Интерфейс и воспроизведение","Источники","Прочее")
@@ -249,7 +249,7 @@ internal fun optionSubtitle(a:Action):String{
 }
 
 @Composable internal fun OptionRow(a:Action,act:(String,Boolean)->Unit,choice:Boolean){
-    FocusTile(Modifier.fillMaxWidth().heightIn(min=56.dp),shape=RoundedCornerShape(CinemaGeometry.control),color=if(a.kind=="button")Panel else Color.Transparent,onClick={act(a.id,false)},onLong={act(a.id,true)}){
+    FocusTile(Modifier.fillMaxWidth().heightIn(min=56.dp),shape=RoundedCornerShape(CinemaGeometry.control),color=if(a.kind=="button"||choice&&a.selected)Panel else Color.Transparent,onClick={act(a.id,false)},onLong={act(a.id,true)}){
         Row(Modifier.fillMaxWidth().padding(horizontal=16.dp,vertical=14.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(14.dp)){
             if(!choice && a.kind !in setOf("switch","toggle","select","input","button"))Box(Modifier.size(30.dp),contentAlignment=Alignment.Center){
                 ActionGlyph(a,Accent,Modifier.size(22.dp))

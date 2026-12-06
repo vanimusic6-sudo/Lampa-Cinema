@@ -132,8 +132,8 @@ private fun navSelected(s:Screen,id:String)=(s.route=="home"&&id=="home")||(s.ro
     val capsule=RoundedCornerShape(50)
     val prefs=LocalUiPrefs.current
     val glassAlpha=if(prefs.black)1f else if(prefs.glass)prefs.surfaceOpacity() else 1f
-    val glassColor=if(prefs.black)Color.Black else Color(0xff302b29)
-    BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal=12.dp,vertical=8.dp).shadow(4.dp,capsule).clip(capsule).background(Brush.verticalGradient(listOf(glassColor.copy(alpha=glassAlpha),glassColor.copy(alpha=(glassAlpha+.12f).coerceAtMost(1f))))).padding(5.dp)){
+    val glassColor=if(prefs.black)Color.Black else Color(0xff332d2b)
+    BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal=12.dp,vertical=10.dp).shadow(3.dp,capsule).clip(capsule).background(Brush.verticalGradient(listOf(glassColor.copy(alpha=glassAlpha),glassColor.copy(alpha=(glassAlpha+.06f).coerceAtMost(1f))))).padding(5.dp)){
         if(controls.isNotEmpty()){
             val cell=maxWidth/controls.size
             if(index>=0)Box(Modifier.offset(x=cell*(if(motion)active.coerceIn(0f,(controls.size-1).toFloat()) else index.toFloat())).width(cell).height(60.dp).clip(capsule).background(Ivory.copy(alpha=.085f)))

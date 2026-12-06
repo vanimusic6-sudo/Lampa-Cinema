@@ -23,5 +23,11 @@ fun main(){
     check(extensionActionTitle(a("1","unknown").copy(title="friends"),0)=="Друзья")
     val comment=a("8","comment")
     check(detailActions(s.copy(extraActions=s.extraActions+comment),true).more.none{it.id==comment.id})
-    println("16 presentation policy checks passed")
+    fun online(kind:String,title:String)=OnlineItem("1",title,"","",kind,false,false,"",-1f)
+    check(!visibleOnlineControl(online("source","Alloha")))
+    check(!visibleOnlineControl(online("voice-select","Дубляж")))
+    check(!visibleOnlineControl(online("unknown","Выбрать озвучку")))
+    check(visibleOnlineControl(online("quality","Качество загрузки")))
+    check(visibleOnlineControl(online("delete","Удалить")))
+    println("21 presentation policy checks passed")
 }

@@ -111,8 +111,8 @@ import java.net.URL
 import javax.net.ssl.HttpsURLConnection
 
 @Composable internal fun SearchPage(s:Screen,wide:Boolean,act:(String,Boolean)->Unit,cmd:(String,String)->Unit){
-    var query by remember(s.scope){mutableStateOf(s.query)}
-    var lastSent by remember(s.scope){mutableStateOf(normalizedQuery(s.query))}
+    var query by rememberSaveable(s.scope){mutableStateOf(s.query)}
+    var lastSent by rememberSaveable(s.scope){mutableStateOf(normalizedQuery(s.query))}
     val currentCmd by rememberUpdatedState(cmd)
     val interactive=LocalCinemaInteractive.current
     val normalized=normalizedQuery(query)
@@ -130,7 +130,7 @@ import javax.net.ssl.HttpsURLConnection
     val gutter=if(wide)30.dp else 16.dp
     Column(Modifier.fillMaxSize()){
         OutlinedTextField(query,{query=it.take(256)},Modifier.fillMaxWidth().padding(horizontal=gutter,vertical=8.dp).focusRequester(focus),
-            placeholder={Text("Фильм, сериал, актёр",color=Quiet)},singleLine=true,enabled=interactive,shape=RoundedCornerShape(10.dp),
+            placeholder={Text("Фильм, сериал, актёр",color=Quiet)},singleLine=true,enabled=interactive,shape=RoundedCornerShape(CinemaGeometry.control),
             leadingIcon={Glyph("search",Quiet)},trailingIcon={if(query.isNotEmpty())IconButton(onClick={query=""}){Glyph("close",Quiet)}},
             keyboardOptions=KeyboardOptions(imeAction=ImeAction.Search),keyboardActions=KeyboardActions(onSearch={lastSent=normalized;currentCmd("query",normalized);keyboard?.hide()}),
             colors=OutlinedTextFieldDefaults.colors(focusedTextColor=Ivory,unfocusedTextColor=Ivory,focusedBorderColor=Accent,unfocusedBorderColor=Color.Transparent,cursorColor=Accent,focusedContainerColor=Panel,unfocusedContainerColor=Panel))
@@ -147,13 +147,13 @@ import javax.net.ssl.HttpsURLConnection
                 }
             }
             if(waiting||(s.loading&&!hasFilms))item(key="search-loading",span={GridItemSpan(maxLineSpan)}){Row(Modifier.fillMaxWidth().padding(24.dp),horizontalArrangement=Arrangement.Center){CircularProgressIndicator(Modifier.size(24.dp),color=Accent,strokeWidth=2.dp)}}
-            if((!hasFilms||pending)&&!s.loading&&!waiting)item(key="search-empty",span={GridItemSpan(maxLineSpan)}){
+            if((normalized.length<3||!hasFilms||pending)&&!s.loading&&!waiting)item(key="search-empty",span={GridItemSpan(maxLineSpan)}){
                 Column(Modifier.fillMaxWidth().padding(vertical=20.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
                     CinemaHeading(if(query.isBlank())"Поиск" else if(query.length<3)"Введите ещё немного" else "Ничего не найдено")
                     Text(if(query.isBlank())"Название фильма, сериала или имя актёра" else if(query.length<3)"Для поиска нужно не менее трёх символов" else s.notice.ifBlank{"Попробуйте другое название"},color=Quiet,fontSize=14.sp,lineHeight=20.sp)
                 }
             }
-            if(!pending)ordered.forEach{rail->
+            if(!pending&&normalized.length>=3)ordered.forEach{rail->
                 if(rail.cards.isNotEmpty()){
                     item(key="heading:"+rail.id,span={GridItemSpan(maxLineSpan)}){
                         Text(rail.title.ifBlank{"Результаты"},Modifier.padding(top=10.dp,bottom=2.dp),color=Ivory,fontSize=19.sp,fontWeight=FontWeight.SemiBold,maxLines=2,overflow=TextOverflow.Ellipsis)

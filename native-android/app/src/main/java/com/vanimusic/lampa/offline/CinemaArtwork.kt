@@ -120,6 +120,7 @@ internal object Artwork {
         override fun sizeOf(key:String,value:Bitmap)=value.allocationByteCount
     }
     private val permits=Semaphore(6)
+    private val stripes=Array(32){Semaphore(1)}
     @Volatile var disk:File?=null
     @Volatile var tmdbProxy=false
     private val imageHealth=LruCache<String,Long>(12)
@@ -141,7 +142,7 @@ internal object Artwork {
     suspend fun load(url:String):Bitmap? {
         if(art(url).isEmpty()) return null
         cache.get(url)?.let { return it }
-        return withContext(Dispatchers.IO) { permits.withPermit {
+        return withContext(Dispatchers.IO) { stripes[(url.hashCode() and Int.MAX_VALUE)%stripes.size].withPermit { permits.withPermit {
             cache.get(url)?.let { return@withPermit it }
             val file=if(directArt(url))file(url) else null
             if(file!=null&&file.isFile&&file.length() in 1L..4_000_000L){runCatching{decode(file.readBytes())}.getOrNull()?.let{file.setLastModified(System.currentTimeMillis());cache.put(url,it);return@withPermit it}}
@@ -171,7 +172,7 @@ internal object Artwork {
             }
             failed.put(url,android.os.SystemClock.elapsedRealtime()+12000)
             null
-        }}
+        }}}
     }
 }
 
@@ -192,7 +193,7 @@ internal object Artwork {
 /** One source image, one coordinate system: the sharp and blurred layers never crop independently. */
 @Composable internal fun DetailAtmosphere(url:String,heroHeight:androidx.compose.ui.unit.Dp,statusHeight:androidx.compose.ui.unit.Dp,drift:Float,modifier:Modifier=Modifier){
     var bitmap by remember(url){mutableStateOf(Artwork.cached(url))}
-    LaunchedEffect(url){if(url.isNotBlank()&&bitmap==null)bitmap=Artwork.load(url)}
+    LaunchedEffect(url){if(url.isNotBlank()&&bitmap==null){repeat(3){attempt->bitmap=Artwork.load(url);if(bitmap!=null)return@LaunchedEffect;if(attempt<2)delay(if(attempt==0)13000L else 20000L)}}}
     val source=bitmap?:return
     val prefs=LocalUiPrefs.current
     val reduced=remember(source,prefs.light){
@@ -205,10 +206,10 @@ internal object Artwork {
         DetailArtLayer(reduced,source.width,source.height,heroHeight,statusHeight,drift,false,Modifier.matchParentSize().then(if(android.os.Build.VERSION.SDK_INT>=31&&!prefs.light)Modifier.blur(14.dp) else Modifier))
         Canvas(Modifier.matchParentSize()){
             val edge=(heroHeight.toPx()/size.height.coerceAtLeast(1f)).coerceIn(.02f,.96f)
-            val lower=(edge+(32.dp.toPx()/size.height.coerceAtLeast(1f))).coerceAtMost(.98f)
+            val lower=(edge+(72.dp.toPx()/size.height.coerceAtLeast(1f))).coerceAtMost(.99f)
             // The continuation under the metadata and actions darkens gradually, not at the crop boundary.
             val dark=prefs.canvasColor()
-            drawRect(Brush.verticalGradient(0f to dark.copy(alpha=.08f),edge to dark.copy(alpha=.48f),lower to dark.copy(alpha=.82f),1f to dark))
+            drawRect(Brush.verticalGradient(0f to dark.copy(alpha=.08f),edge to dark.copy(alpha=.37f),lower to dark.copy(alpha=.88f),1f to dark))
         }
         DetailArtLayer(source,source.width,source.height,heroHeight,statusHeight,drift,true,Modifier.matchParentSize())
     }

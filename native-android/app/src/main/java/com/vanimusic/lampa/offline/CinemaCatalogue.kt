@@ -213,7 +213,7 @@ import javax.net.ssl.HttpsURLConnection
 }
 
 @Composable internal fun RailView(rail:Rail,wide:Boolean,act:(String,Boolean)->Unit,detail:Boolean=false){
-    val gutter=if(detail){if(wide)40.dp else 20.dp}else if(wide)24.dp else 16.dp
+    val gutter=if(detail){if(wide)40.dp else 16.dp}else if(wide)24.dp else 16.dp
     val tv=LocalCinemaTv.current
     // Do not replay decorative entrance motion as items enter a scrolling viewport.
     Column(verticalArrangement=Arrangement.spacedBy(10.dp)){

@@ -151,7 +151,10 @@ import javax.net.ssl.HttpsURLConnection
                     if(!overlay&&!layout.wide&&navigation)BottomNavigation(s,mobileNavigation,cmd)
                 }
                 if(overlay){
-                    Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth()){BottomNavigation(s,mobileNavigation,cmd)}
+                    Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth()){
+                        Box(Modifier.matchParentSize().background(Brush.verticalGradient(listOf(Color.Transparent,s.ui.canvasColor().copy(alpha=.42f),s.ui.canvasColor().copy(alpha=.85f)))))
+                        BottomNavigation(s,mobileNavigation,cmd)
+                    }
                 }
             }
         }

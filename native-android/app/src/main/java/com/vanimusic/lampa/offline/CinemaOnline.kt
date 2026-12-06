@@ -113,10 +113,7 @@ import javax.net.ssl.HttpsURLConnection
 @Composable internal fun CapsuleOnlinePage(s:Screen,wide:Boolean,act:(String,Boolean)->Unit,back:()->Unit){
     val downloading=s.onlineMode in setOf("download","manage")
     val library=s.onlineMode in setOf("library","manage")
-    val controls=remember(s.onlineControls){s.onlineControls.filterNot{item->
-        val kind=item.kind.lowercase();val title=item.title.lowercase().trim()
-        kind in setOf("source","voice","translation","provider","voiceover","dub","audio","voice_select","source_select","select_voice","select_source")||title.startsWith("источник")||title.startsWith("озвучка")||title.startsWith("озвучивание")||title.startsWith("перевод")||title.startsWith("source:")||title.startsWith("voice:")
-    }}
+    val controls=remember(s.onlineControls){s.onlineControls.filter(::visibleOnlineControl)}
     BoxWithConstraints(Modifier.fillMaxSize().background(Ink)){
         val layout=CinemaLayout.from(maxWidth.value,maxHeight.value,LocalCinemaTv.current)
         val gutter=layout.gutter.dp
@@ -163,7 +160,7 @@ import javax.net.ssl.HttpsURLConnection
 @Composable private fun OnlineControls(entries:List<OnlineItem>,act:(String,Boolean)->Unit){
     val state=rememberLazyListState()
     val selected=entries.indexOfFirst{it.selected}
-    LaunchedEffect(selected){if(selected>=0&&state.layoutInfo.visibleItemsInfo.none{it.index==selected})state.scrollToItem(selected)}
+    LaunchedEffect(selected,entries.size){if(selected in entries.indices&&state.layoutInfo.visibleItemsInfo.none{it.index==selected})state.scrollToItem(selected)}
     LazyRow(state=state,horizontalArrangement=Arrangement.spacedBy(8.dp)){items(entries,key={it.id}){item->OnlineControl(item,act)}}
 }
 @Composable private fun OnlineEntry(item:OnlineItem,wide:Boolean,downloading:Boolean,library:Boolean,act:(String,Boolean)->Unit){
@@ -171,7 +168,7 @@ import javax.net.ssl.HttpsURLConnection
         Row(Modifier.fillMaxWidth().padding(12.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
             Box(Modifier.width(if(wide)160.dp else 108.dp).aspectRatio(16f/9f).clip(RoundedCornerShape(14.dp)),contentAlignment=Alignment.Center){
                 Art(item.art,Modifier.fillMaxSize()){Glyph(if(library)"download" else "trailer",Quiet)}
-                if(item.disabled)Box(Modifier.fillMaxSize().background(Ink.copy(alpha=.40f)))
+                if(item.disabled)Box(Modifier.fillMaxSize().background(Ink.copy(alpha=.48f)),contentAlignment=Alignment.Center){if(item.progress<0f)Text("Скоро",color=Ivory,fontSize=11.sp)}
             }
             Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(4.dp)){
                 Text(item.title,color=if(item.disabled)Quiet else Ivory,fontSize=if(wide)17.sp else 15.sp,fontWeight=FontWeight.SemiBold,maxLines=2,overflow=TextOverflow.Ellipsis)

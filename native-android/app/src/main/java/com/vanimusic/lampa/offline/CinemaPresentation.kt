@@ -44,3 +44,11 @@ internal fun extensionActionTitle(a:Action,index:Int):String {
         else->title
     }
 }
+
+/** Hide automatic resolver choices, never download quality or management actions. */
+internal fun visibleOnlineControl(item:OnlineItem):Boolean {
+    val kind=item.kind.lowercase().trim().replace('-','_')
+    val title=item.title.lowercase().trim()
+    if(kind in setOf("quality","download_quality","download","delete","cancel","select_all","manage"))return true
+    return kind !in setOf("source","voice","translation","provider","voiceover","dub","audio","voice_select","source_select","select_voice","select_source") && listOf("источник","озвучка","озвучивание","перевод","source:","voice:","выбрать источник","выбрать озвучку").none{title.startsWith(it)}
+}
