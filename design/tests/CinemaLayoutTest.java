@@ -23,6 +23,13 @@ public final class CinemaLayoutTest {
         check(CinemaLayout.detailArtHeight(960,540,true,false)>=400,"large television artwork");
         check(CinemaLayout.detailArtHeight(800,320,true,false)<=282,"short landscape fits");
         check(CinemaLayout.detailArtHeight(Float.NaN,540,true,false)==0,"invalid artwork dimensions");
-        System.out.println("16 CinemaLayout scenarios passed");
+        check(CinemaLayout.playerCompact(320),"short landscape chrome");
+        check(!CinemaLayout.playerCompact(844),"portrait chrome");
+        check(!CinemaLayout.playerCenterTransport(240),"very short screen uses lower transport");
+        check(CinemaLayout.playerCenterTransport(320),"landscape has central transport");
+        check(CinemaLayout.playerControlSize(320,640,false)==44,"narrow phone controls fit");
+        check(CinemaLayout.playerControlSize(960,540,true)==60,"TV transport size");
+        check(CinemaLayout.playerControlSize(Float.NaN,540,true)==44,"invalid dimension safe");
+        System.out.println("23 CinemaLayout scenarios passed");
     }
 }

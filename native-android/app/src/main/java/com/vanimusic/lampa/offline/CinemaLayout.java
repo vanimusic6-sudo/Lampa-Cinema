@@ -21,6 +21,13 @@ final class CinemaLayout {
         float ceiling=wide?Math.min(540,height*.88f):portrait?Math.min(360,height*.43f):Math.min(440,height*.52f);
         return Math.max(1,Math.round(Math.min(desired,ceiling)));
     }
+    static boolean playerCompact(float height){return !Float.isFinite(height)||height<400;}
+    static boolean playerCenterTransport(float height){return Float.isFinite(height)&&height>=280;}
+    static int playerControlSize(float width,float height,boolean tv){
+        if(!Float.isFinite(width)||!Float.isFinite(height)||width<360||height<280)return 44;
+        if(tv&&height>=400&&width>=700)return 60;
+        return height>=400&&width>=600?54:48;
+    }
     int headerActions(float width,boolean back,boolean menu,boolean notification){
         if(!Float.isFinite(width))return 0;
         int reserved=2*gutter+140+(back?54:0)+(menu?52:0)+(notification?54:0)+54+54;

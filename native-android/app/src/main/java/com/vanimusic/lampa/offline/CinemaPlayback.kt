@@ -144,76 +144,105 @@ internal fun clockTime(value:Double):String {
     val fadeDuration=if(motion&&!tv)220 else 0
     fun touch(){visible=true;interaction++}
     BoxWithConstraints(Modifier.fillMaxSize()){
-        val wide=tv||maxWidth>=720.dp
-        val compact=maxHeight<360.dp
-        val narrow=maxWidth<340.dp
-        val gutter=if(wide)32.dp else if(narrow)10.dp else 16.dp
-        val buttonSize=if(wide&&!compact)56.dp else 44.dp
-        val episodeButtons=s.extraActions.size>1&&maxWidth>=(if(wide&&!compact)440.dp else 340.dp)
+        val wide=tv||maxWidth>=600.dp
+        val compact=CinemaLayout.playerCompact(maxHeight.value)
+        val centerTransport=CinemaLayout.playerCenterTransport(maxHeight.value)
+        val gutter=if(wide)28.dp else if(maxWidth<340.dp)12.dp else 20.dp
+        val keySize=CinemaLayout.playerControlSize(maxWidth.value,maxHeight.value,tv).dp
+        val hasQueue=s.extraActions.size>1
+        val ready=s.notice.isBlank()&&!s.loading
+        val showEpisodeButtons=hasQueue&&maxWidth>=360.dp
+        val quality=s.actions.firstOrNull{it.kind=="quality"}
+        val subtitles=s.actions.firstOrNull{it.kind=="subs"}
+        val tracks=s.actions.firstOrNull{it.kind=="tracks"}
         val transport:@Composable ()->Unit={
-                    Row(Modifier,verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(if(wide&&!compact)18.dp else 6.dp)){
-                        if(episodeButtons)PlayerIcon("previous","Предыдущая серия",buttonSize,{cmd(if(offline)"offline_previous" else "player_previous","");touch()},enabled=s.offlinePrevious)
-                        PlayerIcon("skip10back","Назад 10 секунд",buttonSize,{cmd("skipback","");touch()})
-                        FocusTile(Modifier.size(if(compact)52.dp else if(wide)72.dp else 60.dp).focusRequester(playFocus).semantics{contentDescription=if(s.paused)"Воспроизвести" else "Пауза"},shape=RoundedCornerShape(50),color=Ivory,onClick={cmd("playpause","");touch()}){
-                            if(s.paused)Glyph("play",Ink,Modifier.size(29.dp)) else Canvas(Modifier.size(24.dp)){val w=size.width*.25f;drawRoundRect(Ink,Offset(size.width*.13f,0f),Size(w,size.height),androidx.compose.ui.geometry.CornerRadius(2.dp.toPx()));drawRoundRect(Ink,Offset(size.width*.62f,0f),Size(w,size.height),androidx.compose.ui.geometry.CornerRadius(2.dp.toPx()))}
-                        }
-                        PlayerIcon("skip10forward","Вперёд 10 секунд",buttonSize,{cmd("skipforward","");touch()})
-                        if(episodeButtons)PlayerIcon("episode_next","Следующая серия",buttonSize,{cmd(if(offline)"offline_next" else "player_next","");touch()},enabled=s.offlineNext)
-                    }
-        }
-        Box(Modifier.fillMaxSize().clickable(interactionSource=remember{MutableInteractionSource()},indication=null){visible=if(s.paused||s.loading||s.notice.isNotBlank())true else !visible;interaction++})
-        if(s.loading&&s.notice.isBlank())Column(Modifier.align(Alignment.Center).background(Color.Black.copy(alpha=.58f),RoundedCornerShape(24.dp)).padding(horizontal=24.dp,vertical=20.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(12.dp)){CinemaProgress(-1f,Modifier.size(44.dp));Text("Загрузка видео",color=Ivory,fontSize=13.sp)}
-        if(s.notice.isNotBlank())Surface(Modifier.align(Alignment.Center).padding(24.dp),shape=RoundedCornerShape(28.dp),color=Panel,contentColor=Ivory){
-            Column(Modifier.padding(20.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(12.dp)){
-                Glyph("sync",Accent,Modifier.size(32.dp));Text("Не удалось открыть видео",color=Ivory,fontSize=20.sp,fontWeight=FontWeight.SemiBold,textAlign=androidx.compose.ui.text.style.TextAlign.Center)
-                Text(s.notice,color=Quiet,fontSize=13.sp,lineHeight=18.sp,textAlign=androidx.compose.ui.text.style.TextAlign.Center)
-                Row(horizontalArrangement=Arrangement.spacedBy(10.dp)){
-                    TextButton(onClick={cmd("back","")}){Text("Назад",color=Quiet)}
-                    CinemaButton("Повторить","sync",onClick={cmd(if(offline)"playpause" else "player_retry","");touch()})
+            Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(if(wide&&!compact)20.dp else 8.dp)){
+                if(showEpisodeButtons)PlayerIcon("previous","Предыдущая серия",keySize,{cmd(if(offline)"offline_previous" else "player_previous","");touch()},enabled=s.offlinePrevious)
+                PlayerIcon("skip10back","Назад 10 секунд",keySize,{cmd("skipback","");touch()},enabled=s.duration>0)
+                FocusTile(Modifier.size(keySize+14.dp).focusRequester(playFocus).semantics{contentDescription=if(s.paused)"Воспроизвести" else "Пауза"},shape=RoundedCornerShape(50),color=Color(0xfff4f0e8),onClick={cmd("playpause","");touch()}){
+                    Glyph(if(s.paused)"play" else "pause",Color(0xff151311),Modifier.size(keySize*.64f))
                 }
+                PlayerIcon("skip10forward","Вперёд 10 секунд",keySize,{cmd("skipforward","");touch()},enabled=s.duration>0)
+                if(showEpisodeButtons)PlayerIcon("episode_next","Следующая серия",keySize,{cmd(if(offline)"offline_next" else "player_next","");touch()},enabled=s.offlineNext)
             }
+        }
+        // The video stays untouched; a single click surface only controls chrome visibility.
+        Box(Modifier.fillMaxSize().clickable(interactionSource=remember{MutableInteractionSource()},indication=null){visible=if(s.paused||!ready)true else !visible;interaction++})
+        AnimatedVisibility(visible,enter=fadeIn(tween(fadeDuration)),exit=fadeOut(tween(fadeDuration))){
+            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha=if(s.paused&&ready).25f else .09f)))
         }
         AnimatedVisibility(visible,modifier=Modifier.align(Alignment.TopCenter),enter=fadeIn(tween(fadeDuration)),exit=fadeOut(tween(fadeDuration))){
-            Row(Modifier.fillMaxWidth().background(Brush.verticalGradient(0f to Color.Black.copy(alpha=.88f),.65f to Color.Black.copy(alpha=.45f),1f to Color.Transparent)).padding(horizontal=gutter,vertical=if(compact)8.dp else if(wide)20.dp else 12.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
-                PlayerIcon("back","Назад",buttonSize,{cmd("back","")})
-                Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(4.dp)){
-                    Text(s.title.ifBlank{"Видео"},fontSize=if(wide)24.sp else 18.sp,fontWeight=FontWeight.SemiBold,color=Color.White,maxLines=2,overflow=TextOverflow.Ellipsis)
-                    if(s.meta.isNotBlank())Text(s.meta,color=Color.White.copy(alpha=.72f),fontSize=12.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
-                    if(offline)Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(5.dp)){
-                        Glyph("download",Color(0xff87d2a7),Modifier.size(13.dp));Text("Загружено на устройство",fontSize=11.sp,color=Color(0xffb8dec6))
+            Box(Modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(Color.Black.copy(alpha=.90f),Color.Black.copy(alpha=.54f),Color.Transparent)))){
+                Row(Modifier.fillMaxWidth().padding(start=gutter,end=gutter,top=if(compact)6.dp else 16.dp,bottom=if(compact)14.dp else 28.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
+                    PlayerIcon("back","Закрыть видео",44.dp,{cmd("back","")})
+                    Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(3.dp)){
+                        Text(s.title.ifBlank{"Видео"},fontSize=if(compact)16.sp else if(wide)23.sp else 20.sp,fontWeight=FontWeight.SemiBold,color=Color.White,maxLines=if(compact)1 else 2,overflow=TextOverflow.Ellipsis,letterSpacing=(-.3).sp)
+                        if(!compact){
+                            val subtitle=if(offline)"На устройстве" else s.meta.ifBlank{"Capsule Online"}
+                            Text(subtitle,color=Color.White.copy(alpha=.66f),fontSize=12.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
+                        }
                     }
+                    if(!compact&&offline)Glyph("download",Color(0xffa4d9b7),Modifier.size(20.dp))
                 }
-                PlayerIcon("settings","Настройки",buttonSize,{panel="settings";touch()})
             }
         }
-        if(!compact&&s.notice.isBlank()&&!s.loading)AnimatedVisibility(visible,modifier=Modifier.align(Alignment.Center),enter=fadeIn(tween(fadeDuration)),exit=fadeOut(tween(fadeDuration))){
-            Box(Modifier.background(Color.Black.copy(alpha=.22f),RoundedCornerShape(50)).padding(horizontal=12.dp,vertical=5.dp),contentAlignment=Alignment.Center){transport()}
+        if(ready&&centerTransport)AnimatedVisibility(visible,modifier=Modifier.align(Alignment.Center),enter=fadeIn(tween(fadeDuration)),exit=fadeOut(tween(fadeDuration))){transport()}
+        if(s.loading&&s.notice.isBlank()){
+            Column(Modifier.align(Alignment.Center).background(Color(0xff211e1c).copy(alpha=.90f),RoundedCornerShape(28.dp)).padding(horizontal=26.dp,vertical=20.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(12.dp)){
+                CinemaProgress(-1f,Modifier.size(40.dp))
+                Text("Подготавливаем видео",color=Ivory,fontSize=14.sp,fontWeight=FontWeight.Medium)
+            }
         }
-        // The compact layout keeps transport below the timeline to avoid covering the video.
-        AnimatedVisibility(visible,modifier=Modifier.align(Alignment.BottomCenter),enter=fadeIn(tween(fadeDuration)),exit=fadeOut(tween(fadeDuration))){
-            Column(Modifier.fillMaxWidth().background(Brush.verticalGradient(0f to Color.Transparent,.36f to Color.Black.copy(alpha=.45f),1f to Color.Black.copy(alpha=.94f))).padding(horizontal=gutter,vertical=if(compact)7.dp else if(wide)20.dp else 15.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
-                if(!offline&&s.duration>0)Canvas(Modifier.fillMaxWidth().height(3.dp)){
-                    val fraction=(s.buffered/s.duration).toFloat().coerceIn(0f,1f)
-                    drawRoundRect(Color.White.copy(alpha=.16f),cornerRadius=androidx.compose.ui.geometry.CornerRadius(size.height/2))
-                    drawRoundRect(Color.White.copy(alpha=.42f),size=Size(size.width*fraction,size.height),cornerRadius=androidx.compose.ui.geometry.CornerRadius(size.height/2))
+        if(s.notice.isNotBlank()){
+            Surface(Modifier.align(Alignment.Center).padding(horizontal=20.dp).widthIn(max=380.dp),shape=RoundedCornerShape(28.dp),color=Color(0xff211e1c),contentColor=Ivory){
+                Column(Modifier.padding(if(compact)14.dp else 24.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(if(compact)8.dp else 14.dp)){
+                    if(!compact)Box(Modifier.size(52.dp).background(Color.White.copy(alpha=.08f),RoundedCornerShape(18.dp)),contentAlignment=Alignment.Center){Glyph("sync",Accent,Modifier.size(28.dp))}
+                    Text("Видео не загрузилось",color=Ivory,fontSize=if(compact)17.sp else 21.sp,fontWeight=FontWeight.SemiBold)
+                    Text(s.notice,color=Quiet,fontSize=13.sp,lineHeight=18.sp,maxLines=if(compact)2 else 4,overflow=TextOverflow.Ellipsis,textAlign=androidx.compose.ui.text.style.TextAlign.Center)
+                    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                        CinemaButton("Назад","back",Modifier.weight(1f),primary=false,onClick={cmd("back","")})
+                        CinemaButton("Повторить","sync",Modifier.weight(1f),onClick={cmd(if(offline)"playpause" else "player_retry","");touch()})
+                    }
                 }
-                Slider(value=position.coerceIn(0f,maxDuration),onValueChange={scrub.drag(it.toDouble());position=scrub.position().toFloat();seeking=scrub.dragging();touch()},valueRange=0f..maxDuration,enabled=s.duration>0&&!s.loading&&s.notice.isBlank(),onValueChangeFinished={val target=scrub.release(android.os.SystemClock.elapsedRealtime());seeking=false;if(target.isFinite()){cmd("seek",target.toString());seekTicket++};touch()},colors=SliderDefaults.colors(thumbColor=Ivory,activeTrackColor=Accent,inactiveTrackColor=Color.White.copy(alpha=.24f)))
-                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){Text(clockTime(position.toDouble()),fontSize=12.sp,color=Ivory);Text(clockTime(s.duration),fontSize=12.sp,color=Quiet)}
-                if(compact&&!s.loading&&s.notice.isBlank())Box(Modifier.fillMaxWidth(),contentAlignment=Alignment.Center){transport()}
-                if(s.extraActions.size>1)FocusTile(Modifier.align(Alignment.CenterHorizontally).heightIn(min=40.dp).padding(top=if(compact)0.dp else 4.dp),shape=RoundedCornerShape(CinemaGeometry.control),color=Color.Transparent,onClick={panel="queue";touch()}){
-                    Row(Modifier.padding(horizontal=14.dp,vertical=8.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(7.dp)){Glyph("menu",Ivory,Modifier.size(18.dp));Text("Очередь",color=Ivory,fontSize=13.sp);Text(s.extraActions.size.toString(),color=Quiet,fontSize=12.sp)}
+            }
+        }
+        AnimatedVisibility(visible&&s.notice.isBlank(),modifier=Modifier.align(Alignment.BottomCenter),enter=fadeIn(tween(fadeDuration)),exit=fadeOut(tween(fadeDuration))){
+            Column(Modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(Color.Transparent,Color.Black.copy(alpha=.70f),Color.Black.copy(alpha=.95f)))).padding(start=gutter,end=gutter,top=if(compact)12.dp else 32.dp,bottom=if(compact)6.dp else 18.dp),verticalArrangement=Arrangement.spacedBy(if(compact)2.dp else 6.dp)){
+                if(!centerTransport&&ready)Box(Modifier.fillMaxWidth(),contentAlignment=Alignment.Center){transport()}
+                Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween){
+                    Text(clockTime(position.toDouble()),fontSize=12.sp,fontWeight=FontWeight.Medium,color=Ivory)
+                    if(seeking)Text("Перемотка",color=Accent,fontSize=12.sp)
+                    Text(if(s.duration>0) "−"+clockTime((s.duration-position.toDouble()).coerceAtLeast(0.0)) else "—:—",fontSize=12.sp,color=Color.White.copy(alpha=.68f))
+                }
+                // One slider, with the buffered segment drawn in the same track.
+                Box(Modifier.fillMaxWidth().height(40.dp),contentAlignment=Alignment.Center){
+                    Canvas(Modifier.fillMaxWidth().padding(horizontal=12.dp).height(4.dp)){
+                        val radius=androidx.compose.ui.geometry.CornerRadius(size.height/2f)
+                        drawRoundRect(Color.White.copy(alpha=.16f),cornerRadius=radius)
+                        val buffered=if(s.duration>0&&!offline)(s.buffered/s.duration).toFloat().coerceIn(0f,1f) else 0f
+                        if(buffered>0f)drawRoundRect(Color.White.copy(alpha=.34f),size=Size(size.width*buffered,size.height),cornerRadius=radius)
+                    }
+                    Slider(value=position.coerceIn(0f,maxDuration),modifier=Modifier.fillMaxWidth().semantics{contentDescription="Позиция воспроизведения"},onValueChange={scrub.drag(it.toDouble());position=scrub.position().toFloat();seeking=scrub.dragging();touch()},valueRange=0f..maxDuration,enabled=s.duration>0&&ready,onValueChangeFinished={val target=scrub.release(android.os.SystemClock.elapsedRealtime());seeking=false;if(target.isFinite()){cmd("seek",target.toString());seekTicket++};touch()},colors=SliderDefaults.colors(thumbColor=Ivory,activeTrackColor=Accent,inactiveTrackColor=Color.Transparent))
+                }
+                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp),verticalAlignment=Alignment.CenterVertically){
+                    if(hasQueue)PlayerAction("queue","Очередь",Modifier.weight(1f)){panel="queue";touch()}
+                    if(!offline&&subtitles!=null)PlayerAction("subtitles","Субтитры",Modifier.weight(1f)){act(subtitles.id,false);touch()}
+                    if(!offline&&tracks!=null&&maxWidth>=400.dp)PlayerAction("audio_track","Звук",Modifier.weight(1f)){act(tracks.id,false);touch()}
+                    if(quality!=null&&maxWidth>=360.dp)PlayerAction("display",quality.value.ifBlank{"Качество"}.take(14),Modifier.weight(1f)){act(quality.id,false);touch()}
+                    PlayerAction("settings","Настройки",Modifier.weight(1f)){panel="settings";touch()}
                 }
             }
         }
     }
-    if(panel.isNotEmpty())CinemaSheet(dismiss={panel=""}){
+    if(panel.isNotEmpty())PlayerPanel(dismiss={panel=""}){
             val queueIndex=s.extraActions.indexOfFirst{it.selected}.coerceAtLeast(0)
             val menuState=rememberLazyListState(initialFirstVisibleItemIndex=if(panel=="queue")queueIndex else 0)
             LaunchedEffect(panel){menuState.scrollToItem(if(panel=="queue")queueIndex else 0)}
-            LazyColumn(Modifier.fillMaxWidth().heightIn(max=440.dp).padding(14.dp),state=menuState,verticalArrangement=Arrangement.spacedBy(4.dp)){
-                item{Row(Modifier.fillMaxWidth().padding(10.dp),verticalAlignment=Alignment.CenterVertically){Text(when(panel){"queue"->"Очередь";"speed"->"Скорость видео";"fit"->"Размер изображения";"volume"->"Громкость";else->"Воспроизведение"},Modifier.weight(1f),fontSize=21.sp,fontWeight=FontWeight.SemiBold);TextButton(onClick={panel=if(panel in setOf("speed","fit","volume"))"settings" else ""}){Text(if(panel in setOf("speed","fit","volume"))"Назад" else "Готово",color=Accent)}}}
+            Column(Modifier.fillMaxWidth().padding(horizontal=16.dp,vertical=8.dp)){
+                Row(Modifier.fillMaxWidth().padding(start=4.dp,bottom=12.dp),verticalAlignment=Alignment.CenterVertically){Text(when(panel){"queue"->"Очередь";"speed"->"Скорость видео";"fit"->"Размер изображения";"volume"->"Громкость";else->"Воспроизведение"},Modifier.weight(1f),fontSize=22.sp,fontWeight=FontWeight.SemiBold,color=Ivory);PlayerIcon(if(panel in setOf("speed","fit","volume"))"back" else "close",if(panel in setOf("speed","fit","volume"))"Назад" else "Закрыть",44.dp,{panel=if(panel in setOf("speed","fit","volume"))"settings" else "";touch()})}
+                LazyColumn(Modifier.fillMaxWidth().heightIn(max=440.dp).weight(1f,fill=false),state=menuState,verticalArrangement=Arrangement.spacedBy(6.dp)){
                 when(panel){
-                    "queue"->items(s.extraActions,key={it.id}){row->PlayerMenuRow(row.title,if(row.selected)"Сейчас воспроизводится" else row.value,"play",row.selected){panel="";if(!row.selected){if(offline)act(row.id,false) else cmd("player_episode",row.id)};touch()}}
+                    "queue"->items(s.extraActions,key={it.id}){row->PlayerQueueRow(row){panel="";if(!row.selected){if(offline)act(row.id,false) else cmd("player_episode",row.id)};touch()}}
                     "speed"->items(listOf("0.5","0.75","1","1.25","1.5","1.75","2")){speed->PlayerMenuRow(speed+"×",if(speed=="1")"Обычная скорость" else "","speed",(if(offline)s.actions.firstOrNull{it.kind=="speed"}?.value?.removeSuffix("×")?.toDoubleOrNull() else s.playbackSpeed)==speed.toDouble()){cmd(if(offline)"offline_speed" else "player_speed",speed);panel="settings";touch()}}
                     "fit"->items(listOf("default" to "По размеру экрана","fill" to "Растянуть","s115" to "Увеличить 115%","s130" to "Увеличить 130%")){(mode,label)->PlayerMenuRow(label,"","display",s.playbackFit==mode){cmd("player_fit",mode);panel="settings";touch()}}
                     "volume"->item{var volume by remember(s.scope){mutableFloatStateOf(s.playbackVolume.toFloat())};Column(Modifier.padding(12.dp)){Text((volume*100).toInt().toString()+"%",color=Ivory,fontSize=24.sp);Slider(value=volume,onValueChange={volume=it},onValueChangeFinished={cmd("player_volume",volume.toString());touch()},valueRange=0f..1f,colors=SliderDefaults.colors(thumbColor=Ivory,activeTrackColor=Accent))}}
@@ -222,22 +251,54 @@ internal fun clockTime(value:Double):String {
                     }else{
                         item{PlayerMenuRow("Скорость видео",s.playbackSpeed.toString()+"×","speed",false){panel="speed"}}
                         item{PlayerMenuRow("Размер изображения",when(s.playbackFit){"fill"->"Растянуть";"s115"->"115%";"s130"->"130%";else->"По экрану"},"display",false){panel="fit"}}
-                        item{PlayerMenuRow("Громкость",(s.playbackVolume*100).toInt().toString()+"%","settings",false){panel="volume"}}
+                        item{PlayerMenuRow("Громкость",(s.playbackVolume*100).toInt().toString()+"%","audio_track",false){panel="volume"}}
                         if(s.extraActions.size>1)item{PlayerMenuRow("Автопереход к следующей серии",if(s.playbackAuto)"Включён" else "Выключен","sync",s.playbackAuto){cmd("player_auto","");touch()}}
-                        items(s.actions,key={it.id}){row->PlayerMenuRow(row.title,row.value,when(row.kind){"quality"->"display";"tracks"->"settings";"subs"->"comments";else->"info"},row.selected){panel="";act(row.id,false)}}
+                        items(s.actions,key={it.id}){row->PlayerMenuRow(row.title,row.value,when(row.kind){"quality"->"display";"tracks"->"audio_track";"subs"->"subtitles";else->"info"},row.selected){panel="";act(row.id,false);touch()}}
                         item{PlayerMenuRow("Дополнительные параметры","","settings",false){panel="";cmd("playeroptions","")}}
                     }
                 }
             }
+            }
+    }
+}
+@Composable private fun PlayerPanel(dismiss:()->Unit,content:@Composable ()->Unit){
+    val config=LocalConfiguration.current
+    if(LocalCinemaTv.current||config.screenWidthDp>config.screenHeightDp){
+        androidx.compose.ui.window.Dialog(onDismissRequest=dismiss,properties=androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth=false)){
+            Box(Modifier.fillMaxSize().padding(12.dp),contentAlignment=Alignment.CenterEnd){
+                Surface(Modifier.widthIn(max=420.dp).fillMaxWidth(.86f).heightIn(max=(config.screenHeightDp-24).coerceAtLeast(100).dp),shape=RoundedCornerShape(28.dp),color=Color(0xff211e1c),contentColor=Ivory){content()}
+            }
+        }
+    }else CinemaSheet(dismiss=dismiss,content=content)
+}
+@Composable private fun PlayerAction(glyph:String,label:String,modifier:Modifier=Modifier,onClick:()->Unit){
+    FocusTile(modifier.heightIn(min=48.dp).semantics{contentDescription=label},shape=RoundedCornerShape(16.dp),color=Color.White.copy(alpha=.09f),onClick=onClick){
+        Column(Modifier.padding(horizontal=3.dp,vertical=7.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(4.dp)){
+            Glyph(glyph,Ivory,Modifier.size(20.dp));Text(label,color=Ivory,fontSize=10.sp,fontWeight=FontWeight.Medium,maxLines=1,overflow=TextOverflow.Ellipsis)
+        }
+    }
+}
+@Composable private fun PlayerQueueRow(row:Action,onClick:()->Unit){
+    FocusTile(Modifier.fillMaxWidth().heightIn(min=68.dp),shape=RoundedCornerShape(18.dp),color=if(row.selected)Accent.copy(alpha=.16f) else Color.White.copy(alpha=.055f),onClick=onClick){
+        Row(Modifier.fillMaxWidth().padding(10.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
+            Box(Modifier.size(42.dp).background(if(row.selected)Accent else Color.White.copy(alpha=.08f),RoundedCornerShape(14.dp)),contentAlignment=Alignment.Center){
+                if(row.selected)Glyph("play",Ink,Modifier.size(20.dp)) else if(row.value.length in 1..3&&row.value.all{it.isDigit()})Text(row.value,color=Ivory,fontWeight=FontWeight.SemiBold,fontSize=15.sp) else Glyph("trailer",Quiet,Modifier.size(20.dp))
+            }
+            Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(3.dp)){
+                Text(row.title,color=Ivory,fontWeight=FontWeight.Medium,fontSize=15.sp,maxLines=2,overflow=TextOverflow.Ellipsis)
+                if(row.selected)Text("Сейчас воспроизводится",color=Accent,fontSize=12.sp) else if(row.value.isNotBlank()&&!row.value.all{it.isDigit()})Text(row.value,color=Quiet,fontSize=12.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
+            }
+            if(row.selected)Glyph("check",Accent,Modifier.size(18.dp)) else Glyph("play",Quiet,Modifier.size(18.dp))
+        }
     }
 }
 @Composable private fun PlayerIcon(glyph:String,label:String,size:androidx.compose.ui.unit.Dp,onClick:()->Unit,enabled:Boolean=true){
-    FocusTile(Modifier.size(size).semantics{contentDescription=label},shape=RoundedCornerShape(50),color=Color.Transparent,onClick=onClick,enabled=enabled){Glyph(glyph,if(enabled)Ivory else Quiet.copy(alpha=.38f),Modifier.size(if(size>50.dp)26.dp else 22.dp))}
+    FocusTile(Modifier.size(size).semantics{contentDescription=label},shape=RoundedCornerShape(50),color=if(enabled)Color.Black.copy(alpha=.32f) else Color.Transparent,onClick=onClick,enabled=enabled){Glyph(glyph,if(enabled)Ivory else Quiet.copy(alpha=.38f),Modifier.size(if(size>50.dp)29.dp else 23.dp))}
 }
 @Composable private fun PlayerMenuRow(title:String,value:String,glyph:String,selected:Boolean,onClick:()->Unit){
-    FocusTile(Modifier.fillMaxWidth().heightIn(min=52.dp),shape=RoundedCornerShape(CinemaGeometry.control),color=if(selected)Raised else Color.Transparent,onClick=onClick){
+    FocusTile(Modifier.fillMaxWidth().heightIn(min=58.dp),shape=RoundedCornerShape(18.dp),color=if(selected)Accent.copy(alpha=.15f) else Color.White.copy(alpha=.055f),onClick=onClick){
         Row(Modifier.fillMaxWidth().padding(horizontal=12.dp,vertical=10.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
-            Glyph(glyph,if(selected)Accent else Quiet,Modifier.size(22.dp))
+            Box(Modifier.size(36.dp).background(if(selected)Accent.copy(alpha=.15f) else Color.White.copy(alpha=.07f),RoundedCornerShape(12.dp)),contentAlignment=Alignment.Center){Glyph(glyph,if(selected)Accent else Ivory,Modifier.size(20.dp))}
             Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(3.dp)){Text(title,fontSize=15.sp,color=Ivory,fontWeight=FontWeight.Medium,maxLines=2,overflow=TextOverflow.Ellipsis);if(value.isNotBlank())Text(value,fontSize=12.sp,color=Quiet,maxLines=2,overflow=TextOverflow.Ellipsis)}
             if(selected)Glyph("check",Accent,Modifier.size(18.dp)) else Glyph("next",Quiet,Modifier.size(16.dp))
         }

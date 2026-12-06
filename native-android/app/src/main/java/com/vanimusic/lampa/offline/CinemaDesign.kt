@@ -225,6 +225,10 @@ internal fun actionIcon(a:Action):String{
                 "cartoon"->{drawCircle(tint,9f,Offset(12f,12f),style=stroke);drawCircle(tint,1.25f,Offset(8f,10f));drawCircle(tint,1.25f,Offset(16f,10f));drawArc(tint,0f,180f,false,topLeft=Offset(7f,10f),size=Size(10f,7f),style=stroke)}
                 "terminal"->{drawPath(Path().apply{moveTo(3f,4f);lineTo(21f,4f);lineTo(21f,20f);lineTo(3f,20f);close()},tint,style=stroke);line(7f,8f,11f,12f);line(11f,12f,7f,16f);line(13f,16f,17f,16f)}
                 "back" -> {line(14f,5f,7f,12f);line(7f,12f,14f,19f)}
+                "pause"->{drawRoundRect(tint,Offset(5f,4f),Size(5f,16f),androidx.compose.ui.geometry.CornerRadius(2f));drawRoundRect(tint,Offset(14f,4f),Size(5f,16f),androidx.compose.ui.geometry.CornerRadius(2f))}
+                "queue"->{line(3f,5f,20f,5f);line(3f,11f,15f,11f);line(3f,17f,12f,17f);drawPath(Path().apply{moveTo(16f,14f);lineTo(21f,18f);lineTo(16f,22f);close()},tint)}
+                "subtitles"->{drawRoundRect(tint,Offset(2.5f,5f),Size(19f,14f),androidx.compose.ui.geometry.CornerRadius(3f),style=stroke);line(6f,11f,10f,11f);line(13f,11f,18f,11f);line(6f,15f,12f,15f);line(15f,15f,18f,15f)}
+                "audio_track"->{drawPath(Path().apply{moveTo(3f,9f);lineTo(7f,9f);lineTo(12f,5f);lineTo(12f,19f);lineTo(7f,15f);lineTo(3f,15f);close()},tint,style=stroke);drawArc(tint,-55f,110f,false,Offset(10f,6f),Size(10f,12f),style=stroke);drawArc(tint,-48f,96f,false,Offset(8f,2f),Size(15f,20f),style=stroke)}
                 "play" -> {drawPath(Path().apply{moveTo(7f,5f);quadraticBezierTo(7f,3f,9f,4f);lineTo(20f,11f);quadraticBezierTo(21.5f,12f,20f,13f);lineTo(9f,20f);quadraticBezierTo(7f,21f,7f,19f);close()},tint)}
                 "more" -> {for(x in listOf(5f,12f,19f))drawCircle(tint,1.5f,Offset(x,12f))}
                 "download" -> {line(12f,3f,12f,14f);line(7f,10f,12f,15f);line(12f,15f,17f,10f);drawPath(Path().apply{moveTo(4f,15f);lineTo(4f,19f);quadraticBezierTo(4f,21f,6f,21f);lineTo(18f,21f);quadraticBezierTo(20f,21f,20f,19f);lineTo(20f,15f)},tint,style=stroke)}
