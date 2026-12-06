@@ -123,3 +123,7 @@ body.cinema-scoped .cinema-local-surface.cinema-header-widget{position:fixed!imp
 /* A negotiated local player exposes only its video, with Compose drawing the chrome. */
 body.cinema-offline-native .cso-op[data-cinema-offline="1"] > :not(video){visibility:hidden!important;pointer-events:none!important}
 body.cinema-offline-native .cso-op[data-cinema-offline="1"]{background:#000!important}
+
+/* Cinema playback owns the viewport, not the catalogue background. */
+body.cinema-native-player{background:#000!important}
+body.cinema-native-player .player,body.cinema-native-player .player-video{background:#000!important;margin:0!important;padding:0!important}

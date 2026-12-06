@@ -291,6 +291,13 @@ function convertToArray(arr){
 function scale(){
     if(!need_scale) return
 
+    if(window.CinemaNative&&video instanceof HTMLVideoElement){
+        // Full viewport, aspect-preserving fit; clear stale calculate-mode offsets.
+        const zoom=need_scale==='s115'?1.15:need_scale==='s130'?1.30:1;
+        $(video).css({width:'100vw',height:'100vh',marginLeft:0,marginTop:0,transform:zoom===1?'none':'scale('+zoom+')',objectFit:need_scale==='cover'?'cover':need_scale==='fill'?'fill':'contain'});
+        need_scale=false;return;
+    }
+
     var vw = video.videoWidth,
         vh = video.videoHeight,
         rt = 1,

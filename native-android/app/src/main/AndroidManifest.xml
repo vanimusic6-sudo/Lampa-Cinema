@@ -2,6 +2,8 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-feature android:name="android.software.leanback" android:required="false" />
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
@@ -21,6 +23,7 @@
         android:label="Lampa Cinema"
         android:theme="@style/LampaTheme"
         android:usesCleartextTraffic="false">
+        <service android:name="com.vanimusic.lampa.offline.CinemaMediaService" android:exported="false" android:foregroundServiceType="mediaPlayback" />
         <activity
             android:name="com.vanimusic.lampa.offline.CinemaActivity"
             android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenLayout|screenSize|smallestScreenSize"

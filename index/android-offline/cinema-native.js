@@ -638,11 +638,13 @@ function command(name,value){
  var v=playerVideo(c);
  if(v){
   if(name==='playpause'){Lampa.PlayerVideo.playpause();return true;}
+  if(name==='media_play'){if(v.paused)Lampa.PlayerVideo.play();return true;}
+  if(name==='media_pause'){if(!v.paused)Lampa.PlayerVideo.pause();return true;}
   if(name==='skipback'||name==='skipforward'){if(!Number.isFinite(v.duration))return false;try{v.currentTime=Math.max(0,Math.min(v.duration,v.currentTime+(name==='skipback'?-10:10)));return true;}catch(e){return false;}}
   if(name==='player_episode'){var list=Lampa.PlayerPlaylist,queue=list.get(),index=queue.findIndex(function(item){return key(item)===String(value);});return list.selectAt(index);}
   if(name==='player_previous'||name==='player_next'){var list=Lampa.PlayerPlaylist;list.active();return list.position()>=0&&list.selectAt(list.position()+(name==='player_previous'?-1:1));}
   if(name==='player_speed'){var rate=Number(value);if(![.5,.75,1,1.25,1.5,1.75,2].includes(rate))return false;Lampa.PlayerVideo.speed(rate);return true;}
-  if(name==='player_fit'){if(!['default','fill','s115','s130'].includes(value))return false;Lampa.PlayerVideo.size(value);return true;}
+  if(name==='player_fit'){if(!['default','cover','fill','s115','s130'].includes(value))return false;Lampa.PlayerVideo.size(value);return true;}
   if(name==='player_volume'){var volume=Number(value);if(!Number.isFinite(volume)||volume<0||volume>1)return false;Lampa.PlayerVideo.volume(volume);return true;}
   if(name==='player_auto'){var old=Lampa.Storage.field('playlist_next');Lampa.Storage.set('playlist_next',!(old===true||old==='true'));return true;}
   if(name==='player_retry')return Lampa.Player.cinemaRetry()===true;

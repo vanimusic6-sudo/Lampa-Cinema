@@ -128,6 +128,8 @@ class CinemaActivity : MainActivity() {
     private data class PageDemand(val scope:String,val revision:Int,val target:Int=0)
     private var pagePending: PageDemand? = null
     private var lastGoodFrame = android.os.SystemClock.elapsedRealtime()
+    private var mediaActive=false
+    private var backgroundPoll:kotlinx.coroutines.Job?=null
 
     override fun installContent(root: FrameLayout, view: WebView) {
         web = view
@@ -135,6 +137,7 @@ class CinemaActivity : MainActivity() {
         Artwork.clearSession()
         Artwork.proxy = { url -> proxyArtwork(url) }
         root.setOnApplyWindowInsetsListener(null)
+        root.setPadding(0,0,0,0)
         androidx.core.view.WindowCompat.setDecorFitsSystemWindows(window,false)
         @Suppress("DEPRECATION")
         window.statusBarColor=android.graphics.Color.TRANSPARENT
@@ -183,14 +186,19 @@ class CinemaActivity : MainActivity() {
                 val contentScreen = if(drawerOpen)lastCatalogue ?: screen else screen
                 // Only film detail draws artwork behind the status bar. Other routes keep their existing safe area.
                 val edgeDetail=!starting&&!isTv&&screen.route=="detail"
-                val screenInsets=if(edgeDetail)WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal+WindowInsetsSides.Bottom) else WindowInsets.safeDrawing
                 val immersive=player||offlinePlayer
+                val screenInsets=if(edgeDetail)WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal+WindowInsetsSides.Bottom) else WindowInsets.safeDrawing
                 LaunchedEffect(immersive){
                     val bars=androidx.core.view.WindowCompat.getInsetsController(window,window.decorView)
                     bars.systemBarsBehavior=androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                    if(android.os.Build.VERSION.SDK_INT>=28){
+                        val attrs=window.attributes
+                        attrs.layoutInDisplayCutoutMode=if(immersive&&android.os.Build.VERSION.SDK_INT>=30)3 else if(immersive)1 else 0
+                        window.attributes=attrs
+                    }
                     if(immersive)bars.hide(androidx.core.view.WindowInsetsCompat.Type.systemBars()) else bars.show(androidx.core.view.WindowInsetsCompat.Type.systemBars())
                 }
-                Box(Modifier.fillMaxSize().background(screen.ui.canvasColor()).windowInsetsPadding(screenInsets)) {
+                Box(Modifier.fillMaxSize().background(if(immersive)Color.Black else screen.ui.canvasColor()).then(if(immersive)Modifier else Modifier.windowInsetsPadding(screenInsets))) {
                     AndroidView(factory = { root }, modifier = Modifier.fillMaxSize().then(
                         if(local) Modifier.padding(top=70.dp,bottom=8.dp,start=8.dp,end=8.dp).clip(RoundedCornerShape(20.dp)) else Modifier
                     ), update = {
@@ -276,6 +284,7 @@ class CinemaActivity : MainActivity() {
                     }else loadingSince=0L
                     // The bridge already scopes HTML to the active controller. Do not wait for a duplicate frame.
                     if(screen!=next)screen=next
+                    syncMedia(next)
                     verified=true
                 }finally{
                     inFlight=false
@@ -333,8 +342,8 @@ class CinemaActivity : MainActivity() {
     }
 
     private fun command(name: String, value: String = "") {
-        if (name !in setOf("home","menu","search","settings","query","back","playpause","skipback","skipforward","seek","playeroptions","nextpage","inputSubmit","inputCancel","inputLinks","reload","refresh","menuclose","menu_settings","cancel_online","close_player","offline_previous","offline_next","offline_fit","offline_speed","offline_auto","player_episode","player_previous","player_next","player_speed","player_fit","player_volume","player_auto","player_retry") || value.length > (if(name=="inputSubmit")4096 else 256)) return
-        if(name=="reload"){if(trustedOrigin()){generation++;forceFrame=true;dispatch.clear();pagePending=null;pageInFlight=false;busy=false;loadingSince=0L;lastGoodFrame=android.os.SystemClock.elapsedRealtime();screen=Screen();Artwork.clearSession();web?.reload()};return}
+        if (name !in setOf("home","menu","search","settings","query","back","playpause","skipback","skipforward","seek","playeroptions","nextpage","inputSubmit","inputCancel","inputLinks","reload","refresh","menuclose","menu_settings","cancel_online","close_player","offline_previous","offline_next","offline_fit","offline_speed","offline_auto","player_episode","player_previous","player_next","player_speed","player_fit","player_volume","player_auto","player_retry","media_play","media_pause") || value.length > (if(name=="inputSubmit")4096 else 256)) return
+        if(name=="reload"){if(trustedOrigin()){releaseMedia();generation++;forceFrame=true;dispatch.clear();pagePending=null;pageInFlight=false;busy=false;loadingSince=0L;lastGoodFrame=android.os.SystemClock.elapsedRealtime();screen=Screen();Artwork.clearSession();web?.reload()};return}
         if(name=="nextpage"){
             val target=value.toIntOrNull()?.takeIf{it in 1..400}?:0
             if(value.isNotEmpty()&&target==0)return
@@ -389,11 +398,39 @@ class CinemaActivity : MainActivity() {
         }
     }
 
+    private fun syncMedia(s:Screen){
+        if(s.route!="player"||s.notice.isNotBlank()){releaseMedia();return}
+        if(!mediaActive&&(!s.paused&&!s.loading)&&lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)){
+            mediaActive=CinemaMediaService.begin(this,s)
+        }else if(mediaActive)CinemaMediaService.update(this,s)
+    }
+    private fun releaseMedia(){
+        if(mediaActive){mediaActive=false;CinemaMediaService.end(this)}
+    }
+    internal fun mediaCommand(name:String,value:String=""){
+        if(screen.route!="player"||!trustedOrigin()||isFinishing)return
+        command(name,value)
+    }
+    override fun onResume(){
+        super.onResume()
+        backgroundPoll?.cancel();backgroundPoll=null
+        forceFrame=true
+    }
     override fun onPause(){
-        if(trustedOrigin()&&screen.route=="player"){
+        // Continue the existing WebView stream, not a second decoder. Start foreground ownership
+        // while visible; never attempt to start a media service from a stopped Activity.
+        if(mediaActive){
+            backgroundPoll?.cancel()
+            backgroundPoll=lifecycleScope.launch{
+                while(mediaActive&&!isFinishing){
+                    delay(800)
+                    if(!lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))poll()
+                }
+            }
+        }else if(trustedOrigin()&&screen.route=="player"){
             web?.evaluateJavascript("(function(){try{var p=window.Lampa;if(p&&p.Player.opened()){p.PlayerVideo.pause();}}catch(e){}})()",null)
         }
         super.onPause()
     }
-    override fun onDestroy() { generation++; dispatch.clear(); web = null; Artwork.proxy=null; super.onDestroy() }
+    override fun onDestroy() { backgroundPoll?.cancel();releaseMedia();generation++;dispatch.clear();web=null;Artwork.proxy=null;super.onDestroy() }
 }
