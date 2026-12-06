@@ -72,3 +72,15 @@ test('Cinema background media service is private and uses actual playback comman
  assert.ok(bridge.includes("name==='media_play'"));assert.ok(bridge.includes("name==='media_pause'"));
  assert.ok(service.includes('FLAG_IMMUTABLE'));assert.ok(service.includes('START_NOT_STICKY'));
 });
+
+test('Gemini navigation port uses real menu actions and preserves existing source playback',()=>{
+ const bridge=fs.readFileSync('index/android-offline/cinema-native.js','utf8');
+ const root='native-android/app/src/main/java/com/vanimusic/lampa/offline/';
+ const nav=fs.readFileSync(root+'CinemaNavigation.kt','utf8');
+ const host=fs.readFileSync(root+'CinemaActivity.kt','utf8');
+ assert.ok(bridge.includes("name==='collection'||name==='genre'"));
+ assert.ok(bridge.includes("Lampa.Utils.trigger(pluginEntry,'hover:enter')"));
+ assert.ok(nav.includes('"collection" to "Моё","plugins" to "Плагины"'));
+ assert.ok(host.includes('"collection","plugins","genre"'));
+ assert.ok(!bridge.includes('commondatastorage.googleapis.com/gtv-videos-bucket/sample/'));
+});

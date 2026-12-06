@@ -127,17 +127,18 @@ import javax.net.ssl.HttpsURLConnection
     val other=s.actions.filter{it.kind!="source"&&it.kind!="history"&&it.kind!="heading"}
     val hasFilms=remember(s.rows){s.rows.any{it.cards.isNotEmpty()}}
     val ordered=remember(s.rows){s.rows.sortedBy{when(it.media){"movie"->0;"tv"->1;"anime"->2;"person"->3;else->4}}}
-    val gutter=if(wide)30.dp else 16.dp
+    val gutter=if(wide)40.dp else 18.dp
     Column(Modifier.fillMaxSize()){
+        Text("Поиск по каталогу",Modifier.padding(horizontal=gutter,vertical=8.dp),color=Ivory,fontSize=24.sp,fontWeight=FontWeight.SemiBold)
         OutlinedTextField(query,{query=it.take(256)},Modifier.fillMaxWidth().padding(horizontal=gutter,vertical=8.dp).focusRequester(focus),
             placeholder={Text("Фильм, сериал, актёр",color=Quiet)},singleLine=true,enabled=interactive,shape=RoundedCornerShape(CinemaGeometry.control),
             leadingIcon={Glyph("search",Quiet)},trailingIcon={if(query.isNotEmpty())IconButton(onClick={query=""}){Glyph("close",Quiet)}},
             keyboardOptions=KeyboardOptions(imeAction=ImeAction.Search),keyboardActions=KeyboardActions(onSearch={lastSent=normalized;currentCmd("query",normalized);keyboard?.hide()}),
-            colors=OutlinedTextFieldDefaults.colors(focusedTextColor=Ivory,unfocusedTextColor=Ivory,focusedBorderColor=Accent,unfocusedBorderColor=Color.Transparent,cursorColor=Accent,focusedContainerColor=Panel,unfocusedContainerColor=Panel))
+            colors=OutlinedTextFieldDefaults.colors(focusedTextColor=Ivory,unfocusedTextColor=Ivory,focusedBorderColor=Accent,unfocusedBorderColor=Hairline,cursorColor=Accent,focusedContainerColor=Panel,unfocusedContainerColor=Panel))
         if(sources.isNotEmpty())LazyRow(contentPadding=PaddingValues(horizontal=gutter,vertical=6.dp),horizontalArrangement=Arrangement.spacedBy(8.dp)){
             items(sources,key={it.id}){a->FocusTile(Modifier.heightIn(min=42.dp),shape=RoundedCornerShape(CinemaGeometry.control),color=if(a.selected)Ivory else Raised,onClick={act(a.id,false)}){Text(listOf(a.title,a.value.takeIf{query.length>=3&&it!="0"}.orEmpty()).filter{it.isNotBlank()}.joinToString(" · "),Modifier.padding(horizontal=14.dp,vertical=10.dp),color=if(a.selected)Ink else Ivory,fontSize=13.sp,fontWeight=FontWeight.Medium)}}
         }
-        LazyVerticalGrid(columns=if(wide)GridCells.Adaptive(154.dp) else GridCells.Fixed(3),modifier=Modifier.weight(1f).fillMaxWidth(),contentPadding=PaddingValues(horizontal=gutter,vertical=12.dp),horizontalArrangement=Arrangement.spacedBy(8.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
+        LazyVerticalGrid(columns=if(wide)GridCells.Adaptive(168.dp) else GridCells.Fixed(2),modifier=Modifier.weight(1f).fillMaxWidth(),contentPadding=PaddingValues(horizontal=gutter,vertical=12.dp),horizontalArrangement=Arrangement.spacedBy(12.dp),verticalArrangement=Arrangement.spacedBy(16.dp)){
             if(query.isBlank()&&history.isNotEmpty())item(key="history",span={GridItemSpan(maxLineSpan)}){
                 Column(verticalArrangement=Arrangement.spacedBy(10.dp)){
                     Text("Недавние запросы",Modifier,color=Ivory,fontSize=18.sp,fontWeight=FontWeight.SemiBold)
@@ -149,7 +150,7 @@ import javax.net.ssl.HttpsURLConnection
             if(waiting||(s.loading&&!hasFilms))item(key="search-loading",span={GridItemSpan(maxLineSpan)}){Row(Modifier.fillMaxWidth().padding(24.dp),horizontalArrangement=Arrangement.Center){CircularProgressIndicator(Modifier.size(24.dp),color=Accent,strokeWidth=2.dp)}}
             if((normalized.length<3||!hasFilms||pending)&&!s.loading&&!waiting)item(key="search-empty",span={GridItemSpan(maxLineSpan)}){
                 Column(Modifier.fillMaxWidth().padding(vertical=20.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
-                    CinemaHeading(if(query.isBlank())"Поиск" else if(query.length<3)"Введите ещё немного" else "Ничего не найдено")
+                    if(query.isNotBlank())CinemaHeading(if(query.length<3)"Введите ещё немного" else "Ничего не найдено")
                     Text(if(query.isBlank())"Название фильма, сериала или имя актёра" else if(query.length<3)"Для поиска нужно не менее трёх символов" else s.notice.ifBlank{"Попробуйте другое название"},color=Quiet,fontSize=14.sp,lineHeight=20.sp)
                 }
             }

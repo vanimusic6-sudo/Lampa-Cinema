@@ -54,6 +54,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -136,7 +137,7 @@ internal fun clockTime(value:Double):String {
     LaunchedEffect(s.position,s.duration,s.offlineRevision){sync(s)}
     LaunchedEffect(seekTicket){if(seekTicket>0){delay(1700);sync(currentScreen)}}
     LaunchedEffect(s.paused,interaction,seeking,panel,s.loading,visible){
-        if(!tv&&visible&&!s.paused&&!seeking&&panel.isEmpty()&&!s.loading&&s.notice.isBlank()){delay(5000);visible=false}
+        if(!tv&&visible&&!s.paused&&!seeking&&panel.isEmpty()&&!s.loading&&s.notice.isBlank()){delay(4500);visible=false}
     }
     LaunchedEffect(s.paused,s.notice,s.loading){if(s.paused||s.loading||s.notice.isNotBlank())visible=true}
     LaunchedEffect(s.offlineRevision){visible=true;panel=""}
@@ -158,6 +159,7 @@ internal fun clockTime(value:Double):String {
         val showEpisodeButtons=hasQueue&&maxWidth>=360.dp
         val showAudioShortcut=maxWidth>=400.dp
         val showQualityShortcut=maxWidth>=360.dp
+        val topShortcuts=wide&&maxWidth>=640.dp&&!offline
         val quality=s.actions.firstOrNull{it.kind=="quality"}
         val subtitles=s.actions.firstOrNull{it.kind=="subs"}
         val tracks=s.actions.firstOrNull{it.kind=="tracks"}
@@ -165,15 +167,19 @@ internal fun clockTime(value:Double):String {
             Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(if(wide&&!compact)20.dp else 8.dp)){
                 if(showEpisodeButtons)PlayerIcon("previous","Предыдущая серия",keySize,{cmd(if(offline)"offline_previous" else "player_previous","");touch()},enabled=s.offlinePrevious)
                 PlayerIcon("skip10back","Назад 10 секунд",keySize,{cmd("skipback","");touch()},enabled=s.duration>0)
-                FocusTile(Modifier.size(keySize+10.dp).focusRequester(playFocus).semantics{contentDescription=if(s.paused)"Воспроизвести" else "Пауза"},shape=RoundedCornerShape(50),color=Color.Black.copy(alpha=.40f),onClick={cmd("playpause","");touch()}){
-                    Glyph(if(s.paused)"play" else "pause",Color.White,Modifier.size(keySize*.75f))
+                FocusTile(Modifier.size(keySize+10.dp).focusRequester(playFocus).semantics{contentDescription=if(s.paused)"Воспроизвести" else "Пауза"},shape=RoundedCornerShape(50),color=Accent.copy(alpha=.88f),onClick={cmd("playpause","");touch()}){
+                    Glyph(if(s.paused)"play" else "pause",Ink,Modifier.size(keySize*.75f))
                 }
                 PlayerIcon("skip10forward","Вперёд 10 секунд",keySize,{cmd("skipforward","");touch()},enabled=s.duration>0)
                 if(showEpisodeButtons)PlayerIcon("episode_next","Следующая серия",keySize,{cmd(if(offline)"offline_next" else "player_next","");touch()},enabled=s.offlineNext)
             }
         }
         // The video stays untouched; a single click surface only controls chrome visibility.
-        Box(Modifier.fillMaxSize().clickable(interactionSource=remember{MutableInteractionSource()},indication=null){visible=if(s.paused||!ready)true else !visible;interaction++})
+        val toggleChrome by rememberUpdatedState<()->Unit>({visible=if(s.paused||!ready)true else !visible;interaction++})
+        val doubleTap by rememberUpdatedState<(Float)->Unit>({fraction->
+            if(ready){when{fraction<.4f&&s.duration>0->cmd("skipback","");fraction>.6f&&s.duration>0->cmd("skipforward","");fraction in 0.4f..0.6f->cmd("playpause","")};touch()}
+        })
+        Box(Modifier.fillMaxSize().then(if(tv)Modifier.clickable(interactionSource=remember{MutableInteractionSource()},indication=null){toggleChrome()} else Modifier.pointerInput(s.scope){detectTapGestures(onTap={toggleChrome()},onDoubleTap={offset->doubleTap(offset.x/size.width.coerceAtLeast(1))})}))
         AnimatedVisibility(visible,enter=fadeIn(tween(fadeDuration)),exit=fadeOut(tween(fadeDuration))){
             Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha=if(s.paused&&ready).18f else .04f)))
         }
@@ -189,6 +195,10 @@ internal fun clockTime(value:Double):String {
                         }
                     }
                     if(!compact&&offline)Glyph("download",Color(0xffa4d9b7),Modifier.size(20.dp))
+                    if(topShortcuts){
+                        PlayerAction("speed",s.playbackSpeed.toString()+"×",Modifier.widthIn(min=58.dp)){panel="speed";touch()}
+                        PlayerAction("display","Масштаб",Modifier.widthIn(min=66.dp)){panel="fit";touch()}
+                    }
                 }
             }
         }
@@ -218,7 +228,7 @@ internal fun clockTime(value:Double):String {
                 Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween){
                     Text(clockTime(position.toDouble()),fontSize=12.sp,fontWeight=FontWeight.Medium,color=Ivory)
                     if(seeking)Text("Перемотка",color=Accent,fontSize=12.sp)
-                    Text(if(s.duration>0) "−"+clockTime((s.duration-position.toDouble()).coerceAtLeast(0.0)) else "—:—",fontSize=12.sp,color=Color.White.copy(alpha=.68f))
+                    Text(if(s.duration>0) clockTime(s.duration) else "—:—",fontSize=12.sp,color=Color.White.copy(alpha=.68f))
                 }
                 // Keep Material's touch, keyboard and accessibility handling, but draw one clean track.
                 var timelineFocused by remember{mutableStateOf(false)}

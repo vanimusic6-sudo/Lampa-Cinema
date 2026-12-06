@@ -134,7 +134,7 @@ private fun navGlyph(id:String)=when(id){"collection"->"bookmark";"plugins"->"pl
         Row(Modifier.fillMaxWidth().padding(horizontal=6.dp,vertical=6.dp),horizontalArrangement=Arrangement.spacedBy(2.dp),verticalAlignment=Alignment.CenterVertically){
             controls.forEach{(id,title)->
                 val selected=navSelected(s,id)
-                FocusTile(Modifier.weight(1f).height(54.dp).semantics{contentDescription=title;this.selected=selected},shape=RoundedCornerShape(20.dp),color=if(selected)Accent.copy(alpha=.17f) else Color.Transparent,onClick={cmd(if(id=="settings"&&s.route=="settings")"back" else id,"")}){
+                FocusTile(Modifier.weight(1f).height(54.dp).semantics{contentDescription=title;this.selected=selected},shape=RoundedCornerShape(20.dp),color=if(selected)Accent.copy(alpha=.17f) else Color.Transparent,onClick={if(!selected||id=="settings")cmd(if(id=="settings"&&s.route=="settings")"back" else id,"")}){
                     Column(Modifier.fillMaxWidth().padding(horizontal=1.dp,vertical=3.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(3.dp)){
                         Glyph(navGlyph(id),if(selected)Accent else Quiet,Modifier.size(22.dp))
                         Text(title,fontSize=10.sp,color=if(selected)Ivory else Quiet,fontWeight=if(selected)FontWeight.SemiBold else FontWeight.Medium,maxLines=1,overflow=TextOverflow.Ellipsis,lineHeight=12.sp)
@@ -227,7 +227,7 @@ private fun navGlyph(id:String)=when(id){"collection"->"bookmark";"plugins"->"pl
                 Box(Modifier.fillMaxSize(),contentAlignment=Alignment.Center){Glyph("back")}
             }
         }
-        if(menu&&wide)FocusTile(Modifier.size(42.dp).semantics{contentDescription="Разделы"},shape=RoundedCornerShape(CinemaGeometry.control),color=Panel,onClick={cmd("menu","")}){Glyph("menu",Ivory)}
+        if(menu)FocusTile(Modifier.size(if(wide)42.dp else 38.dp).semantics{contentDescription="Разделы"},shape=RoundedCornerShape(CinemaGeometry.control),color=Panel,onClick={cmd("menu","")}){Glyph("menu",Ivory)}
         Column(Modifier.weight(1f)){
             if(s.route=="home"){
                 Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(5.dp)){

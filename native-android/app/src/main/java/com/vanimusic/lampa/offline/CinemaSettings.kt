@@ -120,7 +120,12 @@ import javax.net.ssl.HttpsURLConnection
     LazyVerticalGrid(GridCells.Adaptive(if(wide)300.dp else 500.dp),Modifier.fillMaxSize(),contentPadding=PaddingValues(horizontal=gutter,vertical=12.dp),horizontalArrangement=Arrangement.spacedBy(12.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
         item(span={GridItemSpan(maxLineSpan)}){
             Column(Modifier.fillMaxWidth().padding(vertical=12.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
-                Text("Установлено: $count",color=Quiet,fontSize=14.sp)
+                Surface(shape=RoundedCornerShape(24.dp),color=Panel,border=androidx.compose.foundation.BorderStroke(1.dp,Hairline)){
+                    Row(Modifier.fillMaxWidth().padding(18.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(14.dp)){
+                        Box(Modifier.size(48.dp).background(Accent.copy(alpha=.14f),RoundedCornerShape(16.dp)),contentAlignment=Alignment.Center){Glyph("plugin",Accent,Modifier.size(24.dp))}
+                        Column(Modifier.weight(1f)){Text("Расширения Lampa",color=Ivory,fontSize=19.sp,fontWeight=FontWeight.SemiBold);Text("Установлено: $count",color=Quiet,fontSize=13.sp)}
+                    }
+                }
                 if(add!=null)CinemaButton(add.title,"",Modifier.fillMaxWidth(),onClick={act(add.id,false)})
             }
         }
@@ -140,9 +145,9 @@ import javax.net.ssl.HttpsURLConnection
         groups.forEach{row->
             item(key="section-"+row.id,span={GridItemSpan(maxLineSpan)}){Text(row.title,Modifier.padding(top=14.dp,bottom=4.dp),color=Ivory,fontSize=21.sp,fontWeight=FontWeight.SemiBold,letterSpacing=(-.3).sp)}
             items(row.actions,key={row.id+"-"+it.id}){a->
-                FocusTile(Modifier.fillMaxWidth().heightIn(min=92.dp),shape=RoundedCornerShape(CinemaGeometry.control),color=Color.Transparent,onClick={act(a.id,false)}){
+                FocusTile(Modifier.fillMaxWidth().heightIn(min=92.dp),shape=RoundedCornerShape(20.dp),color=Panel,onClick={act(a.id,false)}){
                     Row(Modifier.fillMaxWidth().padding(14.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
-                        Box(Modifier.size(49.dp).clip(RoundedCornerShape(9.dp)).background(Raised),contentAlignment=Alignment.Center){ActionGlyph(a,if(a.selected)Accent else Quiet,Modifier.size(28.dp))}
+                        Box(Modifier.size(49.dp).clip(RoundedCornerShape(15.dp)).background(Raised),contentAlignment=Alignment.Center){ActionGlyph(a,if(a.selected)Accent else Quiet,Modifier.size(28.dp))}
                         Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(5.dp)){
                             Text(a.title,color=Ivory,fontSize=16.sp,fontWeight=FontWeight.SemiBold,maxLines=2,overflow=TextOverflow.Ellipsis)
                             if(a.value.isNotBlank())Text(a.value,color=if(a.selected)Accent else Quiet,fontSize=12.sp,lineHeight=17.sp,maxLines=2,overflow=TextOverflow.Ellipsis)
@@ -192,8 +197,8 @@ internal fun optionSubtitle(a:Action):String{
     }
 }
 @Composable internal fun SettingsGroupTile(a:Action,wide:Boolean,act:(String,Boolean)->Unit){
-    val accent=Ivory
-    FocusTile(Modifier.fillMaxWidth().heightIn(min=if(wide)58.dp else 54.dp),shape=RoundedCornerShape(CinemaGeometry.control),color=Color.Transparent,onClick={act(a.id,false)},onLong={act(a.id,true)}){
+    val accent=Accent
+    FocusTile(Modifier.fillMaxWidth().heightIn(min=if(wide)58.dp else 60.dp),shape=RoundedCornerShape(CinemaGeometry.control),color=Color.Transparent,onClick={act(a.id,false)},onLong={act(a.id,true)}){
         Row(Modifier.fillMaxWidth().padding(horizontal=12.dp,vertical=9.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(13.dp)){
             Box(Modifier.size(38.dp).background(Raised,RoundedCornerShape(12.dp)),contentAlignment=Alignment.Center){ActionGlyph(a,accent,Modifier.size(20.dp))}
             Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(3.dp)){
@@ -207,7 +212,7 @@ internal fun optionSubtitle(a:Action):String{
 }
 @Composable internal fun OptionsPage(s:Screen,wide:Boolean,act:(String,Boolean)->Unit,cmd:(String,String)->Unit){
     val groups=remember(s.actions){s.actions.filter{it.kind!="heading"}.distinctBy{it.id}.groupBy{optionGroup(it,false)}.toSortedMap()}
-    val gutter=if(wide)36.dp else 16.dp
+    val gutter=if(wide)40.dp else 18.dp
     val advanced=remember(s.actions){settingSections(s.actions,true)}
     val simple=remember(s.actions){settingSections(s.actions,false)}
     var expanded by rememberSaveable(s.scope){mutableStateOf(true)}
@@ -215,9 +220,9 @@ internal fun optionSubtitle(a:Action):String{
         if(s.settingsRoot){
             val titles=listOf("Аккаунт","Интерфейс и воспроизведение","Источники","Прочее")
             groups.forEach{(group,entries)->
-                item(key="group-"+group){Text(titles.getOrElse(group){"Настройки"},Modifier.padding(top=12.dp,bottom=2.dp,start=4.dp),color=Quiet,fontSize=13.sp,fontWeight=FontWeight.SemiBold)}
+                item(key="group-"+group){Text(titles.getOrElse(group){"Настройки"},Modifier.padding(top=16.dp,bottom=6.dp,start=4.dp),color=Ivory,fontSize=17.sp,fontWeight=FontWeight.SemiBold)}
                 item(key="settings-block-$group"){
-                    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(Panel).padding(vertical=4.dp)){
+                    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(Panel).border(1.dp,Hairline.copy(alpha=.65f),RoundedCornerShape(24.dp)).padding(vertical=4.dp)){
                         entries.forEachIndexed{index,a->
                             SettingsGroupTile(a,wide,act)
                             if(index<entries.lastIndex)HorizontalDivider(Modifier.padding(start=64.dp,end=12.dp),color=Hairline.copy(alpha=.48f))
