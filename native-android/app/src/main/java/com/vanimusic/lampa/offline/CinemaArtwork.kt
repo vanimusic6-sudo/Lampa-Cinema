@@ -34,6 +34,11 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Size
@@ -180,5 +185,58 @@ internal object Artwork {
     Box(if(transparent)modifier else modifier.background(Raised),contentAlignment=Alignment.Center){
         if(bitmap==null&&(!deferPlaceholder||finished))placeholder()
         bitmap?.let { Image(it.asImageBitmap(),null,Modifier.fillMaxSize().then(if(tv||transparent||!motion)Modifier else Modifier.graphicsLayer{scaleX=1.012f-.012f*artAlpha;scaleY=scaleX}),contentScale=scale,alpha=artAlpha) }
+    }
+}
+
+
+/** One source image, one coordinate system: the sharp and blurred layers never crop independently. */
+@Composable internal fun DetailAtmosphere(url:String,heroHeight:androidx.compose.ui.unit.Dp,statusHeight:androidx.compose.ui.unit.Dp,drift:Float,modifier:Modifier=Modifier){
+    var bitmap by remember(url){mutableStateOf(Artwork.cached(url))}
+    LaunchedEffect(url){if(url.isNotBlank()&&bitmap==null)bitmap=Artwork.load(url)}
+    val source=bitmap?:return
+    val reduced=remember(source){
+        if(android.os.Build.VERSION.SDK_INT>=31)source else {
+            val ratio=32f/maxOf(source.width,source.height)
+            if(ratio>=1f)source else Bitmap.createScaledBitmap(source,(source.width*ratio).toInt().coerceAtLeast(1),(source.height*ratio).toInt().coerceAtLeast(1),true)
+        }
+    }
+    Box(modifier.clip(RoundedCornerShape(0.dp))){
+        DetailArtLayer(reduced,source.width,source.height,heroHeight,statusHeight,drift,false,Modifier.matchParentSize().then(if(android.os.Build.VERSION.SDK_INT>=31)Modifier.blur(22.dp) else Modifier))
+        Canvas(Modifier.matchParentSize()){
+            val edge=(heroHeight.toPx()/size.height.coerceAtLeast(1f)).coerceIn(.02f,.96f)
+            val lower=(edge+(32.dp.toPx()/size.height.coerceAtLeast(1f))).coerceAtMost(.98f)
+            // The continuation under the metadata and actions darkens gradually, not at the crop boundary.
+            drawRect(Brush.verticalGradient(0f to Ink.copy(alpha=.48f),edge to Ink.copy(alpha=.30f),lower to Ink.copy(alpha=.58f),1f to Ink))
+        }
+        DetailArtLayer(source,source.width,source.height,heroHeight,statusHeight,drift,true,Modifier.matchParentSize())
+    }
+}
+
+@Composable private fun DetailArtLayer(bitmap:Bitmap,originalWidth:Int,originalHeight:Int,heroHeight:androidx.compose.ui.unit.Dp,statusHeight:androidx.compose.ui.unit.Dp,drift:Float,sharp:Boolean,modifier:Modifier){
+    val shader=remember(bitmap){android.graphics.BitmapShader(bitmap,android.graphics.Shader.TileMode.CLAMP,android.graphics.Shader.TileMode.CLAMP)}
+    val matrix=remember(bitmap){android.graphics.Matrix()}
+    val paint=remember(shader){android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG or android.graphics.Paint.FILTER_BITMAP_FLAG).apply{this.shader=shader}}
+    Canvas(modifier.then(if(sharp)Modifier.graphicsLayer{compositingStrategy=CompositingStrategy.Offscreen} else Modifier)){
+        if(size.width<=0f||size.height<=0f)return@Canvas
+        val hero=heroHeight.toPx().coerceAtLeast(1f)
+        val shift=drift.coerceIn(0f,12.dp.toPx())
+        val zoom=1f+(shift/hero).coerceIn(0f,.035f)
+        val factor=maxOf(size.width/originalWidth,hero/originalHeight)*zoom
+        val width=originalWidth*factor
+        // Keep the full-resolution original anchored to the same position in both layers.
+        // CLAMP is only used when the actual source runs out; the real overflow remains visible as blur.
+        matrix.setScale(width/bitmap.width,originalHeight*factor/bitmap.height)
+        matrix.postTranslate((size.width-width)/2f,shift)
+        shader.setLocalMatrix(matrix)
+        drawIntoCanvas{canvas->canvas.nativeCanvas.drawRect(0f,0f,size.width,size.height,paint)}
+        if(sharp){
+            val h=size.height
+            val top=(statusHeight.toPx()/h).coerceIn(0f,.25f)
+            val topEnd=(top+if(statusHeight>0.dp)12.dp.toPx()/h else 0f).coerceAtMost(.30f)
+            val bottom=((hero-52.dp.toPx())/h).coerceIn(topEnd,.98f)
+            val bottomEnd=((hero+18.dp.toPx())/h).coerceIn(bottom,1f)
+            val topColor=if(statusHeight>0.dp)Color.Transparent else Color.White
+            drawRect(Brush.verticalGradient(0f to topColor,top to topColor,topEnd to Color.White,bottom to Color.White,bottomEnd to Color.Transparent,1f to Color.Transparent),blendMode=BlendMode.DstIn)
+        }
     }
 }

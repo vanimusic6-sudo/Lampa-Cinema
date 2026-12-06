@@ -135,6 +135,11 @@ class CinemaActivity : MainActivity() {
         Artwork.clearSession()
         Artwork.proxy = { url -> proxyArtwork(url) }
         root.setOnApplyWindowInsetsListener(null)
+        androidx.core.view.WindowCompat.setDecorFitsSystemWindows(window,false)
+        @Suppress("DEPRECATION")
+        window.statusBarColor=android.graphics.Color.TRANSPARENT
+        if(android.os.Build.VERSION.SDK_INT>=29)window.isStatusBarContrastEnforced=false
+        androidx.core.view.WindowCompat.getInsetsController(window,window.decorView).isAppearanceLightStatusBars=false
         setContent {
             MaterialTheme(colorScheme = darkColorScheme(
                 primary = Accent, onPrimary = Ink, background = Ink,
@@ -172,7 +177,10 @@ class CinemaActivity : MainActivity() {
                 val covered = !local && !player && !offlinePlayer
                 val drawerOpen = screen.route=="menu"
                 val contentScreen = if(drawerOpen)lastCatalogue ?: screen else screen
-                Box(Modifier.fillMaxSize().background(Ink).windowInsetsPadding(WindowInsets.safeDrawing)) {
+                // Only film detail draws artwork behind the status bar. Other routes keep their existing safe area.
+                val edgeDetail=!starting&&!isTv&&screen.route=="detail"
+                val screenInsets=if(edgeDetail)WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal+WindowInsetsSides.Bottom) else WindowInsets.safeDrawing
+                Box(Modifier.fillMaxSize().background(Ink).windowInsetsPadding(screenInsets)) {
                     AndroidView(factory = { root }, modifier = Modifier.fillMaxSize().then(
                         if(local) Modifier.padding(top=70.dp,bottom=8.dp,start=8.dp,end=8.dp).clip(RoundedCornerShape(20.dp)) else Modifier
                     ), update = {

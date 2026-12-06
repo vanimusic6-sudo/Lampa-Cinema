@@ -125,43 +125,35 @@ import javax.net.ssl.HttpsURLConnection
     val drift by remember(tv,prefs.animation,prefs.advanced){derivedStateOf{if(!tv&&prefs.animation&&prefs.advanced&&scroll.firstVisibleItemIndex==0)scroll.firstVisibleItemScrollOffset*.06f else 0f}}
     val collapseOffset=with(androidx.compose.ui.platform.LocalDensity.current){120.dp.roundToPx()}
     val collapsed by remember(scroll,collapseOffset){derivedStateOf{scroll.firstVisibleItemIndex>0||scroll.firstVisibleItemScrollOffset>collapseOffset}}
-    val toolbarAlpha by animateFloatAsState(if(collapsed).98f else .65f,tween(if(!prefs.animation)0 else if(tv)100 else 240),label="detailToolbar")
+    val toolbarAlpha by animateFloatAsState(if(collapsed).98f else if(wide).65f else .12f,tween(if(!prefs.animation)0 else if(tv)100 else 240),label="detailToolbar")
     BoxWithConstraints(Modifier.fillMaxSize()){
     val showPoster=prefs.poster&&s.poster.isNotBlank()
     val showBackdrop=prefs.cover&&s.backdrop.isNotBlank()
     val portraitArt=!wide&&showPoster
     val artHeight=CinemaLayout.detailArtHeight(maxWidth.value,maxHeight.value,wide,portraitArt).dp
-    val heroHeight=if(showPoster||showBackdrop)artHeight else 0.dp
+    val statusHeight=if(tv)0.dp else WindowInsets.safeDrawing.asPaddingValues().calculateTopPadding()
+    val heroHeight=if(showPoster||showBackdrop)artHeight+statusHeight else 0.dp
     val titleInHero=wide&&heroHeight>=320.dp
     LazyColumn(Modifier.fillMaxSize(),state=scroll,contentPadding=PaddingValues(bottom=40.dp),verticalArrangement=Arrangement.spacedBy(if(wide)24.dp else 18.dp)){
         item(key="film"){
             Column{
                 Box(Modifier.fillMaxWidth()){
-                    val atmosphere=s.backdrop.takeIf{showBackdrop}?:s.poster.takeIf{showPoster}.orEmpty()
+                    val atmosphere=if(portraitArt)s.poster else if(showBackdrop)s.backdrop else s.poster.takeIf{showPoster}.orEmpty()
                     if(atmosphere.isNotBlank()){
-                        Art(atmosphere,Modifier.matchParentSize().blur(30.dp),ContentScale.Crop)
-                        Box(Modifier.matchParentSize().background(Brush.verticalGradient(0f to Ink.copy(alpha=.35f),.45f to Ink.copy(alpha=.64f),1f to Ink)))
+                        if(!wide)DetailAtmosphere(atmosphere,heroHeight,statusHeight,drift,Modifier.matchParentSize())
+                        else {
+                            Art(atmosphere,Modifier.matchParentSize().blur(30.dp),ContentScale.Crop)
+                            Box(Modifier.matchParentSize().background(Brush.verticalGradient(0f to Ink.copy(alpha=.35f),.45f to Ink.copy(alpha=.64f),1f to Ink)))
+                        }
                     }
                 Column{
-                if(heroHeight>0.dp)Box(Modifier.fillMaxWidth().height(heroHeight).clip(RoundedCornerShape(0.dp)).background(Ink)){
+                if(heroHeight>0.dp&&!wide)Spacer(Modifier.fillMaxWidth().height(heroHeight))
+                if(heroHeight>0.dp&&wide)Box(Modifier.fillMaxWidth().height(heroHeight).clip(RoundedCornerShape(0.dp)).background(Ink)){
                     val image=if(showBackdrop)s.backdrop else s.poster
-                    if(image.isNotBlank()&&!portraitArt)Art(image,Modifier.matchParentSize().graphicsLayer{translationY=drift.coerceAtMost(10.dp.toPx());scaleX=if(tv||!prefs.animation||!prefs.advanced)1f else 1.025f;scaleY=scaleX},if(wide&&!showBackdrop)ContentScale.Fit else ContentScale.Crop){
+                    if(image.isNotBlank()&&!portraitArt)Art(image,Modifier.matchParentSize().graphicsLayer{translationY=drift.coerceAtMost(10.dp.toPx());scaleX=if(tv||!prefs.animation||!prefs.advanced)1f else 1.025f;scaleY=scaleX},if(!showBackdrop)ContentScale.Fit else ContentScale.Crop){
                         Text(s.title,Modifier.padding(24.dp),color=Quiet,fontSize=22.sp,textAlign=androidx.compose.ui.text.style.TextAlign.Center,maxLines=4,overflow=TextOverflow.Ellipsis)
                     }
                     Box(Modifier.matchParentSize().background(Brush.verticalGradient(0f to Ink.copy(alpha=if(portraitArt).46f else .16f),.24f to Ink.copy(alpha=if(portraitArt).32f else 0f),.70f to Ink.copy(alpha=if(portraitArt).65f else 0f),1f to Ink)))
-                    if(portraitArt){
-                        Art(s.poster,Modifier.matchParentSize().graphicsLayer{
-                            val shift=drift.coerceAtMost(12.dp.toPx())
-                            translationY=shift
-                            scaleX=if(tv||!prefs.animation)1f else 1f+(shift/size.height.coerceAtLeast(1f)).coerceIn(0f,.035f)
-                            scaleY=scaleX
-                        },ContentScale.Crop)
-                        Box(Modifier.align(Alignment.TopCenter).fillMaxWidth().height(70.dp).clip(RoundedCornerShape(0.dp))){
-                            Art(s.poster,Modifier.matchParentSize().blur(20.dp),ContentScale.Crop)
-                            Box(Modifier.matchParentSize().background(Brush.verticalGradient(listOf(Ink.copy(alpha=.65f),Color.Transparent))))
-                        }
-                        Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(80.dp).background(Brush.verticalGradient(listOf(Color.Transparent,Ink.copy(alpha=.95f)))))
-                    }
                     if(wide)Box(Modifier.matchParentSize().background(Brush.horizontalGradient(0f to Ink,.34f to Ink.copy(alpha=.72f),.78f to Color.Transparent)))
                     if(titleInHero)Row(Modifier.align(Alignment.BottomStart).fillMaxWidth(.76f).padding(horizontal=gutter,vertical=20.dp),verticalAlignment=Alignment.Bottom,horizontalArrangement=Arrangement.spacedBy(24.dp)){
                         if(showPoster&&showBackdrop)Art(s.poster,Modifier.width((heroHeight*.48f).coerceIn(150.dp,240.dp)).aspectRatio(2f/3f).clip(RoundedCornerShape(12.dp)))
@@ -170,7 +162,7 @@ import javax.net.ssl.HttpsURLConnection
                         }
                     }
                 }
-                if(!titleInHero)Column(Modifier.fillMaxWidth().padding(top=if(heroHeight==0.dp)72.dp else 6.dp,bottom=8.dp,start=gutter,end=gutter),horizontalAlignment=Alignment.Start,verticalArrangement=Arrangement.spacedBy(6.dp)){
+                if(!titleInHero)Column(Modifier.fillMaxWidth().padding(top=if(heroHeight==0.dp)72.dp+statusHeight else 6.dp,bottom=8.dp,start=gutter,end=gutter),horizontalAlignment=Alignment.Start,verticalArrangement=Arrangement.spacedBy(6.dp)){
                     DetailTitle(s,wide)
                 }
                 Column(Modifier.fillMaxWidth().padding(horizontal=gutter,vertical=6.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
@@ -225,11 +217,11 @@ import javax.net.ssl.HttpsURLConnection
         }
         items(s.rows.filterNot{rail->rail.cards.isEmpty()&&rail.actions.isNotEmpty()&&rail.actions.all{a->a.kind in setOf("comment","comment_add","comments")}},key={it.id}){rail->RailView(rail,wide,act,detail=true)}
     }
-    Box(Modifier.align(Alignment.TopCenter).fillMaxWidth().height(if(wide)92.dp else 84.dp).drawBehind{
+    Box(Modifier.align(Alignment.TopCenter).fillMaxWidth().height((if(wide)92.dp else 84.dp)+statusHeight).drawBehind{
         val a=toolbarAlpha
         drawRect(Brush.verticalGradient(0f to Ink.copy(alpha=a),.18f to Ink.copy(alpha=a*.96f),.38f to Ink.copy(alpha=a*.70f),.62f to Ink.copy(alpha=a*.32f),.84f to Ink.copy(alpha=a*.07f),1f to Color.Transparent))
     }){
-        Row(Modifier.fillMaxWidth().padding(horizontal=gutter,vertical=12.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
+        Row(Modifier.fillMaxWidth().padding(top=statusHeight).padding(horizontal=gutter,vertical=12.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
             FocusTile(Modifier.size(44.dp).semantics{contentDescription="Назад"},shape=RoundedCornerShape(22.dp),color=Ink.copy(alpha=.72f),onClick=back){Box(Modifier.fillMaxSize(),contentAlignment=Alignment.Center){Glyph("back")}}
             AnimatedVisibility(collapsed,enter=fadeIn(),exit=fadeOut()){Text(s.title,color=Ivory,fontSize=18.sp,fontWeight=FontWeight.SemiBold,maxLines=1,overflow=TextOverflow.Ellipsis)}
         }
