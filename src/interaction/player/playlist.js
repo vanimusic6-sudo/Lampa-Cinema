@@ -66,8 +66,8 @@ function active(){
     position=-1
     playlist.forEach(p=> p.selected = false)
 
-    let find = playlist.find(l=>l.url == current)
     let data = Player.playdata()||{}
+    let find = playlist.find(l=>l===data)||playlist.find(l=>l.url===current)
 
     // Если текущий урл не найден в плейлисте, то ищем по урлу из плеера
     if(!find) find = playlist.find(l=>l.url == data.url)

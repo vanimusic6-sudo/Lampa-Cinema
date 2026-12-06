@@ -29,12 +29,16 @@ function create(text){
         <canvas class="player-video__noise-canvas" width="320" height="180"></canvas>
         <div class="player-video__noise-box">
             <div class="player-video__noise-icon"><svg><use xlink:href="#sprite-movie"></use></svg></div>
-            <div class="player-video__noise-text">${text}</div>
+            <div class="player-video__noise-text"></div>
         </div>
     </div>`)
 
+    // Network error strings must never become HTML or expose signed stream URLs.
+    noise.html.find('.player-video__noise-text').text(window.CinemaNative?'Не удалось загрузить видеопоток':String(text||''))
     Video.render().append(noise.html)
     Video.render().toggleClass('player-video--error', true)
+
+    if(window.CinemaNative)return
 
     noise.class = new TVNoise(noise.html.find('canvas')[0], {
         width: 320,
@@ -55,7 +59,7 @@ function create(text){
 
 function destroy(){
     if(noise){
-        noise.class.destroy()
+        if(noise.class)noise.class.destroy()
         noise.html.remove()
         noise = null
     }

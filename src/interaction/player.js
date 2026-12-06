@@ -229,10 +229,13 @@ function init(){
 
     /** Событие на переключение серии */
     Playlist.listener.follow('select',(e)=>{
-        if(!e.item||!is_opened)return
+        if(!e.item||!is_opened||wait_for_loading_url)return
         let type = typeof e.item.url
         const epoch=cinemaEpoch,owner=cinemaOwner
+        let settled=false, timer
         let call = ()=>{
+            if(settled)return
+            settled=true;clearTimeout(timer)
             if(window.CinemaNative&&(!is_opened||!cinemaGuard(epoch,owner)))return
             if(window.CinemaNative&&typeof e.item.url!=='string'){wait_for_loading_url=false;return}
             let params = Video.saveParams()
@@ -264,7 +267,9 @@ function init(){
 
             wait_for_loading_url = true
 
-            try{e.item.url(call)}catch(e){wait_for_loading_url=false;if(window.CinemaNative)Noty.show('Не удалось открыть серию')}
+            const fail=()=>{if(settled)return;settled=true;clearTimeout(timer);if(is_opened&&cinemaGuard(epoch,owner)){wait_for_loading_url=false;if(window.CinemaNative)Noty.show('Не удалось открыть серию. Попробуйте ещё раз.')}}
+            if(window.CinemaNative)timer=setTimeout(fail,20000)
+            try{e.item.url(call)}catch(e){fail()}
         } 
     })
 

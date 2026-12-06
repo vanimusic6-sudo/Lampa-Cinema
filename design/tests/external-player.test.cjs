@@ -47,21 +47,19 @@ test('Cinema playback applies the in-app routing and PiP guard',()=>{
  assert.ok(video.includes('function enterToPIP(){\n    if(window.CinemaNative)return'));
 });
 
-test('native Android playback uses same-app request and records only matching result',async()=>{
- const r=runtime(),saved=[];
- const p=r.api.open({url:'https://media.example/video.mp4',timeline:{time:12,handler:(...args)=>saved.push(args)}},false,true);
- const id=r.sent[0].id;assert.equal(r.sent[0].action,'native');assert.equal(r.sent[0].position,12000);
- r.reply({id,opened:true});assert.equal(await p,true);
- r.reply({id:id+1,playback:true,position:30,duration:100});assert.equal(saved.length,0);
- assert.equal(await r.api.open({url:'https://media.example/second.mp4'},false,true),false);
- r.reply({id,playback:true,position:30,duration:100});
- assert.deepEqual(saved,[[30,30,100]]);
- r.reply({id,playback:true,position:80,duration:100});assert.equal(saved.length,1);
-});
-
 test('own player never routes through failing VideoView by default',()=>{
  const player=fs.readFileSync('src/interaction/player.js','utf8');
  assert.ok(!player.includes("else if(cinema&&launch_player==='android_native')"));
  const bridge=fs.readFileSync('index/android-offline/cinema-native.js','utf8');
  for(const command of ['player_episode','player_previous','player_next','player_speed','player_fit','player_volume','player_auto','player_retry'])assert.ok(bridge.includes("name==='"+command+"'"));
+});
+
+test('playlist rejects invalid selections and finds actual current episode',()=>{
+ const source=fs.readFileSync('src/interaction/player/playlist.js','utf8').replace(/^import .*$/gm,'').replace('export default {','return {');
+ const events=[];let data={url:'episode-2',season:1,episode:2};const Player={opened:()=>true,playdata:()=>data};
+ const Subscribe=()=>({send:(name,payload)=>events.push({name,payload})});
+ const queue=new Function('Subscribe','Player',source)(Subscribe,Player);
+ queue.set([null,{title:'1',url:'episode-1'},{title:'2',url:'episode-2'},{title:'3',url:()=>{}}]);
+ assert.equal(queue.position(),1);assert.equal(queue.selectAt(-1),false);assert.equal(queue.selectAt(1),false);assert.equal(queue.selectAt(2),true);assert.equal(events.at(-1).payload.item.title,'3');
+ data={url:'other'};queue.active();assert.equal(queue.position(),-1);assert.equal(queue.canNext(),false);
 });

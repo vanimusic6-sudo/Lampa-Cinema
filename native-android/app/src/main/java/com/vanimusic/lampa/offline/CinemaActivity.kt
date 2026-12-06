@@ -389,5 +389,11 @@ class CinemaActivity : MainActivity() {
         }
     }
 
+    override fun onPause(){
+        if(trustedOrigin()&&screen.route=="player"){
+            web?.evaluateJavascript("(function(){try{var p=window.Lampa;if(p&&p.Player.opened()){p.PlayerVideo.pause();}}catch(e){}})()",null)
+        }
+        super.onPause()
+    }
     override fun onDestroy() { generation++; dispatch.clear(); web = null; Artwork.proxy=null; super.onDestroy() }
 }

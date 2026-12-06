@@ -150,7 +150,6 @@ internal fun clockTime(value:Double):String {
         val gutter=if(wide)32.dp else if(narrow)10.dp else 16.dp
         val buttonSize=if(wide&&!compact)56.dp else 44.dp
         val episodeButtons=s.extraActions.size>1&&maxWidth>=(if(wide&&!compact)440.dp else 340.dp)
-        val ready=s.notice.isBlank()&&!s.loading
         val transport:@Composable ()->Unit={
                     Row(Modifier,verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(if(wide&&!compact)18.dp else 6.dp)){
                         if(episodeButtons)PlayerIcon("previous","Предыдущая серия",buttonSize,{cmd(if(offline)"offline_previous" else "player_previous","");touch()},enabled=s.offlinePrevious)
@@ -184,7 +183,6 @@ internal fun clockTime(value:Double):String {
                         Glyph("download",Color(0xff87d2a7),Modifier.size(13.dp));Text("Загружено на устройство",fontSize=11.sp,color=Color(0xffb8dec6))
                     }
                 }
-                if(s.extraActions.size>1)PlayerIcon("menu","Очередь",buttonSize,{panel="queue";touch()})
                 PlayerIcon("settings","Настройки",buttonSize,{panel="settings";touch()})
             }
         }
@@ -209,7 +207,10 @@ internal fun clockTime(value:Double):String {
         }
     }
     if(panel.isNotEmpty())CinemaSheet(dismiss={panel=""}){
-            LazyColumn(Modifier.fillMaxWidth().heightIn(max=440.dp).padding(14.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
+            val queueIndex=s.extraActions.indexOfFirst{it.selected}.coerceAtLeast(0)
+            val menuState=rememberLazyListState(initialFirstVisibleItemIndex=if(panel=="queue")queueIndex else 0)
+            LaunchedEffect(panel){menuState.scrollToItem(if(panel=="queue")queueIndex else 0)}
+            LazyColumn(Modifier.fillMaxWidth().heightIn(max=440.dp).padding(14.dp),state=menuState,verticalArrangement=Arrangement.spacedBy(4.dp)){
                 item{Row(Modifier.fillMaxWidth().padding(10.dp),verticalAlignment=Alignment.CenterVertically){Text(when(panel){"queue"->"Очередь";"speed"->"Скорость видео";"fit"->"Размер изображения";"volume"->"Громкость";else->"Воспроизведение"},Modifier.weight(1f),fontSize=21.sp,fontWeight=FontWeight.SemiBold);TextButton(onClick={panel=if(panel in setOf("speed","fit","volume"))"settings" else ""}){Text(if(panel in setOf("speed","fit","volume"))"Назад" else "Готово",color=Accent)}}}
                 when(panel){
                     "queue"->items(s.extraActions,key={it.id}){row->PlayerMenuRow(row.title,if(row.selected)"Сейчас воспроизводится" else row.value,"play",row.selected){panel="";if(!row.selected){if(offline)act(row.id,false) else cmd("player_episode",row.id)};touch()}}
