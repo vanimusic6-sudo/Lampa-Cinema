@@ -8,10 +8,11 @@ internal fun detailActions(s:Screen,reactions:Boolean):DetailActions {
     val primary=card.firstOrNull{it.kind=="online"}?:card.firstOrNull{it.kind=="play"}
     val download=card.firstOrNull{it.kind=="download"}
     val rest=all.filter{it.id!=primary?.id&&it.id!=download?.id&&it.kind !in setOf("comment","comment_add","comments")}
-    val quick=listOf("bookmark","reaction","subscribe").mapNotNull{k->rest.firstOrNull{it.kind==k&&card.any{c->c.id==it.id}}}
+    val quick=listOf("bookmark","reaction","subscribe","trailer").mapNotNull{k->rest.firstOrNull{it.kind==k&&card.any{c->c.id==it.id}}}
     return DetailActions(primary,download,quick,rest.filter{a->quick.none{it.id==a.id}})
 }
-private val advancedSettings=setOf("light_version","menu_always","background","background_type","black_style","glass_style","glass_opacity","mask","scroll_type","player_scale_method","player_hls_method","subtitles_ass_mode","subtitles_ass_fonts","subtitles_ass_readable","infuse_launch_mode","player_external_fullscreen","player_torrent_gst_warning")
+internal val visualSettingKeys=setOf("interface_size","animation","advanced_animation","card_interfice_type","card_interfice_poster","card_interfice_cover","card_interfice_reactions","background","background_type","black_style","glass_style","glass_opacity","mask","menu_always","light_version")
+private val advancedSettings=setOf("scroll_type","player_scale_method","player_hls_method","subtitles_ass_mode","subtitles_ass_fonts","subtitles_ass_readable","infuse_launch_mode","player_external_fullscreen","player_torrent_gst_warning")
 internal data class SettingSection(val title:String,val entries:List<Action>)
 internal fun settingSections(actions:List<Action>,advanced:Boolean):List<SettingSection>{
     val result=mutableListOf<SettingSection>()
@@ -60,3 +61,6 @@ internal fun detailSynopsis(tagline:String,description:String):Pair<String,Strin
     val desc=description.trim();val slogan=tagline.trim()
     return slogan.takeUnless{it.isBlank()||it.equals(desc,true)}.orEmpty() to desc
 }
+
+internal val collectionLinks=listOf(Triple("favorite","Закладки","bookmark"),Triple("history","История","history"),Triple("subscribes","Подписки","subscribe"),Triple("mytorrents","Торренты","download"),Triple("menu","Все разделы","menu"))
+internal fun posterMetadata(value:String):String=Regex("^(\\d{4})(?:-\\d{2}-\\d{2})?$").matchEntire(value.trim())?.groupValues?.get(1)?:value.trim().take(80)

@@ -129,8 +129,8 @@ import javax.net.ssl.HttpsURLConnection
     BoxWithConstraints(Modifier.fillMaxSize()){
     val showPoster=prefs.poster&&s.poster.isNotBlank()
     val showBackdrop=prefs.cover&&s.backdrop.isNotBlank()
-    val portraitArt=!wide&&showPoster&&!showBackdrop
-    val artHeight=if(wide)CinemaLayout.detailArtHeight(maxWidth.value,maxHeight.value,wide,portraitArt).dp else minOf(430.dp,(maxHeight*.56f).coerceAtLeast(180.dp),(maxWidth*1.12f).coerceAtLeast(180.dp))
+    val portraitArt=!wide&&showPoster&&(!showBackdrop||prefs.cardStyle=="old")
+    val artHeight=if(wide||prefs.cardStyle=="old")CinemaLayout.detailArtHeight(maxWidth.value,maxHeight.value,wide,portraitArt).dp else minOf(430.dp,(maxHeight*.56f).coerceAtLeast(180.dp),(maxWidth*1.12f).coerceAtLeast(180.dp))
     val statusHeight=if(tv)0.dp else WindowInsets.safeDrawing.asPaddingValues().calculateTopPadding()
     val heroHeight=if(showPoster||showBackdrop)artHeight+statusHeight else 0.dp
     val titleInHero=wide&&heroHeight>=320.dp
@@ -194,7 +194,7 @@ import javax.net.ssl.HttpsURLConnection
                         FocusTile(Modifier.weight(1f).heightIn(min=64.dp).semantics{contentDescription=a.title},shape=RoundedCornerShape(CinemaGeometry.control),color=if(a.selected)Accent.copy(alpha=.16f) else Panel,onClick={act(a.id,false)},onLong={act(a.id,true)}){
                             Column(Modifier.fillMaxWidth().padding(horizontal=3.dp,vertical=4.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(4.dp)){
                                 ActionGlyph(a,if(a.selected)Accent else Ivory,Modifier.size(23.dp))
-                                Text(when(a.kind){"bookmark"->"Список";"reaction"->"Оценка";"subscribe"->"Следить";"trailer"->"Трейлер";else->a.title},fontSize=12.sp,color=Ivory,maxLines=1,overflow=TextOverflow.Ellipsis)
+                                Text(when(a.kind){"bookmark"->"Список";"reaction"->"Оценка";"subscribe"->"Следить";"trailer"->"Трейлер";else->a.title},fontSize=if(quick.size>=4)10.sp else 12.sp,color=Ivory,maxLines=1,overflow=TextOverflow.Ellipsis)
                             }
                         }
                     }

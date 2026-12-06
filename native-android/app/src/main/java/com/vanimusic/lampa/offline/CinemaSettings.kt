@@ -214,7 +214,8 @@ internal fun optionSubtitle(a:Action):String{
     val groups=remember(s.actions){s.actions.filter{it.kind!="heading"}.distinctBy{it.id}.groupBy{optionGroup(it,false)}.toSortedMap()}
     val gutter=if(wide)40.dp else 18.dp
     val advanced=remember(s.actions){settingSections(s.actions,true)}
-    val simple=remember(s.actions){settingSections(s.actions,false)}
+    val visual=remember(s.actions){s.actions.filter{it.settingKey in visualSettingKeys}.distinctBy{it.id}}
+    val simple=remember(s.actions){settingSections(s.actions.filterNot{it.settingKey in visualSettingKeys},false)}
     var expanded by rememberSaveable(s.scope){mutableStateOf(true)}
     LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(horizontal=gutter,vertical=6.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
         if(s.settingsRoot){
@@ -232,6 +233,11 @@ internal fun optionSubtitle(a:Action):String{
             }
         }else{
             if(s.route=="settings"){
+                if(visual.isNotEmpty()){
+                    item(key="appearance-preview"){AppearancePreview(s.ui)}
+                    item(key="appearance-heading"){SettingHeading("Оформление")}
+                    items(visual,key={it.id}){item->OptionRow(item,act,false);HorizontalDivider(Modifier.padding(start=16.dp),color=Hairline.copy(alpha=.30f))}
+                }
                 simple.forEachIndexed{index,section->
                     if(section.title.isNotBlank())item(key="basic-heading-$index"){SettingHeading(section.title)}
                     items(section.entries,key={it.id}){item->OptionRow(item,act,false);HorizontalDivider(Modifier.padding(start=16.dp),color=Hairline.copy(alpha=.30f))}
@@ -275,4 +281,22 @@ internal fun optionSubtitle(a:Action):String{
     }
 }
 
+@Composable private fun AppearancePreview(prefs:UiPrefs){
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(prefs.canvasColor()).border(1.dp,Hairline,RoundedCornerShape(24.dp)).padding(16.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
+        Text("Предпросмотр оформления",color=Ivory,fontSize=16.sp,fontWeight=FontWeight.SemiBold)
+        Box(Modifier.fillMaxWidth().height(114.dp).clip(RoundedCornerShape(18.dp)).background(Brush.verticalGradient(if(prefs.background&&!prefs.black&&!prefs.light)listOf(Accent.copy(alpha=.27f),Panel,Ink) else listOf(prefs.canvasColor(),prefs.canvasColor())))){
+            Row(Modifier.fillMaxSize().padding(12.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
+                if(prefs.poster)Box(Modifier.width(56.dp).fillMaxHeight().clip(RoundedCornerShape(12.dp)).background(Raised),contentAlignment=Alignment.Center){Glyph("movie",Accent,Modifier.size(26.dp))}
+                Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(6.dp)){
+                    Box(Modifier.fillMaxWidth(.85f).height(12.dp).background(Ivory.copy(alpha=.8f),RoundedCornerShape(5.dp)))
+                    Box(Modifier.fillMaxWidth(.55f).height(7.dp).background(Quiet.copy(alpha=.48f),RoundedCornerShape(5.dp)))
+                    Box(Modifier.width(90.dp).height(26.dp).background(Accent,RoundedCornerShape(9.dp)),contentAlignment=Alignment.Center){Glyph("play",Ink,Modifier.size(16.dp))}
+                }
+            }
+        }
+        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Panel.copy(alpha=prefs.surfaceOpacity())).border(1.dp,Hairline,RoundedCornerShape(18.dp)).padding(6.dp),horizontalArrangement=Arrangement.SpaceEvenly,verticalAlignment=Alignment.CenterVertically){
+            listOf("home","search","bookmark","plugin","settings").forEachIndexed{index,glyph->Box(Modifier.size(36.dp).background(if(index==0)Accent.copy(alpha=.16f) else Color.Transparent,RoundedCornerShape(12.dp)),contentAlignment=Alignment.Center){Glyph(glyph,if(index==0)Accent else Quiet,Modifier.size(20.dp))}}
+        }
+    }
+}
 @Composable private fun SettingHeading(title:String){Text(title,Modifier.padding(top=24.dp,bottom=8.dp,start=12.dp),color=Accent,fontSize=12.sp,fontWeight=FontWeight.SemiBold)}

@@ -120,7 +120,7 @@ internal val mobileNavigation=listOf("home" to "Главная","search" to "П�
         horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(4.dp)){
         LampMark(Modifier.size(48.dp))
         Spacer(Modifier.height(16.dp))
-        mobileNavigation.forEach{(id,title)->NavItem(id,title,navSelected(s,id),Modifier.fillMaxWidth()){name,value->cmd(if(name=="settings"&&s.route=="settings")"back" else name,value)}}
+        (mobileNavigation+("menu" to "Разделы")).forEach{(id,title)->NavItem(id,title,navSelected(s,id),Modifier.fillMaxWidth()){name,value->cmd(if(name=="settings"&&s.route=="settings")"back" else name,value)}}
     }
 }
 
@@ -128,16 +128,27 @@ private fun navSelected(s:Screen,id:String)=when(s.route){"home"->id=="home";"ca
 private fun navGlyph(id:String)=when(id){"collection"->"bookmark";"plugins"->"plugin";else->id}
 @Composable internal fun BottomNavigation(s:Screen,controls:List<Pair<String,String>>,cmd:(String,String)->Unit){
     val prefs=LocalUiPrefs.current
+    val motion=prefs.animation&&!prefs.light
     val surface=if(prefs.black)Color.Black else Color(0xff241f1c)
     val shape=RoundedCornerShape(28.dp)
-    Surface(Modifier.fillMaxWidth().padding(horizontal=16.dp,vertical=10.dp),shape=shape,color=surface.copy(alpha=if(prefs.glass)prefs.surfaceOpacity().coerceAtLeast(.82f) else 1f),border=androidx.compose.foundation.BorderStroke(1.dp,Ivory.copy(alpha=.10f)),shadowElevation=8.dp){
-        Row(Modifier.fillMaxWidth().padding(horizontal=6.dp,vertical=6.dp),horizontalArrangement=Arrangement.spacedBy(2.dp),verticalAlignment=Alignment.CenterVertically){
-            controls.forEach{(id,title)->
-                val selected=navSelected(s,id)
-                FocusTile(Modifier.weight(1f).height(54.dp).semantics{contentDescription=title;this.selected=selected},shape=RoundedCornerShape(20.dp),color=if(selected)Accent.copy(alpha=.17f) else Color.Transparent,onClick={if(!selected||id=="settings"||(id=="home"&&s.route!="home"))cmd(if(id=="settings"&&s.route=="settings")"back" else id,"")}){
-                    Column(Modifier.fillMaxWidth().padding(horizontal=1.dp,vertical=3.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(3.dp)){
-                        Glyph(navGlyph(id),if(selected)Accent else Quiet,Modifier.size(22.dp))
-                        Text(title,fontSize=10.sp,color=if(selected)Ivory else Quiet,fontWeight=if(selected)FontWeight.SemiBold else FontWeight.Medium,maxLines=1,overflow=TextOverflow.Ellipsis,lineHeight=12.sp)
+    val selectedIndex=controls.indexOfFirst{navSelected(s,it.first)}
+    val position by animateFloatAsState(selectedIndex.coerceAtLeast(0).toFloat(),spring(dampingRatio=.88f,stiffness=Spring.StiffnessMedium),label="navigationCapsule")
+    Surface(Modifier.fillMaxWidth().padding(horizontal=16.dp,vertical=10.dp),shape=shape,color=surface.copy(alpha=prefs.surfaceOpacity()),border=androidx.compose.foundation.BorderStroke(1.dp,Ivory.copy(alpha=.10f)),shadowElevation=if(prefs.light)0.dp else 5.dp){
+        BoxWithConstraints(Modifier.fillMaxWidth().padding(6.dp)){
+            if(controls.isNotEmpty()){
+                val cell=(maxWidth-(2.dp*(controls.size-1)))/controls.size
+                val x=if(motion)position.coerceIn(0f,(controls.size-1).toFloat()) else selectedIndex.coerceAtLeast(0).toFloat()
+                if(selectedIndex>=0)Box(Modifier.offset(x=(cell+2.dp)*x).width(cell).height(54.dp).background(Accent.copy(alpha=.17f),RoundedCornerShape(20.dp)))
+                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(2.dp),verticalAlignment=Alignment.CenterVertically){
+                    controls.forEach{(id,title)->
+                        val selected=navSelected(s,id)
+                        val tint by animateColorAsState(if(selected)Accent else Quiet,tween(if(motion)160 else 0),label="navTint")
+                        FocusTile(Modifier.weight(1f).height(54.dp).semantics{contentDescription=title;this.selected=selected},shape=RoundedCornerShape(20.dp),color=Color.Transparent,onClick={if(!selected||id=="settings"||(id=="home"&&s.route!="home"))cmd(if(id=="settings"&&s.route=="settings")"back" else id,"")}){
+                            Column(Modifier.fillMaxWidth().padding(horizontal=1.dp,vertical=3.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(3.dp)){
+                                Glyph(navGlyph(id),tint,Modifier.size(22.dp))
+                                Text(title,fontSize=10.sp,color=if(selected)Ivory else Quiet,fontWeight=if(selected)FontWeight.SemiBold else FontWeight.Medium,maxLines=1,overflow=TextOverflow.Ellipsis,lineHeight=12.sp)
+                            }
+                        }
                     }
                 }
             }

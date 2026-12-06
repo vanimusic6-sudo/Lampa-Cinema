@@ -537,6 +537,7 @@ function snapshotCore(){
   {
    result.route=a.component==='main'?'home':'catalog';
    result.destination=['favorite','bookmarks','watch_history','subscribes','mytorrents'].includes(a.component)?'collection':'home';
+   if(result.destination==='collection')result.collectionSection=a.component==='watch_history'||a.component==='favorite'&&String(a.type||a.url||'').includes('history')?'history':a.component==='subscribes'?'subscribes':a.component==='mytorrents'?'mytorrents':'favorite';
    var comp=paging(c), page=comp&&comp.cinemaPage();result.canLoadMore=!!(page&&page.more)&&result.rows.length<400;result.loading=!!(page&&page.loading);result.pageError=!!(page&&page.error);result.pageRevision=page&&page.revision||0;
    result.offline=navigator.onLine===false;result.notice=result.rows.length?'':(result.offline?'Нет подключения к интернету':label(root,'.empty__title,.empty__text',300)||'Пока нет материалов');
    // Existing V2 web featured card may duplicate the same original catalogue item.
@@ -563,7 +564,7 @@ function snapshot(){
  var root=result.surface||null;
  var film=onlineFilm(activeContext||state());if(result.route==='detail'&&film){result.onlineMode='film';result.loading=true;result.position=Number.isFinite(film.progress)?Math.max(0,Math.min(100,film.progress)):0;}
  // Read the actual Lampa settings, never mirror preference writes in native state.
- try{var field=function(n){return Lampa.Storage.field(n);};var enabled=function(n){return String(field(n))==='true';};var size=String(field('interface_size'));result.ui={animation:enabled('animation'),advanced:enabled('advanced_animation'),size:['small','normal','bigger'].includes(size)?size:'normal',poster:enabled('card_interfice_poster'),cover:enabled('card_interfice_cover'),reactions:enabled('card_interfice_reactions'),background:enabled('background'),backgroundType:String(field('background_type')),black:enabled('black_style'),glass:enabled('glass_style'),glassOpacity:String(field('glass_opacity')),mask:enabled('mask'),menuAlways:enabled('menu_always'),light:enabled('light_version')};}catch(e){}
+ try{var field=function(n){return Lampa.Storage.field(n);};var enabled=function(n){return String(field(n))==='true';};var size=String(field('interface_size'));result.ui={animation:enabled('animation'),advanced:enabled('advanced_animation'),size:['small','normal','bigger'].includes(size)?size:'normal',poster:enabled('card_interfice_poster'),cover:enabled('card_interfice_cover'),reactions:enabled('card_interfice_reactions'),background:enabled('background'),backgroundType:String(field('background_type')),black:enabled('black_style'),glass:enabled('glass_style'),glassOpacity:String(field('glass_opacity')),mask:enabled('mask'),menuAlways:enabled('menu_always'),light:enabled('light_version'),cardStyle:String(field('card_interfice_type'))};}catch(e){}
  delete result.surface;
  // The app has one native shell. Only a concrete active HTML subtree may be displayed.
  if((result.route==='surface'||result.route==='offline_player')&&!root)result.route='pending';
@@ -680,8 +681,9 @@ function command(name,value){
  if(name==='refresh'){if(c.a&&c.a.activity&&typeof c.a.activity.refresh==='function'){c.a.activity.refresh();return true;}return false;}
  if(name==='menu'){Lampa.Menu.toggle();return true;}
  if(name==='collection'||name==='genre'){
-  var target=name==='collection'?'favorite':value;
-  if(!['favorite','movie','tv','cartoon','anime','catalog','relise'].includes(target))return false;
+  var target=name==='collection'?(value||'favorite'):value;
+  var allowed=name==='collection'?['favorite','history','subscribes','mytorrents']:['movie','tv','cartoon','anime','catalog','relise'];
+  if(!allowed.includes(target))return false;
   var entry=q(node(Lampa.Menu.render()),'.menu__item[data-action="'+target+'"]');
   if(!entry||!entry.isConnected)return false;
   Lampa.Utils.trigger(entry,'hover:enter');return true;

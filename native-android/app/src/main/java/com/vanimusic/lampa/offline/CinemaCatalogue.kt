@@ -117,6 +117,7 @@ import javax.net.ssl.HttpsURLConnection
     val nearEnd by remember(isGrid,gridState,listState){derivedStateOf{if(isGrid){val l=gridState.layoutInfo;l.totalItemsCount>0&&(l.visibleItemsInfo.maxOfOrNull{it.index}?:-1)>=l.totalItemsCount-12}else{val l=listState.layoutInfo;l.totalItemsCount>0&&(l.visibleItemsInfo.maxOfOrNull{it.index}?:-1)>=l.totalItemsCount-4}}}
     val interactive=LocalCinemaInteractive.current
     val home=s.route=="home"
+    val collection=s.destination=="collection"
     val prefs=LocalUiPrefs.current
     val heroes=remember(s.rows,home){if(home)homeHeroFilms(s.rows) else emptyList()}
     val headerItems=homeHeaderCount(home,!home&&s.actions.isNotEmpty()&&s.rows.isNotEmpty())
@@ -134,12 +135,14 @@ import javax.net.ssl.HttpsURLConnection
     if(isGrid){
         val rail=s.rows.first()
         LazyVerticalGrid(columns=if(wide)GridCells.Adaptive(154.dp) else GridCells.Fixed(3),state=gridState,modifier=Modifier.fillMaxSize(),contentPadding=PaddingValues(start=if(wide)26.dp else 16.dp,end=if(wide)26.dp else 16.dp,top=topInset+12.dp,bottom=bottomInset),horizontalArrangement=Arrangement.spacedBy(8.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
+            if(collection)item(key="collection-links",span={GridItemSpan(maxLineSpan)}){CollectionLinks(s.collectionSection,wide,navigate,false)}
             if(s.actions.isNotEmpty())item(span={GridItemSpan(maxLineSpan)}){ActionStrip(s.actions,act,wide,innerPadding=false)}
             items(rail.cards,key={"film:"+it.id}){FilmTile(it,wide,act,Modifier.fillMaxWidth())}
             items(rail.actions,key={"action:"+it.id}){a->FocusTile(Modifier.fillMaxWidth().heightIn(min=90.dp),onClick={act(a.id,false)}){Text(a.title,Modifier.padding(12.dp),maxLines=3,overflow=TextOverflow.Ellipsis)}}
             if(s.loading||s.pageError)item(span={GridItemSpan(maxLineSpan)}){PageStatus(s,nextPage)}
         }
     } else LazyColumn(Modifier.fillMaxSize(),state=listState,contentPadding=PaddingValues(top=topInset,bottom=bottomInset),verticalArrangement=Arrangement.spacedBy(CinemaGeometry.sectionGap)){
+        if(collection)item(key="collection-links"){CollectionLinks(s.collectionSection,wide,navigate,true)}
         if(!home&&s.actions.isNotEmpty()&&s.rows.isNotEmpty())item(key="filters"){ActionStrip(s.actions,act,wide)}
         // The first lazy item must exist before catalogue data arrives. Inserting a new
         // item above the genre strip would retain its scroll anchor and hide the hero.
@@ -202,6 +205,16 @@ import javax.net.ssl.HttpsURLConnection
     }
 }
 
+@Composable private fun CollectionLinks(selected:String,wide:Boolean,navigate:(String,String)->Unit,padded:Boolean){
+    LazyRow(contentPadding=PaddingValues(horizontal=if(!padded)0.dp else if(wide)40.dp else 18.dp),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+        items(collectionLinks,key={it.first}){(id,title,glyph)->
+            val active=id==selected
+            FocusTile(Modifier.heightIn(min=44.dp),shape=RoundedCornerShape(14.dp),color=if(active)Accent.copy(alpha=.17f) else Panel,onClick={navigate(if(id=="menu")"menu" else "collection",if(id=="menu")"" else id)}){
+                Row(Modifier.padding(horizontal=12.dp,vertical=10.dp),horizontalArrangement=Arrangement.spacedBy(7.dp),verticalAlignment=Alignment.CenterVertically){Glyph(glyph,if(active)Accent else Quiet,Modifier.size(19.dp));Text(title,color=if(active)Accent else Ivory,fontSize=13.sp,fontWeight=FontWeight.Medium)}
+            }
+        }
+    }
+}
 @Composable private fun HomeGenreStrip(wide:Boolean,navigate:(String,String)->Unit){
     val entries=listOf("Все" to "", "Фильмы" to "movie","Сериалы" to "tv","Мультфильмы" to "cartoon","Аниме" to "anime","Новинки" to "relise","Жанры" to "catalog")
     LazyRow(contentPadding=PaddingValues(horizontal=if(wide)40.dp else 18.dp),horizontalArrangement=Arrangement.spacedBy(8.dp)){
@@ -232,7 +245,9 @@ import javax.net.ssl.HttpsURLConnection
         val height=if(wide)(maxWidth*.48f).coerceIn(300.dp,440.dp) else (maxWidth*1.25f).coerceIn(360.dp,490.dp)
         val pad=if(wide)40.dp else 18.dp
         Box(Modifier.fillMaxWidth().height(height)){
-            Art(f.backdrop.ifBlank{f.poster},Modifier.matchParentSize()){
+            val prefs=LocalUiPrefs.current
+            val heroArt=if(prefs.cover)f.backdrop.ifBlank{if(prefs.poster)f.poster else ""} else if(prefs.poster)f.poster else ""
+            Art(heroArt,Modifier.matchParentSize()){
                 Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Raised,Panel,Ink))),contentAlignment=Alignment.Center){LampMark(Modifier.size(64.dp),light=.40f)}
             }
             Box(Modifier.matchParentSize().background(Brush.verticalGradient(0f to Ink.copy(alpha=.35f),.45f to Ink.copy(alpha=.15f),.72f to Ink.copy(alpha=.72f),1f to Ink)))
@@ -300,8 +315,9 @@ import javax.net.ssl.HttpsURLConnection
                 }
             }
             if(f.shape!="logo")Column(Modifier.padding(horizontal=2.dp)){
-                Text(f.title,fontSize=12.sp,fontWeight=FontWeight.Medium,maxLines=if(posterOnly)1 else 2,overflow=TextOverflow.Ellipsis,lineHeight=16.sp)
-                if(!posterOnly&&f.meta.isNotBlank())Text(f.meta,fontSize=11.sp,color=Quiet,maxLines=1,overflow=TextOverflow.Ellipsis,lineHeight=15.sp)
+                Text(f.title,fontSize=13.sp,fontWeight=FontWeight.Medium,maxLines=2,overflow=TextOverflow.Ellipsis,lineHeight=17.sp)
+                val meta=if(posterOnly)posterMetadata(f.meta) else f.meta
+                if(meta.isNotBlank())Text(meta,fontSize=11.sp,color=Quiet,maxLines=1,overflow=TextOverflow.Ellipsis,lineHeight=15.sp)
             }
         }
     }
