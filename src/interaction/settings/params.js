@@ -21,10 +21,15 @@ function init(){
     if(OfflinePlayer.available()){
         const players = {
             'inner': '#{settings_param_player_inner}',
-            'android': 'Android'
+            'android_external': 'Внешний Android-плеер'
+        }
+        // Existing ambiguous Android selections migrate to playback inside Cinema.
+        // Trailers keep their independent, explicitly selected external mode.
+        for(const name of ['player','player_torrent']){
+            if(Storage.get(name,'inner')==='android')Storage.set(name,'inner')
         }
         select('player', players, 'inner')
-        select('player_launch_trailers', {...players,youtube:'YouTube'}, 'inner')
+        select('player_launch_trailers', {inner:players.inner,android:'Внешний Android-плеер',youtube:'YouTube'}, 'inner')
         select('player_torrent', players, 'inner')
     }
 

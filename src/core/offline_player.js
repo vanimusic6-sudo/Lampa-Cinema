@@ -68,4 +68,10 @@ function reset(){
     if(!port||pending)return false
     try{port.postMessage(JSON.stringify({id:++nextId,expires:Date.now()+1500,action:'reset'}));return true}catch(e){return false}
 }
-export default {available, open, reset}
+// The old Android value was ambiguous in Cinema: it launched another application's Activity.
+// External playback now requires a separately named, explicit selection.
+function cinemaPlaybackMode(requested, stored){
+    const mode=requested||stored
+    return mode==='android_external'?'android_external':'inner'
+}
+export default {available, open, reset, cinemaPlaybackMode}

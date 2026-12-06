@@ -531,6 +531,11 @@ function create(){
         if(Platform.is('apple') && Storage.field('player') !== 'ios') videobox.attr('playsinline','true')
 
         video = videobox[0]
+        if(window.CinemaNative){
+            video.setAttribute('playsinline','')
+            video.setAttribute('disablepictureinpicture','')
+            if('disablePictureInPicture' in video)video.disablePictureInPicture=true
+        }
 
         if(typeof video.canPlayType !== 'function') video.canPlayType = ()=>{}
 
@@ -838,6 +843,7 @@ function to(seconds){
  * Включить режим PIP
  */
 function enterToPIP(){
+    if(window.CinemaNative)return
     if (!document.pictureInPictureElement && document.pictureInPictureEnabled && video.requestPictureInPicture) {
         video.requestPictureInPicture()
     }
@@ -848,7 +854,7 @@ function enterToPIP(){
  */
 function exitFromPIP(){
     if (document.pictureInPictureElement) {
-        document.exitPictureInPicture()
+        try{const result=document.exitPictureInPicture();if(result&&result.catch)result.catch(()=>{})}catch(e){}
     }
 }
 

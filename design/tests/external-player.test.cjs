@@ -26,3 +26,22 @@ test('external player timeout and invalid URLs settle safely',async()=>{
  const r=runtime();assert.equal(await r.api.open(null),false);assert.equal(await r.api.open({url:'file:///secret'}),false);
  const p=r.api.open({url:'https://media.example/video.mp4'});[...r.timers.values()][0].fn();assert.equal(await p,false);assert.equal(r.api.reset(),true);
 });
+
+test('Cinema keeps ordinary playback inside the app; external Android is opt-in',()=>{
+ const mode=runtime().api.cinemaPlaybackMode;
+ assert.equal(mode(undefined,'android'),'inner');
+ assert.equal(mode('android','inner'),'inner');
+ assert.equal(mode(undefined,'inner'),'inner');
+ assert.equal(mode(undefined,'android_external'),'android_external');
+ assert.equal(mode('android_external','inner'),'android_external');
+ assert.equal(mode('inner','android_external'),'inner');
+ assert.equal(mode('lampa','android_external'),'inner');
+});
+test('Cinema playback applies the in-app routing and PiP guard',()=>{
+ const player=fs.readFileSync('src/interaction/player.js','utf8');
+ const video=fs.readFileSync('src/interaction/player/video.js','utf8');
+ assert.ok(player.includes('OfflinePlayer.cinemaPlaybackMode(launch_player,Storage.field(player_need))'));
+ assert.ok(player.includes("cinema ? launch_player==='android_external'"));
+ assert.ok(video.includes("video.setAttribute('disablepictureinpicture','')"));
+ assert.ok(video.includes('function enterToPIP(){\n    if(window.CinemaNative)return'));
+});

@@ -230,7 +230,7 @@ function init(){
         let call = ()=>{
             if(window.CinemaNative&&(!is_opened||!cinemaGuard(epoch,owner)))return
             let params = Video.saveParams()
-            let keepPip = document.pictureInPictureElement === Video.video() && typeof e.item.url == 'string' && !Video.verifyTube(e.item.url)
+            let keepPip = !window.CinemaNative && document.pictureInPictureElement === Video.video() && typeof e.item.url == 'string' && !Video.verifyTube(e.item.url)
 
             // Нужно текущий плейлист сохранить, чтобы после destroy в плеере остался правильный плейлист
             let playlist = Playlist.get()
@@ -641,11 +641,13 @@ function start(data, need, inner, valid=()=>true){
     }
 
     if(data.launch_player) launch_player = data.launch_player
+    const cinema = !!window.CinemaNative && OfflinePlayer.available() && need!=='iptv'
+    if(cinema)launch_player=OfflinePlayer.cinemaPlaybackMode(launch_player,Storage.field(player_need))
 
     if(launch_player == 'lampa' || launch_player == 'inner' || Video.verifyTube(data.url)) launchInner()
     else if(need!=='iptv' && OfflinePlayer.available() &&
-            (launch_player == 'android' || Storage.field(player_need) == 'android')){
-        if(launch_player == 'android') launch_player = ''
+            (cinema ? launch_player==='android_external' : (launch_player == 'android' || Storage.field(player_need) == 'android'))){
+        if(launch_player == 'android'||launch_player==='android_external') launch_player = ''
 
         Preroll.show(data, ()=>{
             if(!valid())return
