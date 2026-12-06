@@ -213,7 +213,7 @@ internal fun optionSubtitle(a:Action):String{
 @Composable internal fun OptionsPage(s:Screen,wide:Boolean,act:(String,Boolean)->Unit,cmd:(String,String)->Unit){
     val groups=remember(s.actions){s.actions.filter{it.kind!="heading"}.distinctBy{it.id}.groupBy{optionGroup(it,false)}.toSortedMap()}
     val gutter=if(wide)40.dp else 18.dp
-    val advanced=remember(s.actions){settingSections(s.actions,true)}
+    val advanced=remember(s.actions){settingSections(s.actions.filterNot{it.settingKey in visualSettingKeys},true)}
     val visual=remember(s.actions){s.actions.filter{it.settingKey in visualSettingKeys}.distinctBy{it.id}}
     val simple=remember(s.actions){settingSections(s.actions.filterNot{it.settingKey in visualSettingKeys},false)}
     var expanded by rememberSaveable(s.scope){mutableStateOf(true)}

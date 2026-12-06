@@ -124,7 +124,8 @@ internal val mobileNavigation=listOf("home" to "Главная","search" to "П�
     }
 }
 
-private fun navSelected(s:Screen,id:String)=when(s.route){"home"->id=="home";"catalog"->id==s.destination.ifBlank{"home"};"search"->id=="search";"extensions"->id=="plugins";"settings"->id=="settings";else->false}
+internal val LocalCinemaNavPosition=staticCompositionLocalOf{0f}
+internal fun navSelected(s:Screen,id:String)=when(s.route){"home"->id=="home";"catalog"->id==s.destination.ifBlank{"home"};"search"->id=="search";"extensions"->id=="plugins";"settings"->id=="settings";else->false}
 private fun navGlyph(id:String)=when(id){"collection"->"bookmark";"plugins"->"plugin";else->id}
 @Composable internal fun BottomNavigation(s:Screen,controls:List<Pair<String,String>>,cmd:(String,String)->Unit){
     val prefs=LocalUiPrefs.current
@@ -132,7 +133,7 @@ private fun navGlyph(id:String)=when(id){"collection"->"bookmark";"plugins"->"pl
     val surface=if(prefs.black)Color.Black else Color(0xff241f1c)
     val shape=RoundedCornerShape(28.dp)
     val selectedIndex=controls.indexOfFirst{navSelected(s,it.first)}
-    val position by animateFloatAsState(selectedIndex.coerceAtLeast(0).toFloat(),spring(dampingRatio=.88f,stiffness=Spring.StiffnessMedium),label="navigationCapsule")
+    val position=LocalCinemaNavPosition.current
     Surface(Modifier.fillMaxWidth().padding(horizontal=16.dp,vertical=10.dp),shape=shape,color=surface.copy(alpha=prefs.surfaceOpacity()),border=androidx.compose.foundation.BorderStroke(1.dp,Ivory.copy(alpha=.10f)),shadowElevation=if(prefs.light)0.dp else 5.dp){
         BoxWithConstraints(Modifier.fillMaxWidth().padding(6.dp)){
             if(controls.isNotEmpty()){

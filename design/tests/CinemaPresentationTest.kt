@@ -11,7 +11,7 @@ fun main(){
     check(detailActions(s,false).quick==listOf(bookmark))
     check(detailActions(Screen(headerActions=listOf(header)),true).primary==null)
     val rows=listOf(a("h","heading"),a("1","switch","background"),a("2","switch","unknown"),a("h2","heading"),a("3","select","player_hls_method"))
-    check(settingSections(rows.filterNot{it.settingKey in visualSettingKeys},false).flatMap{it.entries}.map{it.id}==listOf("2"))
+    check(settingSections(rows,false).flatMap{it.entries}.map{it.id}==listOf("2"))
     check(settingSections(rows,true).map{it.title}==listOf("h2"))
     check(settingSections(rows+rows,false).size==1)
     check(normalizedQuery("  test  ")=="test")

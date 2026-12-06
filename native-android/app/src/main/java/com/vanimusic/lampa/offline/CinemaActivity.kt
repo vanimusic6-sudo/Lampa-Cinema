@@ -186,6 +186,10 @@ class CinemaActivity : MainActivity() {
                 val covered = !local && !player && !offlinePlayer
                 val drawerOpen = screen.route=="menu"
                 val contentScreen = if(drawerOpen)lastCatalogue ?: screen else screen
+                var navTarget by remember{mutableFloatStateOf(0f)}
+                val navIndex=mobileNavigation.indexOfFirst{navSelected(contentScreen,it.first)}
+                LaunchedEffect(navIndex){if(navIndex>=0)navTarget=navIndex.toFloat()}
+                val navPosition by animateFloatAsState(navTarget,if(screen.ui.animation&&!screen.ui.light)spring(dampingRatio=.88f,stiffness=Spring.StiffnessMedium) else tween(0),label="persistentNavCapsule")
                 // Only film detail draws artwork behind the status bar. Other routes keep their existing safe area.
                 val edgeDetail=!starting&&!isTv&&screen.route=="detail"
                 val immersive=player||offlinePlayer
@@ -229,7 +233,7 @@ class CinemaActivity : MainActivity() {
                                 screen.route=="input" -> NativeInput(screen,::command)
                                 screen.route=="error" -> RecoveryPage(screen,::command)
                                 else -> if(contentScreen.route!="menu"){
-                                    CompositionLocalProvider(LocalCinemaInteractive provides !drawerOpen){
+                                    CompositionLocalProvider(LocalCinemaInteractive provides !drawerOpen,LocalCinemaNavPosition provides navPosition){
                                         screenStates.SaveableStateProvider(contentScreen.route+":"+contentScreen.scope){
                                             ScreenEntrance(contentScreen.route,contentScreen.scope){CinemaScreen(contentScreen, ::activate, ::command)}
                                         }

@@ -21,7 +21,7 @@ internal fun settingSections(actions:List<Action>,advanced:Boolean):List<Setting
     fun flush(){if(rows.isNotEmpty())result.add(SettingSection(heading,rows.toList()));rows=mutableListOf()}
     for(a in actions.distinctBy{it.id}){
         if(a.kind=="heading"){flush();heading=a.title}
-        else if((a.settingKey in advancedSettings)==advanced)rows.add(a)
+        else if(a.settingKey !in visualSettingKeys&&(a.settingKey in advancedSettings)==advanced)rows.add(a)
     }
     flush()
     return result
