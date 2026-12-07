@@ -109,7 +109,7 @@ class SkazPairing(private val store: SkazDeviceStore) {
                 val initial = json(SkazPairingPolicy.START_URL.toHttpUrl().newBuilder()
                     .addQueryParameter("unic", uid).addQueryParameter("name", "Lampa Cinema")
                     .addQueryParameter("r", System.currentTimeMillis().toString()).build())
-                if (!initial.optBoolean("ok")) {
+                if (!SkazPairingPolicy.startAccepted(initial.opt("ok"))) {
                     onState(SkazPairingState.Error(when(initial.optString("error")) {
                         "too_often" -> "Слишком много попыток. Попробуйте позже."
                         "bad_unic" -> "Не удалось определить устройство."

@@ -11,41 +11,76 @@ import com.example.model.PlaybackProgress
 import com.example.model.RailStyle
 import com.example.model.Season
 import com.example.model.StreamSource
+import android.content.Context
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import org.json.JSONArray
 import org.json.JSONObject
 
-class CatalogRepository {
-
-    private var cachedLiveItems: List<MediaItem> = emptyList()
-
-    // Only actual remote metadata; never attach a demo video to a real film.
-    suspend fun loadCatalog(preferredTmdbMirror: String, preferredImageMirror: String): List<MediaItem> {
-        val endpoints = listOf(preferredTmdbMirror, "https://tmdb.cub.red").distinct().filter { it in approvedMirrors }
-        for (host in endpoints) {
-            val response = LampaNetworkClient.fetchText("${host.trimEnd('/')}/3/trending/all/week?language=ru-RU", timeoutMs = 6500L).getOrNull() ?: continue
-            val items = parseTmdbTrending(response.body, preferredImageMirror)
-            if (items.isNotEmpty()) { cachedLiveItems = items; return items }
+class CatalogRepository(context: Context?=null) {
+    private val cache=context?.applicationContext?.getSharedPreferences("cinema_catalog_v2",Context.MODE_PRIVATE)
+    private var cachedLiveItems:List<MediaItem> = emptyList()
+    private val cub="https://tmdb.cub.red"
+    private val direct="https://api.themoviedb.org"
+    private fun encode(value:String)=java.net.URLEncoder.encode(value,"UTF-8")
+    private data class Feed(val path:String,val type:String?=null)
+    private val feeds=listOf(Feed("?sort=now_playing&email="),Feed("?sort=latest&email="),Feed("top/hundred/movie?email=","movie"),Feed("top/hundred/tv?email=","tv"))
+    private fun metadataUrls(path:String,key:String):List<String>{
+        val urls=mutableListOf("$cub/3/$path"+(if(path.contains('?'))"&email=" else "?email="))
+        if(key.isNotBlank())urls.add("$direct/3/$path"+(if(path.contains('?'))"&" else "?")+"api_key="+encode(key))
+        return urls
+    }
+    suspend fun loadCatalog(preferredTmdbMirror:String,preferredImageMirror:String,apiKey:String="",onPartial:(List<MediaItem>)->Unit={}):List<MediaItem> = coroutineScope {
+        fun saved(feed:Feed)=parseTmdbTrending(cache?.getString(feed.path,"").orEmpty(),preferredImageMirror,feed.type)
+        val old=feeds.flatMap(::saved).distinctBy{it.id}
+        if(old.isNotEmpty())onPartial(old)
+        val requests=feeds.map{feed->async {
+            val response=LampaNetworkClient.fetchText("$cub/"+feed.path,timeoutMs=8500L).getOrNull()
+            val parsed=response?.let{parseTmdbTrending(it.body,preferredImageMirror,feed.type)}.orEmpty()
+            currentCoroutineContext().ensureActive()
+            if(response!=null&&parsed.isNotEmpty())cache?.edit()?.putString(feed.path,response.body)?.apply()
+            parsed.ifEmpty{saved(feed)}
+        }}
+        val tmdb=if(apiKey.isNotBlank())async{
+            listOf("movie","tv").map{type->async{
+                LampaNetworkClient.fetchText("$direct/3/trending/$type/week?language=ru-RU&api_key="+encode(apiKey),timeoutMs=8500L).getOrNull()?.let{parseTmdbTrending(it.body,preferredImageMirror,type)}.orEmpty()
+            }}.awaitAll().flatten()
+        }else null
+        val pending=requests.toMutableList()
+        val live=linkedMapOf<String,MediaItem>()
+        while(pending.isNotEmpty()){
+            val completed=kotlinx.coroutines.selects.select<Pair<kotlinx.coroutines.Deferred<List<MediaItem>>,List<MediaItem>>> {
+                pending.forEach { task -> task.onAwait { task to it } }
+            }
+            pending.remove(completed.first)
+            completed.second.forEach{live.putIfAbsent(it.id,it)}
+            if(live.isNotEmpty())onPartial((live.values+old).distinctBy{it.id})
         }
-        return cachedLiveItems
+        tmdb?.await()?.forEach{live.putIfAbsent(it.id,it)}
+        val result=live.values.toList().ifEmpty{old.ifEmpty{cachedLiveItems}}
+        if(result.isNotEmpty())cachedLiveItems=result
+        result
+    }
+    suspend fun search(query:String,mirror:String,imageMirror:String,apiKey:String=""):List<MediaItem> = coroutineScope {
+        if(query.trim().length<2)return@coroutineScope emptyList()
+        val q=encode(query.trim().take(150))
+        val jobs=listOf("movie","tv","anime").map{kind->async{
+            LampaNetworkClient.fetchText("$cub/search/$kind?query=$q&email=",timeoutMs=6500L).getOrNull()?.let{parseTmdbTrending(it.body,imageMirror,if(kind=="anime")"tv" else kind)}.orEmpty()
+        }}
+        val tmdb=if(apiKey.isNotBlank())async{
+            LampaNetworkClient.fetchText("$direct/3/search/multi?language=ru-RU&include_adult=false&query=$q&api_key="+encode(apiKey),timeoutMs=6500L).getOrNull()?.let{parseTmdbTrending(it.body,imageMirror)}.orEmpty()
+        }else null
+        (jobs.awaitAll().flatten()+tmdb?.await().orEmpty()).distinctBy{it.id}
     }
 
-    private val approvedMirrors = setOf("https://apitmdb.cub.red", "https://tmdb.cub.red")
-
-    suspend fun search(query: String, mirror: String, imageMirror: String): List<MediaItem> {
-        if (query.trim().length < 2) return emptyList()
-        val encoded = java.net.URLEncoder.encode(query.trim().take(150), "UTF-8")
-        for (host in listOf(mirror, "https://tmdb.cub.red").distinct().filter { it in approvedMirrors }) {
-            val response = LampaNetworkClient.fetchText("$host/3/search/multi?language=ru-RU&query=$encoded&include_adult=false", timeoutMs=6500L).getOrNull() ?: continue
-            return parseTmdbTrending(response.body, imageMirror)
-        }
-        return emptyList()
-    }
-
-    suspend fun details(item: MediaItem, mirror: String, imageMirror: String): MediaItem {
+    suspend fun details(item: MediaItem, mirror: String, imageMirror: String, apiKey:String=""): MediaItem {
         val id = item.id.substringAfterLast('_').toIntOrNull()?.takeIf { it > 0 } ?: return item
         val type = if (item.mediaType == MediaType.MOVIE) "movie" else "tv"
-        for (host in listOf(mirror, "https://tmdb.cub.red").distinct().filter { it in approvedMirrors }) {
-            val response = LampaNetworkClient.fetchText("$host/3/$type/$id?language=ru-RU&append_to_response=videos", timeoutMs=6500L).getOrNull() ?: continue
+        for (url in metadataUrls("$type/$id?language=ru-RU&append_to_response=videos",apiKey)) {
+            val response = LampaNetworkClient.fetchText(url, timeoutMs=6500L).getOrNull() ?: continue
             val obj = runCatching { JSONObject(response.body) }.getOrNull() ?: continue
             if (obj.optInt("id") != id) continue
             val genres = obj.optJSONArray("genres")?.let { array -> (0 until array.length()).mapNotNull { array.optJSONObject(it)?.optString("name")?.takeIf(String::isNotBlank) } }.orEmpty()
@@ -56,16 +91,16 @@ class CatalogRepository {
                 val number = season.optInt("season_number", -1).takeIf { it >= 0 } ?: return@mapNotNull null
                 Season(number, season.optString("name").ifBlank { "Сезон $number" }, emptyList())
             }.distinctBy { it.seasonNumber }.sortedBy { it.seasonNumber } }.orEmpty() else emptyList()
-            return item.copy(tagline = obj.optString("tagline").takeUnless { it == "null" }.orEmpty(), overview = obj.optString("overview").ifBlank { item.overview }, runtimeMinutes = obj.optInt("runtime", 0).coerceAtLeast(0), genres = genres.ifEmpty { item.genres }, seasons = seasons, trailerUrl = trailer?.let { "https://www.youtube.com/watch?v=" + it.optString("key") }.orEmpty())
+            return item.copy(tagline = obj.optString("tagline").takeUnless { it == "null" }.orEmpty(), overview = obj.optString("overview").ifBlank { item.overview }, runtimeMinutes = obj.optInt("runtime", 0).coerceAtLeast(0), genres = genres.ifEmpty { item.genres }, seasons = seasons.ifEmpty{item.seasons}, trailerUrl = trailer?.let { "https://www.youtube.com/watch?v=" + it.optString("key") }.orEmpty())
         }
         return item
     }
 
-    suspend fun season(item: MediaItem, number: Int, mirror: String, imageMirror: String): List<Episode> {
+    suspend fun season(item: MediaItem, number: Int, mirror: String, imageMirror: String, apiKey:String=""): List<Episode> {
         if (item.mediaType == MediaType.MOVIE || number < 0 || item.seasons.none { it.seasonNumber == number }) return emptyList()
         val id = item.id.substringAfterLast('_').toIntOrNull()?.takeIf { it > 0 } ?: return emptyList()
-        for (host in listOf(mirror, "https://tmdb.cub.red").distinct().filter { it in approvedMirrors }) {
-            val response = LampaNetworkClient.fetchText("$host/3/tv/$id/season/$number?language=ru-RU", timeoutMs = 6500L).getOrNull() ?: continue
+        for (url in metadataUrls("tv/$id/season/$number?language=ru-RU",apiKey)) {
+            val response = LampaNetworkClient.fetchText(url, timeoutMs=6500L).getOrNull() ?: continue
             val obj = runCatching { JSONObject(response.body) }.getOrNull() ?: continue
             if (obj.optInt("season_number", -1) != number) continue
             val array = obj.optJSONArray("episodes") ?: continue
@@ -90,7 +125,7 @@ class CatalogRepository {
             catalogById[prog.mediaId]
         }
 
-        val topTen = filtered
+        val topTen = filtered.filter{it.rating>0}
             .sortedByDescending { it.rating }
             .take(10)
             .mapIndexed { idx, item -> item.copy(isTopTenRank = idx + 1) }
@@ -117,8 +152,8 @@ class CatalogRepository {
                 add(
                     ContentRail(
                         id = "top_ten",
-                        title = "Популярное",
-                        subtitle = "По оценкам TMDB",
+                        title = "Высокие оценки",
+                        subtitle = "По рейтингу каталога",
                         style = RailStyle.TOP_TEN,
                         items = topTen
                     )
@@ -172,22 +207,22 @@ class CatalogRepository {
         }
     }
 
-    private fun parseTmdbTrending(rawJson: String, imageMirror: String): List<MediaItem> {
+    internal fun parseTmdbTrending(rawJson: String, imageMirror: String,typeHint:String?=null): List<MediaItem> {
         return runCatching {
             val root = JSONObject(rawJson)
             val results = root.optJSONArray("results") ?: JSONArray()
             buildList {
-                for (i in 0 until minOf(results.length(), 18)) {
+                for (i in 0 until minOf(results.length(), 50)) {
                     val obj = results.optJSONObject(i) ?: continue
                     val id = obj.optInt("id", 0)
                     if (id <= 0) continue
-                    val mediaTypeStr = obj.optString("media_type")
+                    val mediaTypeStr = obj.clean("media_type").ifBlank{typeHint ?: if(obj.clean("first_air_date").isNotBlank() || obj.clean("original_name").isNotBlank()) "tv" else "movie"}
                     if (mediaTypeStr !in setOf("movie", "tv") || obj.optBoolean("adult")) continue
-                    val title = obj.optString("title").ifBlank { obj.optString("name") }.trim()
+                    val title = obj.clean("title").ifBlank { obj.clean("name") }.trim()
                     if (title.isBlank()) continue
-                    val original = obj.optString("original_title").ifBlank { obj.optString("original_name") }
+                    val original = obj.clean("original_title").ifBlank { obj.clean("original_name") }
                     val overview = obj.optString("overview")
-                    val date = obj.optString("release_date").ifBlank { obj.optString("first_air_date") }
+                    val date = obj.clean("release_date").ifBlank { obj.clean("first_air_date") }
                     val year = date.take(4).toIntOrNull() ?: 0
                     val vote = obj.optDouble("vote_average", 0.0).takeIf { it.isFinite() && it in 0.0..10.0 } ?: 0.0
                     val posterPath = obj.optString("poster_path").takeUnless { it == "null" }.orEmpty()
@@ -203,7 +238,7 @@ class CatalogRepository {
                             overview = overview,
                             year = year,
                             rating = vote,
-                            kpRating = 0.0,
+                            kpRating = obj.optDouble("kp_rating",0.0).takeIf{it.isFinite()&&it in 0.0..10.0}?:0.0,
                             runtimeMinutes = 0,
                             ageRating = "",
                             qualityBadge = "",
@@ -211,13 +246,16 @@ class CatalogRepository {
                             genres = genreNames(obj.optJSONArray("genre_ids")),
                             posterUrl = metadataArt(posterPath, imageMirror),
                             backdropUrl = metadataArt(backdropPath.ifBlank { posterPath }, imageMirror),
-                            accentColorHex = 0xFFE7B98E
+                            accentColorHex = 0xFFE7B98E,
+                            seasons = if(isTv) obj.optJSONArray("seasons")?.let { a -> (0 until minOf(a.length(),60)).mapNotNull { index -> val row=a.optJSONObject(index); val number=row?.optInt("season_number",-1)?:a.optInt(index,-1); if(number<0)null else Season(number,row?.clean("name")?.ifBlank{"Сезон $number"}?:"Сезон $number",emptyList()) }.distinctBy{it.seasonNumber}.sortedBy{it.seasonNumber} }.orEmpty() else emptyList()
                         )
                     )
                 }
             }
         }.getOrDefault(emptyList())
     }
+
+    private fun JSONObject.clean(key:String):String=optString(key).takeUnless{it=="null"}.orEmpty()
 
     private fun metadataArt(path: String, mirror: String): String {
         if (!path.matches(Regex("/[A-Za-z0-9_-]+\\.(jpg|jpeg|png|webp)", RegexOption.IGNORE_CASE))) return ""

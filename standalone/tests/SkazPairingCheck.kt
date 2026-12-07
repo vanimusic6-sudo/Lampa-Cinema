@@ -22,5 +22,11 @@ fun main() {
     check(P.poll("no_sub")==P.Poll.NO_SUB)
     check(P.poll("pending")==P.Poll.WAIT)
     check(P.POLL_MS==3000L)
-    println("22 Skaz pairing policy checks passed")
+    check(P.startAccepted(1))
+    check(P.startAccepted(true))
+    check(P.startAccepted("1"))
+    check(!P.startAccepted(0))
+    check(!P.startAccepted(false))
+    check(!P.startAccepted(null))
+    println("28 Skaz pairing policy checks passed")
 }

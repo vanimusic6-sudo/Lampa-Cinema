@@ -17,6 +17,7 @@ object SkazPairingPolicy {
             (host in setOf("skaz.tv", "skaz.team", "skaztv.online") ||
                 host == "t.me" && uri.path == "/skaztv_bot")
     }.getOrDefault(false)
+    fun startAccepted(value:Any?):Boolean = value == true || value == 1 || value == 1L || value == "1" || value == "true"
     fun validToken(s: String) = s.length in 1..2048 && s.none { it.isWhitespace() || it.isISOControl() }
     fun validCode(s: String) = s.matches(Regex("[A-Za-z0-9 -]{1,32}"))
     fun validEmail(s: String) = s.length in 3..254 && s.count { it == '@' } == 1 && s.substringBefore('@').isNotBlank() && s.substringAfter('@').isNotBlank() && s.none { it.isWhitespace() || it.isISOControl() }

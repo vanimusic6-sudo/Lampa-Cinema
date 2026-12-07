@@ -59,7 +59,7 @@ class CinemaViewModel(application: Application) : AndroidViewModel(application) 
 
     private val db = CinemaDatabase.getInstance(application)
     private val prefsRepo = UserPreferencesRepository(application)
-    private val catalogRepo = CatalogRepository()
+    private val catalogRepo = CatalogRepository(application)
 
 
     val playerController = CinemaPlayerController(application) { mediaId, posMs, durMs, season, ep ->
@@ -151,7 +151,7 @@ class CinemaViewModel(application: Application) : AndroidViewModel(application) 
         MainCinemaUiState(
             isLoading = loading,
             selectedGenre = genre,
-            heroItems = filtered.take(5).ifEmpty { catalog.take(5) },
+            heroItems = filtered.take(5),
             rails = rails,
             allCatalog = (catalog + searchResults).distinctBy { it.id },
             bookmarkedIds = bookmarks,
@@ -171,9 +171,9 @@ class CinemaViewModel(application: Application) : AndroidViewModel(application) 
             _isLoading.value = true
             try {
                 val prefs = prefsRepo.preferencesFlow.first()
-                val items = catalogRepo.loadCatalog(prefs.preferredTmdbMirror, prefs.preferredImageMirror)
+                val items = catalogRepo.loadCatalog(prefs.preferredTmdbMirror, prefs.preferredImageMirror) { partial -> _catalog.value=partial }
                 kotlinx.coroutines.currentCoroutineContext().ensureActive()
-                if (items.isNotEmpty()) _catalog.value = items
+                if (items.isNotEmpty()) { _catalog.value = items; _statusMessage.value=null }
                 else _statusMessage.value = "Каталог недоступен. Проверьте подключение."
             } finally { _isLoading.value = false }
         }
