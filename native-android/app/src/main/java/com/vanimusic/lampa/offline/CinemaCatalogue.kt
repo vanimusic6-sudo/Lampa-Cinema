@@ -132,7 +132,29 @@ import javax.net.ssl.HttpsURLConnection
     LaunchedEffect(interactive,home,nearEnd,s.pageRevision,s.canLoadMore,s.loading,s.pageError){
         if(interactive&&!home&&!collection&&nearEnd&&s.canLoadMore&&!s.loading&&!s.pageError)nextPage()
     }
-    if(collection){
+    if(home){
+        com.example.ui.screens.HomeScreen(
+            state=listState,
+            heroContent={
+                if(!prefs.light){
+                    if(heroes.isNotEmpty())GeminiHero(heroes,act,navigate)
+                    else if(!s.offline&&(s.loading||s.canLoadMore||!s.ready))HeroPlaceholder(wide)
+                }
+            },
+            genreContent={GeminiGenreStrip(navigate)},
+            railsContent={
+                items(s.rows,key={it.id}){rail->GeminiRail(rail,wide,act,navigate)}
+                if(s.loading||s.pageError)item(key="home-more"){PageStatus(s,nextPage)}
+                if(s.rows.isEmpty()&&!s.loading)item(key="home-empty"){
+                    Column(Modifier.fillMaxWidth().padding(24.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(12.dp)){
+                        Text(s.notice.ifBlank{"Каталог недоступен"},color=Quiet)
+                        if(s.offline)CinemaButton("Открыть разделы","menu",onClick=openMenu)
+                        else CinemaButton("Обновить","sync",onClick=reload)
+                    }
+                }
+            }
+        )
+    } else if(collection){
         // Preserve engine collection actions and scroll demand in the original
         // Gemini collection shell. Use one lazy list, not a nested vertical list.
         com.example.ui.screens.CollectionScreen(
