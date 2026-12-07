@@ -72,7 +72,7 @@ class UserPreferencesRepository(private val context: Context) {
         )
     }
 
-    suspend fun setTmdbApiKey(key:String) { context.cinemaDataStore.edit { it[Keys.TMDB_KEY]=key.trim().take(128) } }
+    suspend fun setTmdbApiKey(key:String) { context.cinemaDataStore.edit { it[Keys.TMDB_KEY]=key.trim().removePrefix("Bearer ").trim().take(2048) } }
     suspend fun setHeroEnabled(enabled:Boolean) { context.cinemaDataStore.edit { it[Keys.HERO_ENABLED]=enabled } }
     suspend fun setTvDisplayMode(mode: TvDisplayMode) {
         context.cinemaDataStore.edit { it[Keys.TV_DISPLAY_MODE] = mode.name }
