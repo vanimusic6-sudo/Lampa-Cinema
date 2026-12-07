@@ -1,0 +1,130 @@
+name: Standalone Gemini DEV
+on:
+  push:
+    branches: [standalone/gemini]
+    paths: ['Lampa-Cinema-Standalone-Skaz-source.zip', 'standalone/**']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: standalone-gemini
+  cancel-in-progress: false
+jobs:
+  import:
+    if: github.ref == 'refs/heads/standalone/gemini'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    outputs:
+      source_commit: ${{ steps.import.outputs.source_commit }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: standalone/gemini
+      - name: Import the exact reviewed Gemini project
+        id: import
+        shell: bash
+        run: |
+          set -euo pipefail
+          archive=Lampa-Cinema-Standalone-Skaz-source.zip
+          if [[ -f "$archive" ]]; then
+            echo '80de32207b3f4bb1a9c07488ee132a53a5fbc25fd4501a26a0c7be427a73f3c1  Lampa-Cinema-Standalone-Skaz-source.zip' | sha256sum -c -
+            test ! -e standalone
+            python3 - "$archive" <<'PY'
+          import pathlib, stat, sys, zipfile
+          root=pathlib.Path("standalone")
+          with zipfile.ZipFile(sys.argv[1]) as z:
+              members=z.infolist()
+              if len(members)>2000 or sum(i.file_size for i in members)>100_000_000:
+                  raise SystemExit("Archive exceeds limits")
+              seen=set()
+              for i in members:
+                  p=pathlib.PurePosixPath(i.filename)
+                  if p.is_absolute() or not p.parts or ".." in p.parts or "\\" in i.filename or ".git" in p.parts or stat.S_ISLNK(i.external_attr>>16) or p in seen:
+                      raise SystemExit("Unsafe archive entry")
+                  seen.add(p)
+              z.extractall(root)
+          for p in ("gradlew","gradle/wrapper/gradle-wrapper.jar","app/build.gradle.kts","app/src/main/java/com/example/data/SkazPairing.kt","app/src/main/java/com/example/ui/screens/ServicesScreen.kt"):
+              if not (root/p).is_file():
+                  raise SystemExit("Missing source: "+p)
+          PY
+            git config user.name 'github-actions[bot]'
+            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+            git add -f standalone
+            git rm "$archive"
+            git commit -m 'Import reviewed Gemini Standalone with native Skaz pairing'
+            git push origin HEAD:refs/heads/standalone/gemini
+          fi
+          test -s standalone/app/src/main/java/com/example/data/SkazPairing.kt
+          test -s standalone/app/build.gradle.kts
+          echo "source_commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+  build:
+    needs: import
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.import.outputs.source_commit }}
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Install required Android SDK
+        run: sdkmanager 'platforms;android-36.1' 'build-tools;36.0.0'
+      - name: Compile and test the native project
+        working-directory: standalone
+        run: |
+          set -euo pipefail
+          if command -v kotlinc >/dev/null 2>&1; then
+            bash tests/check-native.sh
+            bash tests/check-pairing.sh
+          fi
+          bash gradlew :app:testDebugUnitTest :app:assembleDebug --no-daemon
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Standalone-unsigned-stage
+          path: standalone/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 1
+  sign:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: Standalone-unsigned-stage
+          path: incoming
+      - name: Sign with the permanent DEV certificate
+        shell: bash
+        env:
+          LAMPA_KEYSTORE_BASE64: ${{ secrets.LAMPA_KEYSTORE_BASE64 }}
+          LAMPA_ANDROID_SIGNING_PASSWORD: ${{ secrets.LAMPA_ANDROID_SIGNING_PASSWORD }}
+        run: |
+          set -euo pipefail
+          : "${LAMPA_KEYSTORE_BASE64:?Missing permanent keystore}"
+          : "${LAMPA_ANDROID_SIGNING_PASSWORD:?Missing signing password}"
+          umask 077
+          key="$(mktemp "$RUNNER_TEMP/standalone.XXXXXX.p12")"
+          trap 'rm -f "$key"' EXIT
+          printf '%s' "$LAMPA_KEYSTORE_BASE64" | base64 --decode > "$key"
+          unset LAMPA_KEYSTORE_BASE64
+          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          if [[ ! -x "$sdk/build-tools/36.0.0/apksigner" ]]; then
+            sdkmanager 'build-tools;36.0.0'
+          fi
+          signer="$sdk/build-tools/36.0.0/apksigner"
+          mkdir -p out
+          "$signer" sign --ks "$key" --ks-type PKCS12 --ks-key-alias androiddebugkey --ks-pass env:LAMPA_ANDROID_SIGNING_PASSWORD --key-pass env:LAMPA_ANDROID_SIGNING_PASSWORD --out out/Lampa-Cinema-Standalone-DEV.apk incoming/app-debug.apk
+          report="$("$signer" verify --verbose --print-certs out/Lampa-Cinema-Standalone-DEV.apk)"
+          printf '%s\n' "$report"
+          test "$(printf '%s\n' "$report" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p')" = '6682816221abc795f4d07decf01afa6036ef5574d7229a667e33e7ae1be54bec'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Lampa-Cinema-Standalone-DEV
+          path: out/Lampa-Cinema-Standalone-DEV.apk
+          if-no-files-found: error

@@ -1,0 +1,3 @@
+# Gemini Standalone
+
+Upload the reviewed `Lampa-Cinema-Standalone-Skaz-source.zip` (SHA-256 `80de32207b3f4bb1a9c07488ee132a53a5fbc25fd4501a26a0c7be427a73f3c1`) to the root of this branch through GitHub's Upload files screen. The workflow validates and imports the archive, commits its source under `standalone/`, compiles and tests the actual project, and signs the separate application with the permanent DEV certificate. No old Lampa code is used by the standalone build. The original `refactor/three-pass` branch is unchanged. The workflow does not run on other branches. This is a development snapshot, not a production release.
