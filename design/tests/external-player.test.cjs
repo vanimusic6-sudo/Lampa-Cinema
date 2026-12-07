@@ -80,7 +80,9 @@ test('Gemini navigation port uses real menu actions and preserves existing sourc
  const host=fs.readFileSync(root+'CinemaActivity.kt','utf8');
  assert.ok(bridge.includes("name==='collection'||name==='genre'"));
  assert.ok(bridge.includes("Lampa.Utils.trigger(pluginEntry,'hover:enter')"));
- assert.ok(nav.includes('"collection" to "Моё","plugins" to "Плагины"'));
+ assert.ok(nav.includes('"collection" to "Моё","settings" to "Настройки"'));
+ assert.ok(!nav.includes('"plugins" to "Плагины"'));
+ assert.ok(bridge.includes("name==='plugins'&&window.capsule_builtin_only===true"));
  assert.ok(host.includes('"collection","plugins","genre"'));
  assert.ok(!bridge.includes('commondatastorage.googleapis.com/gtv-videos-bucket/sample/'));
 });
