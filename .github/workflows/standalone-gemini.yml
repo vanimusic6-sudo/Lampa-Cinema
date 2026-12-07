@@ -100,7 +100,24 @@ jobs:
             bash tests/check-native.sh
             bash tests/check-pairing.sh
           fi
-          bash gradlew :app:testDebugUnitTest :app:assembleDebug --no-daemon
+          # Retry only transient Maven Central dependency throttling.
+          # Compiler errors and failed tests remain fatal.
+          log="$(mktemp)"
+          trap 'rm -f "$log"' EXIT
+          for attempt in 1 2 3; do
+            if bash gradlew :app:testDebugUnitTest :app:assembleDebug --no-daemon 2>&1 | tee "$log"; then
+              exit 0
+            fi
+            if [[ "$attempt" == 3 ]] || ! grep -Fq 'repo.maven.apache.org/maven2/' "$log" || ! grep -Fq 'Received status code 429' "$log"; then
+              exit 1
+            fi
+            if grep -Eq '^e: |^.* > .* FAILED[[:space:]]*$|There were failing tests' "$log"; then
+              exit 1
+            fi
+            echo "Maven Central rate limit; retry $attempt/2"
+            sleep "$((attempt * 20))"
+          done
+          exit 1
       - uses: actions/upload-artifact@v4
         with:
           name: Standalone-unsigned-stage
