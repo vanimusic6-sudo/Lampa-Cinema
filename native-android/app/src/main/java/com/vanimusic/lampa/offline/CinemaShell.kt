@@ -141,19 +141,21 @@ import javax.net.ssl.HttpsURLConnection
             }
         }
         Row(Modifier.fillMaxSize()){
-            if(layout.wide&&(navigation||(s.ui.menuAlways&&tv&&s.route in setOf("settings","extensions","choice"))))NavigationRailContent(s,layout,cmd)
+            if(layout.wide&&(navigation||(s.ui.menuAlways&&tv&&s.route in setOf("settings","extensions","choice")))){
+                com.example.ui.components.CinemaSideNavRail(s.geminiTab(),{geminiNavigate(it,cmd)})
+            }
             Box(Modifier.weight(1f).fillMaxHeight()){
                 Column(Modifier.fillMaxSize()){
                     if(s.route !in setOf("detail","pending","online"))Header(s,layout.wide,cmd,act)
                     Box(Modifier.weight(1f).fillMaxWidth()){
                         CinemaPageContent(s,layout,interactive,act,cmd,overlay)
                     }
-                    if(!overlay&&!layout.wide&&navigation)BottomNavigation(s,mobileNavigation,cmd)
+                    if(!overlay&&!layout.wide&&navigation)com.example.ui.components.FloatingGlassBottomBar(s.geminiTab(),{geminiNavigate(it,cmd)})
                 }
                 if(overlay){
                     Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth()){
                         Box(Modifier.matchParentSize().background(Brush.verticalGradient(listOf(Color.Transparent,s.ui.canvasColor().copy(alpha=.42f),s.ui.canvasColor().copy(alpha=.85f)))))
-                        BottomNavigation(s,mobileNavigation,cmd)
+                        com.example.ui.components.FloatingGlassBottomBar(s.geminiTab(),{geminiNavigate(it,cmd)})
                     }
                 }
             }
