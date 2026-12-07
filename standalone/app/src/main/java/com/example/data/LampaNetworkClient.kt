@@ -36,7 +36,8 @@ object LampaNetworkClient {
     suspend fun fetchText(
         url: String,
         timeoutMs: Long = 8000L,
-        allowLanHttp: Boolean = false
+        allowLanHttp: Boolean = false,
+        tmdbBearer: String? = null
     ): Result<NetworkFetchResult> {
         if (!CinemaHostPolicy.isValidPluginOrStreamUrl(url, allowLanHttp = allowLanHttp)) {
             return Result.failure(SecurityException("Заблокирован небезопасный URL"))
@@ -51,6 +52,13 @@ object LampaNetworkClient {
             Request.Builder().url(url)
                 .header("User-Agent", "LampaCinema/2.0 (Android; TV-Mobile)")
                 .header("Accept", "application/json, text/javascript, application/javascript, */*;q=0.8")
+                .apply {
+                    if (tmdbBearer != null) {
+                        val target = java.net.URI(url)
+                        require(target.scheme == "https" && target.host == "api.themoviedb.org" && target.port in setOf(-1,443))
+                        header("Authorization", "Bearer $tmdbBearer")
+                    }
+                }
                 .build()
         } catch (_: IllegalArgumentException) {
             return Result.failure(IOException("Недопустимый сетевой адрес"))
