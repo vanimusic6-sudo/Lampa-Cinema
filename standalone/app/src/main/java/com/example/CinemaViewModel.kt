@@ -44,6 +44,8 @@ import kotlinx.coroutines.withContext
 
 data class MainCinemaUiState(
     val isLoading: Boolean = true,
+    val isLoadingDiscovery: Boolean = false,
+    val discoveryExhausted: Boolean = false,
     val selectedGenre: GenreFilter = GenreFilter.ALL,
     val heroItems: List<MediaItem> = emptyList(),
     val rails: List<ContentRail> = emptyList(),
@@ -127,6 +129,11 @@ class CinemaViewModel(application: Application) : AndroidViewModel(application) 
     private var seasonJob: kotlinx.coroutines.Job? = null
     private var catalogueJob: kotlinx.coroutines.Job? = null
     private var pageJob:kotlinx.coroutines.Job?=null
+    private var discoveryJob: kotlinx.coroutines.Job? = null
+    private var discoveryIndex = 0
+    private val discoveryRows = MutableStateFlow<List<ContentRail>>(emptyList())
+    private val discoveryLoading = MutableStateFlow(false)
+    private val discoveryExhausted = MutableStateFlow(false)
     private var nextPage=2
     private var endReached=false
     private val _searchResults = MutableStateFlow<List<MediaItem>>(emptyList())
@@ -147,7 +154,10 @@ class CinemaViewModel(application: Application) : AndroidViewModel(application) 
         _related,
         _detailCache,
         _isSearching,
-        libraryItems
+        libraryItems,
+        discoveryRows,
+        discoveryLoading,
+        discoveryExhausted
     ) { values ->
         val loading = values[0] as Boolean
         val genre = values[1] as GenreFilter
@@ -168,13 +178,17 @@ class CinemaViewModel(application: Application) : AndroidViewModel(application) 
         @Suppress("UNCHECKED_CAST") val details=values[11] as List<MediaItem>
         @Suppress("UNCHECKED_CAST") val savedItems = values[13] as List<MediaItem>
         val filtered = catalogRepo.filterCatalog(catalog, genre)
-        val rails = catalogRepo.buildRails(catalog, genre, history, savedItems)
+        @Suppress("UNCHECKED_CAST") val discovered = values[14] as List<ContentRail>
+        val rails = catalogRepo.buildRails(catalog, genre, history, savedItems) +
+            if (genre == GenreFilter.ALL) discovered else emptyList()
         MainCinemaUiState(
             isLoading = loading,
+            isLoadingDiscovery = values[15] as Boolean,
+            discoveryExhausted = values[16] as Boolean,
             selectedGenre = genre,
             heroItems = filtered.take(5),
             rails = rails,
-            allCatalog = (details + catalog + searchResults + related + savedItems.filter { it.id in bookmarks || history.any { h -> h.mediaId == it.id } }).distinctBy { it.id },
+            allCatalog = (details + catalog + searchResults + related + discovered.flatMap { it.items } + savedItems.filter { it.id in bookmarks || history.any { h -> h.mediaId == it.id } }).distinctBy { it.id },
             relatedItems=related,
             bookmarkedIds = bookmarks,
             historyMap = history.associateBy { it.mediaId },
@@ -206,6 +220,11 @@ class CinemaViewModel(application: Application) : AndroidViewModel(application) 
     fun refreshCatalog() {
         catalogueJob?.cancel()
         pageJob?.cancel()
+        discoveryJob?.cancel()
+        discoveryIndex = 0
+        discoveryRows.value = emptyList()
+        discoveryLoading.value = false
+        discoveryExhausted.value = false
         nextPage=2;endReached=false
         catalogueJob = viewModelScope.launch {
             _isLoading.value = true
@@ -218,6 +237,23 @@ class CinemaViewModel(application: Application) : AndroidViewModel(application) 
             } catch (e: kotlinx.coroutines.CancellationException) { throw e }
             catch (_: Exception) { _statusMessage.value = "Не удалось обновить каталог. Сохранённые карточки доступны." }
             finally { if(kotlinx.coroutines.currentCoroutineContext().isActive) _isLoading.value = false }
+        }
+    }
+
+    fun loadMoreDiscovery() {
+        if (discoveryJob?.isActive == true || discoveryExhausted.value || _selectedGenre.value != GenreFilter.ALL) return
+        discoveryLoading.value = true
+        discoveryJob = viewModelScope.launch {
+            try {
+                val prefs = prefsRepo.preferencesFlow.first()
+                val batch = catalogRepo.discoveryBatch(discoveryIndex, prefs.preferredImageMirror, prefs.tmdbApiKey)
+                kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                discoveryIndex = batch.nextIndex
+                discoveryRows.update { old -> (old + batch.rails).distinctBy { it.id } }
+                discoveryExhausted.value = batch.exhausted
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (_: Exception) { _statusMessage.value = "Не удалось загрузить подборки" }
+            finally { if (kotlinx.coroutines.currentCoroutineContext().isActive) discoveryLoading.value = false }
         }
     }
 
@@ -525,7 +561,12 @@ class CinemaViewModel(application: Application) : AndroidViewModel(application) 
         prefsRepo.setPreferredTmdbMirror(mirror)
         refreshCatalog()
     }
-    fun setTmdbApiKey(key:String)=viewModelScope.launch { prefsRepo.setTmdbApiKey(key);refreshCatalog() }
+    fun setTmdbApiKey(key:String)=viewModelScope.launch {
+        prefsRepo.setTmdbApiKey(key)
+        refreshCatalog()
+        catalogueJob?.join()
+        _statusMessage.value = catalogRepo.checkTmdb(key.trim())
+    }
     fun setPreferredImageMirror(mirror:String)=viewModelScope.launch { prefsRepo.setPreferredImageMirror(mirror);refreshCatalog() }
     fun setHeroEnabled(enabled:Boolean)=viewModelScope.launch { prefsRepo.setHeroEnabled(enabled) }
     fun setPreferredQuality(quality: String) = viewModelScope.launch { prefsRepo.setPreferredQuality(quality) }
