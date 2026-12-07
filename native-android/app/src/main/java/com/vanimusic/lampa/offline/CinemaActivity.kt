@@ -461,6 +461,12 @@ class CinemaActivity : MainActivity() {
         if(screen.route!="player"||!trustedOrigin()||isFinishing)return
         command(name,value)
     }
+    override fun onEngineRendererLost(){
+        bridgeWatchdog?.cancel();bridgeTicket++;generation++;bridgeDeadline=0L;bridgeBlocked=true
+        web=null;inFlight=false;busy=false;pageInFlight=false;pagePending=null;dispatch.clear()
+        releaseMedia()
+        screen=Screen(route="error",notice="Процесс ядра завершился. Перезапустите приложение.")
+    }
     override fun onResume(){
         super.onResume()
         backgroundPoll?.cancel();backgroundPoll=null
