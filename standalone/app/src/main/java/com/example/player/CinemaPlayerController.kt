@@ -90,6 +90,8 @@ class CinemaPlayerController(
         }
     }
 
+    private var persistProgressForSession = true
+    private var lastProgressWriteMs = 0L
     private val progressTicker = object : Runnable {
         override fun run() {
             val vv = videoView
@@ -102,8 +104,11 @@ class CinemaPlayerController(
                 _uiState.update {
                     it.copy(positionMs = pos, durationMs = dur, bufferedPercent = buf)
                 }
-                if (state.mediaId.isNotBlank() && dur > 0L) {
-                    onProgressPersist(state.mediaId, pos, dur, state.seasonNumber, state.episodeNumber)
+                val now = android.os.SystemClock.elapsedRealtime()
+                if (persistProgressForSession && state.mediaId.isNotBlank() && dur > 0L &&
+                    (lastProgressWriteMs == 0L || now - lastProgressWriteMs >= 5000L)) {
+                    lastProgressWriteMs = now
+                    onProgressPersist(state.mediaId, pos.coerceIn(0L, dur), dur, state.seasonNumber, state.episodeNumber)
                 }
                 updateMediaSessionState(
                     if (state.status is PlaybackStatus.Buffering) PlaybackState.STATE_BUFFERING else PlaybackState.STATE_PLAYING, pos
@@ -122,9 +127,12 @@ class CinemaPlayerController(
         quality: String,
         seasonNumber: Int = 1,
         episodeNumber: Int = 1,
-        resumePositionMs: Long = 0L
+        resumePositionMs: Long = 0L,
+        persistProgress: Boolean = true
     ) {
         persistCurrentProgress()
+        persistProgressForSession = persistProgress
+        lastProgressWriteMs = 0L
         stopTicker()
         playWhenReady = true
         prepared = false
@@ -281,8 +289,8 @@ class CinemaPlayerController(
         stopTicker()
         val pos = (if (prepared) runCatching { vv?.currentPosition?.toLong() }.getOrNull() else null) ?: _uiState.value.positionMs
         val state = _uiState.value
-        if (state.mediaId.isNotBlank() && state.durationMs > 0L) {
-            onProgressPersist(state.mediaId, pos, state.durationMs, state.seasonNumber, state.episodeNumber)
+        if (persistProgressForSession && state.mediaId.isNotBlank() && state.durationMs > 0L) {
+            onProgressPersist(state.mediaId, pos.coerceIn(0L, state.durationMs), state.durationMs, state.seasonNumber, state.episodeNumber)
         }
         _uiState.update { it.copy(status = PlaybackStatus.Paused, positionMs = pos) }
         updateMediaSessionState(PlaybackState.STATE_PAUSED, pos)
@@ -378,7 +386,7 @@ class CinemaPlayerController(
         val state = _uiState.value
         val pos = positionOverride ?: (if (prepared) runCatching { videoView?.currentPosition?.toLong() }.getOrNull() else null)
             ?: state.positionMs
-        if (state.mediaId.isNotBlank() && state.durationMs > 0L) {
+        if (persistProgressForSession && state.mediaId.isNotBlank() && state.durationMs > 0L) {
             onProgressPersist(state.mediaId, pos.coerceIn(0L, state.durationMs), state.durationMs, state.seasonNumber, state.episodeNumber)
         }
     }
