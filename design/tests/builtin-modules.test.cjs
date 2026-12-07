@@ -89,3 +89,26 @@ test('embedded online never forwards credentials outside approved HTTPS Skaz hos
     assert.equal(result,false);
     assert.doesNotMatch(code,/\b(?:NativeWsClient|rchInvoke|rchRun)\b|client\.on\(["']RchClient["']/);
 });
+
+test('Skaz device approval uses separate in-memory account, validated credentials and scoped requests',()=>{
+ const code=fs.readFileSync('index/android-offline/capsule/online.js','utf8');
+ const start=code.indexOf('  var skazApproval='),end=code.indexOf('  // Personal-use embedded profile.',start);
+ const auth=code.slice(code.indexOf('  function skazCredentialTarget('),code.indexOf('  var Network ='));
+ const https=code.slice(code.indexOf('  function skazHttpsUrl('),code.indexOf('  // Catalog links are untrusted'));
+ const context={URL,window:{},Lampa:{Utils:{addUrlComponent:(u,p)=>u+(u.includes('?')?'&':'?')+p}}};
+ vm.runInNewContext('var responseMemory={},responseMemoryOrder=[];'+code.slice(start,end)+auth+https+';globalThis.headers=skazAuthHeaders;globalThis.account=account;',context);
+ const set=context.window.__capsuleSetSkazApproval;
+ const endpoint='https://online3.skaz.tv/lite/events';
+ assert.equal(set({uid:'bad',email:'a@example.org',key:'test'}),false);
+ assert.equal(set({uid:'1234abcd',email:'a@example.org',key:'bad\nkey'}),false);
+ assert.equal(set({uid:'1234abcd',email:'a@example.org',key:'test'}),true);
+ assert.equal(context.headers(endpoint)['X-Kit-AesGcm'],'test');
+ assert.match(context.account(endpoint),/account_email=a%40example.org/);
+ assert.match(context.account(endpoint),/uid=1234abcd/);
+ assert.equal(context.headers('https://evil.example/')['X-Kit-AesGcm'],undefined);
+ assert.equal(context.account('https://evil.example/'),'https://evil.example/');
+ assert.equal(set({uid:'1234abcd',email:'',key:''}),true);
+ assert.equal(context.headers(endpoint)['X-Kit-AesGcm'],undefined);
+ assert.doesNotMatch(context.account(endpoint),/account_email=/);
+ assert.doesNotMatch(code,/Storage\.get\('(account_email|aesgcmkey|lampac_unic_id)'/);
+});
