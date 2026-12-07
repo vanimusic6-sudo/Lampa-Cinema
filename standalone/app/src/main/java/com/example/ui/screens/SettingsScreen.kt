@@ -180,8 +180,8 @@ fun SettingsScreen(
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                Text("CUB работает без ключа. Для расширенных метаданных TMDB добавьте собственный API-ключ.",style=MaterialTheme.typography.bodyMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
-                OutlinedTextField(value=apiInput,onValueChange={apiInput=it.take(128)},label={Text("API-ключ TMDB")},singleLine=true,visualTransformation=PasswordVisualTransformation(),modifier=Modifier.fillMaxWidth())
+                Text("CUB работает без ключа. Для TMDB используйте свой API-ключ v3 или Read Access Token. После сохранения приложение проверит доступ.",style=MaterialTheme.typography.bodyMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                OutlinedTextField(value=apiInput,onValueChange={apiInput=it.take(2048)},label={Text("API-ключ или Read Access Token TMDB")},singleLine=true,visualTransformation=PasswordVisualTransformation(),modifier=Modifier.fillMaxWidth())
                 Button(onClick={onTmdbKeySave(apiInput)},modifier=Modifier.fillMaxWidth()){Text("Сохранить и обновить каталог")}
                 Text("Сервер изображений",style=MaterialTheme.typography.titleMedium)
                 CinemaHostPolicy.imageMirrors.forEach{host ->
