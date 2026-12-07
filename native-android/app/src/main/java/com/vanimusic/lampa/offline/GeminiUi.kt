@@ -102,6 +102,7 @@ internal fun geminiNavigate(tab:AppDestination,cmd:(String,String)->Unit){
         listOf("capsule","skaz","amedia","аккаунт","account").any{key.contains(it)}
     }.distinctBy{it.id}}
     com.example.ui.screens.ServicesScreen {
+        item(key="skaz-account"){SkazAccountCard()}
         if(services.isEmpty())item(key="services-empty"){
             androidx.compose.material3.Text("Настройки встроенных сервисов недоступны",color=androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant)
         }
