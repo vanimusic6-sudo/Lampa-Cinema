@@ -653,8 +653,17 @@ function start(data, need, inner, valid=()=>true){
     }
 
     if(data.launch_player) launch_player = data.launch_player
-    const cinema = !!window.CinemaNative && OfflinePlayer.available() && need!=='iptv'
-    if(cinema)launch_player=OfflinePlayer.cinemaPlaybackMode(launch_player,Storage.field(player_need))
+    // The original embedded player does not depend on the external Android
+    // player message port. A late or missing port must not route playback
+    // through unsupported legacy Android intents.
+    const cinema = !!window.CinemaNative && need!=='iptv'
+    if(cinema){
+        launch_player=OfflinePlayer.cinemaPlaybackMode(launch_player,Storage.field(player_need))
+        if(launch_player==='android_external'&&!OfflinePlayer.available()){
+            Noty.show(Lang.translate('player_android_open_failed'))
+            launch_player='inner'
+        }
+    }
 
     if(launch_player == 'lampa' || launch_player == 'inner' || Video.verifyTube(data.url)) launchInner()
     else if(need!=='iptv' && OfflinePlayer.available() &&
