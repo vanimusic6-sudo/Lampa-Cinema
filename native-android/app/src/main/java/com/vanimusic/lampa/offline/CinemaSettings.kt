@@ -219,6 +219,7 @@ internal fun optionSubtitle(a:Action):String{
     var expanded by rememberSaveable(s.scope){mutableStateOf(true)}
     com.example.ui.screens.SettingsScreen(title=if(s.settingsRoot)"Настройки" else s.title.ifBlank{"Настройки"}) {
         if(s.settingsRoot){
+            item(key="skaz-account"){SkazAccountCard()}
             val titles=listOf("Аккаунт","Интерфейс и воспроизведение","Источники","Прочее")
             groups.forEach{(group,entries)->
                 item(key="settings-block-$group"){
