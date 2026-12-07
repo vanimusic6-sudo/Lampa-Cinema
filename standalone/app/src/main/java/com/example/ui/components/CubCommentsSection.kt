@@ -9,7 +9,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.example.data.LampaNetworkClient
+import com.example.data.CubPublicClient
 import com.example.model.MediaItem
 import com.example.model.MediaType
 import org.json.JSONObject
@@ -31,7 +31,7 @@ fun CubCommentsSection(item:MediaItem){
         try{
             val id=item.id.substringAfterLast('_').toIntOrNull()?.takeIf{it>0}?:error("id")
             val kind=if(item.mediaType==MediaType.MOVIE)"movie" else "tv"
-            val raw=LampaNetworkClient.fetchText("https://cub.red/api/discuss/get/"+kind+"_"+id+"/"+page+"/ru",timeoutMs=5500L).getOrThrow().body
+            val raw=CubPublicClient.comments(kind,id,page).getOrThrow().body
             val rows=JSONObject(raw).optJSONArray("results")?:error("schema")
             val batch=(0 until minOf(rows.length(),50)).mapNotNull{i->
                 val row=rows.optJSONObject(i)?:return@mapNotNull null
