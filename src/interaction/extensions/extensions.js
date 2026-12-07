@@ -14,6 +14,7 @@ function init(){
 
 
 function show(params = {}){
+    if(window.capsule_builtin_only === true) return
     if(extensions) return
 
     let controller = Controller.enabled().name
