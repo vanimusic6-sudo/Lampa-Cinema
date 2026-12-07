@@ -29,8 +29,9 @@ function init(){
         call: (params, screen)=>{
             let media   = screen == 'main' ? 'tv' : params.url
             let results = continues(media)
+            const otherHistory=screen==='main'?continues('movie').concat(continues('anime')):[]
 
-            if(!results.length) return
+            if(!results.length&&!otherHistory.length) return
 
             return function(call){
                 // Смотрим есть ли новые серии с переводом
@@ -81,6 +82,10 @@ function init(){
                     }
                 }
 
+                if(screen==='main'&&otherHistory.length){
+                    const seen=new Set(results.map(c=>String(c.id)+':'+!!c.original_name))
+                    results=results.concat(otherHistory.filter(c=>{const k=String(c.id)+':'+!!c.original_name;if(seen.has(k))return false;seen.add(k);return true;})).slice(0,38)
+                }
                 call({
                     results,
                     title: media == 'tv' || media == 'anime' ? Lang.translate('title_continue') : Lang.translate('title_watched')

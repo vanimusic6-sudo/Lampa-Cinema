@@ -208,6 +208,37 @@ function action(el,c){
  if(settingRow&&settingName==='mask')description='Приглушение элементов вне фокуса на телевизоре';
  return {id:remember(el,c),title:title.slice(0,300),value:value,description:description,kind:kind,glyph:nativeGlyph,settingKey:settingRow?settingName:'',icon:nativeGlyph?'':elementArt(el),selected:toggle!==null?toggle:el.classList.contains('active')||el.classList.contains('selected')||el.classList.contains('picked')||el.classList.contains('selectbox-item--checked')};
 }
+function resumeCard(el,c){
+ var f=card(el,c);if(!f||f.shape!=='poster'||f.disabled)return f;
+ var d=el.card_data||el.cinema_card_data||{}, view=null, ep='';
+ try{
+  if(d.original_name){
+   var last=Lampa.Storage.get('online_watched_last','{}'), entry=last&&last[Lampa.Utils.hash(d.original_name)];
+   if(entry&&Number.isInteger(Number(entry.season))&&Number(entry.season)>=0&&Number.isInteger(Number(entry.episode))&&Number(entry.episode)>0){
+    view=Lampa.Timeline.watchedEpisode(d,Number(entry.season),Number(entry.episode),true);
+    if(view&&Number(view.percent)>0)ep='Сезон '+Number(entry.season)+' · Серия '+Number(entry.episode);
+   }
+   if(!view||!(Number(view.percent)>0)){
+    var episodes=Lampa.Timeline.watched(d,true);
+    if(Array.isArray(episodes)&&episodes.length){
+     var item=episodes.filter(function(e){return e&&e.view&&Number(e.view.percent)>0;}).sort(function(a,b){return (Number(b.view.updated)||0)-(Number(a.view.updated)||0);})[0];
+     if(item){view=item.view;ep='Сезон 1 · Серия '+item.ep;}
+    }
+   }
+  }else if(d.original_title)view=Lampa.Timeline.watched(d,true);
+ }catch(e){}
+ var percent=view?Number(view.percent):NaN;
+ if(Number.isFinite(percent)&&percent>0&&percent<=100){f.progress=percent;f.resumeLabel=ep||('Просмотрено '+Math.round(percent)+'%');}
+ return f;
+}
+function downloadsEntry(){
+ try{
+  return all(node(Lampa.Menu.render()),'.menu__item.selector').find(function(el){
+   var action=el.getAttribute('data-action')||'', title=label(el,'.menu__text',100).trim().toLowerCase();
+   return el.isConnected&&!el.closest('.hide,[hidden],[aria-hidden="true"]')&&(['capsuledownloads','capsule_downloads'].includes(action)||['загрузки','скачанное','скачанные','скачанные фильмы','downloads'].includes(title));
+  })||null;
+ }catch(e){return null;}
+}
 function card(el,c){
  var d=el.card_data||el.cinema_card_data||{}, tile=el.classList.contains('surs-tile')||el.classList.contains('card--button-compact')||d.source==='custom'&&!!q(el,'.card__view'), title=label(el,'.card__title',400)||String(d.title||d.name||'').slice(0,400);
  if(!title)return null;
@@ -217,10 +248,12 @@ function actions(root,selector,c){return all(root,selector).filter(available).ma
 function rows(root,c){
  var used=new Set(), result=[];
  all(root,'.items-line').filter(catalogueAvailable).slice(0,400).forEach(function(line){
-  var tiles=all(line,'.card.selector,.full-person,.full-episode').filter(function(e){return catalogueAvailable(e)&&nativeCard(e);}).slice(0,500).map(function(e){used.add(e);return card(e,c);}).filter(Boolean);
+  var title=label(line,'.items-line__title',250), resume=false;
+  try{resume=title===Lampa.Lang.translate('title_continue')||title===Lampa.Lang.translate('title_watched');}catch(e){}
+  var tiles=all(line,'.card.selector,.full-person,.full-episode').filter(function(e){return catalogueAvailable(e)&&nativeCard(e);}).slice(0,500).map(function(e){used.add(e);return resume?resumeCard(e,c):card(e,c);}).filter(Boolean);
   var more=all(line,'.items-line__more.selector,.more.selector,.card-more.selector').filter(catalogueAvailable).map(function(e){var a=action(e,c);if(a)remember(e,c,'catalogue');return a;}).filter(Boolean);
   if(all(line,'.card.selector').some(function(el){return catalogueAvailable(el)&&!nativeCard(el)&&!el.matches('.card-more,.more,.items-line__more');})){more.push({id:remember(line,c,'localWidget'),title:'Открыть раздел',kind:'plugin_widget',value:'',description:'',selected:false});}
-  if(tiles.length||more.length)result.push({id:key(line),title:label(line,'.items-line__title',250),cards:tiles,actions:more,media:line.getAttribute('data-cinema-media')||''});
+  if(tiles.length||more.length)result.push({id:key(line),title:title,cards:tiles,actions:more,media:resume?'continue':line.getAttribute('data-cinema-media')||''});
  });
  var rest=all(root,'.card.selector,.full-person,.full-episode').filter(function(e){return catalogueAvailable(e)&&nativeCard(e)&&!used.has(e);}).slice(0,1800).map(function(e){return card(e,c);}).filter(Boolean);
  if(rest.length)result.push({id:key(root),title:'',cards:rest,actions:[]});
@@ -565,6 +598,7 @@ function snapshot(){
  var film=onlineFilm(activeContext||state());if(result.route==='detail'&&film){result.onlineMode='film';result.loading=true;result.position=Number.isFinite(film.progress)?Math.max(0,Math.min(100,film.progress)):0;}
  // Read the actual Lampa settings, never mirror preference writes in native state.
  try{var field=function(n){return Lampa.Storage.field(n);};var enabled=function(n){return String(field(n))==='true';};var size=String(field('interface_size'));result.ui={animation:enabled('animation'),advanced:enabled('advanced_animation'),size:['small','normal','bigger'].includes(size)?size:'normal',poster:enabled('card_interfice_poster'),cover:enabled('card_interfice_cover'),reactions:enabled('card_interfice_reactions'),background:enabled('background'),backgroundType:String(field('background_type')),black:enabled('black_style'),glass:enabled('glass_style'),glassOpacity:String(field('glass_opacity')),mask:enabled('mask'),menuAlways:enabled('menu_always'),light:enabled('light_version'),cardStyle:String(field('card_interfice_type'))};}catch(e){}
+ if(['home','catalog'].includes(result.route))result.downloadsAvailable=!!downloadsEntry();
  delete result.surface;
  // The app has one native shell. Only a concrete active HTML subtree may be displayed.
  if((result.route==='surface'||result.route==='offline_player')&&!root)result.route='pending';
@@ -682,6 +716,7 @@ function command(name,value){
  if(name==='menu'){Lampa.Menu.toggle();return true;}
  if(name==='collection'||name==='genre'){
   var target=name==='collection'?(value||'favorite'):value;
+  if(name==='collection'&&target==='downloads'){var download=downloadsEntry();if(!download)return false;Lampa.Utils.trigger(download,'hover:enter');return true;}
   var allowed=name==='collection'?['favorite','history','subscribes','mytorrents']:['movie','tv','cartoon','anime','catalog','relise'];
   if(!allowed.includes(target))return false;
   var entry=q(node(Lampa.Menu.render()),'.menu__item[data-action="'+target+'"]');

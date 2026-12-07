@@ -48,5 +48,12 @@ fun main(){
     check(posterMetadata("Серия 2")=="Серия 2")
     check(detailActions(s.copy(actions=s.actions+a("9","trailer")),true).quick.last().kind=="trailer")
     check("glass_opacity" in visualSettingKeys)
-    println("37 presentation policy checks passed")
+    check(resumeFraction(-1f)==null)
+    check(resumeFraction(Float.NaN)==null)
+    check(resumeFraction(101f)==null)
+    check(resumeFraction(42f)==.42f)
+    check(resumeFraction(100f)==1f)
+    check(collectionDestinations(true).any{it.first=="downloads"})
+    check(collectionDestinations(false).none{it.first=="downloads"})
+    println("Presentation policy checks passed")
 }

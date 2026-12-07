@@ -64,3 +64,6 @@ internal fun detailSynopsis(tagline:String,description:String):Pair<String,Strin
 
 internal val collectionLinks=listOf(Triple("favorite","Закладки","bookmark"),Triple("history","История","history"),Triple("subscribes","Подписки","subscribe"),Triple("mytorrents","Торренты","download"),Triple("menu","Все разделы","menu"))
 internal fun posterMetadata(value:String):String=Regex("^(\\d{4})(?:-\\d{2}-\\d{2})?$").matchEntire(value.trim())?.groupValues?.get(1)?:value.trim().take(80)
+
+internal fun resumeFraction(percent:Float):Float?=percent.takeIf{it.isFinite()&&it in 0f..100f}?.div(100f)
+internal fun collectionDestinations(downloadsAvailable:Boolean):List<Triple<String,String,String>> = if(downloadsAvailable)collectionLinks.take(2)+Triple("downloads","Загрузки","download")+collectionLinks.drop(2) else collectionLinks

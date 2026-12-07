@@ -135,14 +135,14 @@ import javax.net.ssl.HttpsURLConnection
     if(isGrid){
         val rail=s.rows.first()
         LazyVerticalGrid(columns=if(wide)GridCells.Adaptive(154.dp) else GridCells.Fixed(3),state=gridState,modifier=Modifier.fillMaxSize(),contentPadding=PaddingValues(start=if(wide)26.dp else 16.dp,end=if(wide)26.dp else 16.dp,top=topInset+12.dp,bottom=bottomInset),horizontalArrangement=Arrangement.spacedBy(8.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
-            if(collection)item(key="collection-links",span={GridItemSpan(maxLineSpan)}){CollectionLinks(s.collectionSection,wide,navigate,false)}
+            if(collection)item(key="collection-links",span={GridItemSpan(maxLineSpan)}){CollectionLinks(s.collectionSection,wide,navigate,false,s.downloadsAvailable)}
             if(s.actions.isNotEmpty())item(span={GridItemSpan(maxLineSpan)}){ActionStrip(s.actions,act,wide,innerPadding=false)}
             items(rail.cards,key={"film:"+it.id}){FilmTile(it,wide,act,Modifier.fillMaxWidth())}
             items(rail.actions,key={"action:"+it.id}){a->FocusTile(Modifier.fillMaxWidth().heightIn(min=90.dp),onClick={act(a.id,false)}){Text(a.title,Modifier.padding(12.dp),maxLines=3,overflow=TextOverflow.Ellipsis)}}
             if(s.loading||s.pageError)item(span={GridItemSpan(maxLineSpan)}){PageStatus(s,nextPage)}
         }
     } else LazyColumn(Modifier.fillMaxSize(),state=listState,contentPadding=PaddingValues(top=topInset,bottom=bottomInset),verticalArrangement=Arrangement.spacedBy(CinemaGeometry.sectionGap)){
-        if(collection)item(key="collection-links"){CollectionLinks(s.collectionSection,wide,navigate,true)}
+        if(collection)item(key="collection-links"){CollectionLinks(s.collectionSection,wide,navigate,true,s.downloadsAvailable)}
         if(!home&&s.actions.isNotEmpty()&&s.rows.isNotEmpty())item(key="filters"){ActionStrip(s.actions,act,wide)}
         // The first lazy item must exist before catalogue data arrives. Inserting a new
         // item above the genre strip would retain its scroll anchor and hide the hero.
@@ -205,9 +205,9 @@ import javax.net.ssl.HttpsURLConnection
     }
 }
 
-@Composable private fun CollectionLinks(selected:String,wide:Boolean,navigate:(String,String)->Unit,padded:Boolean){
+@Composable private fun CollectionLinks(selected:String,wide:Boolean,navigate:(String,String)->Unit,padded:Boolean,downloadsAvailable:Boolean){
     LazyRow(contentPadding=PaddingValues(horizontal=if(!padded)0.dp else if(wide)40.dp else 18.dp),horizontalArrangement=Arrangement.spacedBy(8.dp)){
-        items(collectionLinks,key={it.first}){(id,title,glyph)->
+        items(collectionDestinations(downloadsAvailable),key={it.first}){(id,title,glyph)->
             val active=id==selected
             FocusTile(Modifier.heightIn(min=44.dp),shape=RoundedCornerShape(14.dp),color=if(active)Accent.copy(alpha=.17f) else Panel,onClick={navigate(if(id=="menu")"menu" else "collection",if(id=="menu")"" else id)}){
                 Row(Modifier.padding(horizontal=12.dp,vertical=10.dp),horizontalArrangement=Arrangement.spacedBy(7.dp),verticalAlignment=Alignment.CenterVertically){Glyph(glyph,if(active)Accent else Quiet,Modifier.size(19.dp));Text(title,color=if(active)Accent else Ivory,fontSize=13.sp,fontWeight=FontWeight.Medium)}
@@ -284,8 +284,28 @@ import javax.net.ssl.HttpsURLConnection
             }
         }
         LazyRow(contentPadding=PaddingValues(horizontal=gutter),horizontalArrangement=Arrangement.spacedBy(CinemaGeometry.posterGap)){
-            items(rail.cards,key={"film:"+it.id}){f->FilmTile(f,wide,act,Modifier.width(when(f.shape){"logo"->if(wide)180.dp else 142.dp;"episode"->if(wide)228.dp else 174.dp;"person"->if(wide)114.dp else 94.dp;else->if(wide)168.dp else 138.dp}))}
+            items(rail.cards,key={"film:"+it.id}){f->if(rail.media=="continue"&&f.shape=="poster")ContinueFilmTile(f,wide,act) else FilmTile(f,wide,act,Modifier.width(when(f.shape){"logo"->if(wide)180.dp else 142.dp;"episode"->if(wide)228.dp else 174.dp;"person"->if(wide)114.dp else 94.dp;else->if(wide)168.dp else 138.dp}))}
             items(rail.actions.drop(1),key={"action:"+it.id}){a->FocusTile(Modifier.width(124.dp).height(150.dp),onClick={act(a.id,false)}){Box(Modifier.fillMaxSize().padding(12.dp),contentAlignment=Alignment.Center){Text(a.title,maxLines=4,overflow=TextOverflow.Ellipsis)}}}
+        }
+    }
+}
+
+@Composable private fun ContinueFilmTile(f:Film,wide:Boolean,act:(String,Boolean)->Unit){
+    val progress=resumeFraction(f.progress)
+    FocusTile(Modifier.width(if(wide)284.dp else 226.dp).semantics{contentDescription=listOf(f.title,f.resumeLabel).filter{it.isNotBlank()}.joinToString(", ")},shape=RoundedCornerShape(18.dp),color=Color.Transparent,enabled=!f.disabled,onClick={act(f.id,false)},onLong={act(f.id,true)}){
+        Column(verticalArrangement=Arrangement.spacedBy(7.dp)){
+            Box(Modifier.fillMaxWidth().aspectRatio(16f/9f).clip(RoundedCornerShape(18.dp)).background(Panel)){
+                Art(f.backdrop.ifBlank{f.poster},Modifier.matchParentSize()){LampMark(Modifier.size(42.dp),light=.45f)}
+                Box(Modifier.matchParentSize().background(Brush.verticalGradient(listOf(Color.Transparent,Color.Black.copy(alpha=.10f),Color.Black.copy(alpha=.68f)))))
+                Box(Modifier.align(Alignment.Center).size(44.dp).background(Ink.copy(alpha=.68f),RoundedCornerShape(50)),contentAlignment=Alignment.Center){Glyph("play",Ivory,Modifier.size(25.dp))}
+                if(progress!=null){
+                    Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(4.dp).background(Ivory.copy(alpha=.24f))){
+                        Box(Modifier.fillMaxWidth(progress).fillMaxHeight().background(Accent))
+                    }
+                }
+            }
+            Text(f.title,color=Ivory,fontSize=15.sp,fontWeight=FontWeight.SemiBold,maxLines=2,overflow=TextOverflow.Ellipsis)
+            if(f.resumeLabel.isNotBlank())Text(f.resumeLabel,color=Quiet,fontSize=12.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
         }
     }
 }
