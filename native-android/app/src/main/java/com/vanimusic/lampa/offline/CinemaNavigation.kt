@@ -114,7 +114,7 @@ import java.io.ByteArrayOutputStream
 import java.net.URL
 import javax.net.ssl.HttpsURLConnection
 
-internal val mobileNavigation=listOf("home" to "Главная","search" to "Поиск","collection" to "Моё","plugins" to "Плагины","settings" to "Настройки")
+internal val mobileNavigation=listOf("home" to "Главная","search" to "Поиск","collection" to "Моё","settings" to "Настройки")
 @Composable internal fun NavigationRailContent(s:Screen,layout:CinemaLayout,cmd:(String,String)->Unit){
     Column(Modifier.width(layout.railWidth.dp).fillMaxHeight().background(Ink).verticalScroll(rememberScrollState()).padding(horizontal=6.dp,vertical=16.dp),
         horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(4.dp)){
