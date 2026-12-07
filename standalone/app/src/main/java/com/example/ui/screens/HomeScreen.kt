@@ -108,7 +108,7 @@ fun HomeScreen(
                 historyMap = uiState.historyMap,
                 onItemClick = onOpenDetail,
                 onPlayClick = onPlayItem,
-                onNearEnd = if(rail.style==com.example.model.RailStyle.TOP_TEN||rail.style==com.example.model.RailStyle.CONTINUE_WATCHING)null else onLoadMore
+                onNearEnd = if(rail.id.startsWith("discover_") || rail.style==com.example.model.RailStyle.TOP_TEN || rail.style==com.example.model.RailStyle.CONTINUE_WATCHING) null else onLoadMore
             )
         }
 
