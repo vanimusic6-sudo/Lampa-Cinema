@@ -64,6 +64,18 @@ class CatalogRepository(context: Context?=null) {
         if(result.isNotEmpty())cachedLiveItems=result
         result
     }
+    suspend fun loadMore(page:Int,imageMirror:String,apiKey:String=""):List<MediaItem> = coroutineScope {
+        if(page !in 2..30)return@coroutineScope emptyList()
+        val requests=feeds.map{feed->async{
+            LampaNetworkClient.fetchText("$cub/"+feed.path+"&page=$page",timeoutMs=6500L).getOrNull()?.let{parseTmdbTrending(it.body,imageMirror,feed.type)}.orEmpty()
+        }}
+        val extra=if(apiKey.isNotBlank())async{
+            listOf("movie","tv").map{type->async{
+                LampaNetworkClient.fetchText("$direct/3/trending/$type/week?language=ru-RU&page=$page&api_key="+encode(apiKey),timeoutMs=6500L).getOrNull()?.let{parseTmdbTrending(it.body,imageMirror,type)}.orEmpty()
+            }}.awaitAll().flatten()
+        }else null
+        (requests.awaitAll().flatten()+extra?.await().orEmpty()).distinctBy{it.id}
+    }
     suspend fun search(query:String,mirror:String,imageMirror:String,apiKey:String=""):List<MediaItem> = coroutineScope {
         if(query.trim().length<2)return@coroutineScope emptyList()
         val q=encode(query.trim().take(150))
@@ -199,7 +211,7 @@ class CatalogRepository(context: Context?=null) {
         return when (filter) {
             GenreFilter.ALL, GenreFilter.TRENDING -> catalog
             GenreFilter.MOVIES -> catalog.filter { it.mediaType == MediaType.MOVIE }
-            GenreFilter.SERIES -> catalog.filter { it.mediaType == MediaType.SERIES }
+            GenreFilter.SERIES -> catalog.filter { it.mediaType != MediaType.MOVIE }
             GenreFilter.ANIME -> catalog.filter { it.mediaType == MediaType.ANIME }
             GenreFilter.SCI_FI -> catalog.filter { it.genres.any { g -> g.contains("Фантаст", true) } }
             GenreFilter.THRILLER -> catalog.filter { it.genres.any { g -> g.contains("Триллер", true) || g.contains("Кибер", true) } }
@@ -244,7 +256,7 @@ class CatalogRepository(context: Context?=null) {
                             qualityBadge = "",
                             mediaType = if (isTv) if (obj.optString("original_language") == "ja" && genreNames(obj.optJSONArray("genre_ids")).contains("Анимация")) MediaType.ANIME else MediaType.SERIES else MediaType.MOVIE,
                             genres = genreNames(obj.optJSONArray("genre_ids")),
-                            posterUrl = metadataArt(posterPath, imageMirror),
+                            posterUrl = metadataArt(posterPath, imageMirror,"w342"),
                             backdropUrl = metadataArt(backdropPath.ifBlank { posterPath }, imageMirror),
                             accentColorHex = 0xFFE7B98E,
                             seasons = if(isTv) parseSeasons(obj) else emptyList()
@@ -272,10 +284,10 @@ class CatalogRepository(context: Context?=null) {
 
     private fun JSONObject.clean(key:String):String=optString(key).takeUnless{it=="null"}.orEmpty()
 
-    private fun metadataArt(path: String, mirror: String): String {
+    private fun metadataArt(path: String, mirror: String,size:String="w780"): String {
         if (!path.matches(Regex("/[A-Za-z0-9_-]+\\.(jpg|jpeg|png|webp)", RegexOption.IGNORE_CASE))) return ""
         val host = mirror.takeIf { it in CinemaHostPolicy.imageMirrors } ?: "https://image.tmdb.org"
-        return "$host/t/p/w780$path"
+        return "$host/t/p/$size$path"
     }
 
     private fun genreNames(ids: JSONArray?): List<String> {

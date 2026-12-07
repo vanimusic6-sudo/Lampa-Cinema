@@ -37,6 +37,7 @@ fun HomeScreen(
     onToggleBookmark: (MediaItem) -> Unit,
     onRefresh: () -> Unit,
     heroEnabled:Boolean=true,
+    onLoadMore:()->Unit={},
     modifier: Modifier = Modifier
 ) {
     val tokens = LocalCinemaTokens.current
@@ -93,7 +94,8 @@ fun HomeScreen(
                 rail = rail,
                 historyMap = uiState.historyMap,
                 onItemClick = onOpenDetail,
-                onPlayClick = onPlayItem
+                onPlayClick = onPlayItem,
+                onNearEnd = if(rail.style==com.example.model.RailStyle.TOP_TEN||rail.style==com.example.model.RailStyle.CONTINUE_WATCHING)null else onLoadMore
             )
         }
 

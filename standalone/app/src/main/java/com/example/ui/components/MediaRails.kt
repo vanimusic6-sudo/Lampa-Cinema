@@ -1,5 +1,6 @@
 package com.example.ui.components
 
+import kotlinx.coroutines.flow.collect
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
@@ -136,7 +137,8 @@ fun CinemaContentRail(
     historyMap: Map<String, PlaybackProgress>,
     onItemClick: (MediaItem) -> Unit,
     onPlayClick: (MediaItem) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onNearEnd:(()->Unit)?=null
 ) {
     val tokens = LocalCinemaTokens.current
     Column(
@@ -160,7 +162,16 @@ fun CinemaContentRail(
             }
         }
 
+        val state=androidx.compose.foundation.lazy.rememberLazyListState()
+        androidx.compose.runtime.LaunchedEffect(state,rail.items.size,onNearEnd){
+            if(onNearEnd!=null&&rail.items.size>=8){
+                androidx.compose.runtime.snapshotFlow { state.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1 }.collect { last ->
+                    if(last>=rail.items.lastIndex-3)onNearEnd()
+                }
+            }
+        }
         LazyRow(
+            state=state,
             contentPadding = PaddingValues(horizontal = tokens.screenHorizontalPadding),
             horizontalArrangement = Arrangement.spacedBy(tokens.cardSpacing)
         ) {

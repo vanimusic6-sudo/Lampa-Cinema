@@ -119,6 +119,9 @@ class CinemaViewModel(application: Application) : AndroidViewModel(application) 
     private var detailJob: kotlinx.coroutines.Job? = null
     private var seasonJob: kotlinx.coroutines.Job? = null
     private var catalogueJob: kotlinx.coroutines.Job? = null
+    private var pageJob:kotlinx.coroutines.Job?=null
+    private var nextPage=2
+    private var endReached=false
     private val _searchResults = MutableStateFlow<List<MediaItem>>(emptyList())
 
     val uiState: StateFlow<MainCinemaUiState> = combine(
@@ -170,6 +173,8 @@ class CinemaViewModel(application: Application) : AndroidViewModel(application) 
 
     fun refreshCatalog() {
         catalogueJob?.cancel()
+        pageJob?.cancel()
+        nextPage=2;endReached=false
         catalogueJob = viewModelScope.launch {
             _isLoading.value = true
             try {
@@ -182,6 +187,19 @@ class CinemaViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    fun loadMoreCatalog(){
+        if(catalogueJob?.isActive==true||pageJob?.isActive==true||endReached||nextPage>30)return
+        pageJob=viewModelScope.launch{
+            val prefs=prefsRepo.preferencesFlow.first()
+            val items=catalogRepo.loadMore(nextPage,prefs.preferredImageMirror,prefs.tmdbApiKey)
+            kotlinx.coroutines.currentCoroutineContext().ensureActive()
+            val ids=_catalog.value.mapTo(hashSetOf()){it.id}
+            val fresh=items.filter{it.id !in ids}
+            if(fresh.isEmpty()){endReached=true;return@launch}
+            _catalog.update{(it+fresh).distinctBy{row->row.id}}
+            nextPage++
+        }
+    }
     fun selectTab(tab: AppDestination) {
         _dispatchState.update {
             it.copy(currentTab = tab, selectedMediaId = null, activeOverlay = OverlayLayer.NONE)

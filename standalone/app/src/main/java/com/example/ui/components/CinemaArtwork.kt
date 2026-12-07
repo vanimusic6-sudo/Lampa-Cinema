@@ -53,7 +53,7 @@ fun CinemaArtworkImage(
             AsyncImage(
                 model = ImageRequest.Builder(LocalContext.current)
                     .data(activeUrl)
-                    .crossfade(320)
+                    .crossfade(if(com.example.ui.theme.LocalCinemaTokens.current.reduceMotion)0 else 120)
                     .build(),
                 contentDescription = contentDescription,
                 contentScale = ContentScale.Crop,

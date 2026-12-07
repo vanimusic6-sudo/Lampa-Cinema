@@ -39,6 +39,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.example.MainCinemaUiState
 import com.example.model.MediaItem
+import com.example.model.MediaType
 import com.example.ui.components.PosterRailCard
 import com.example.ui.theme.LocalCinemaTokens
 import com.example.ui.theme.ObsidianVoid
@@ -132,12 +133,20 @@ fun SearchScreen(
                 verticalArrangement = Arrangement.spacedBy(16.dp),
                 modifier = Modifier.fillMaxSize()
             ) {
-                items(filteredItems, key = { "search_${it.id}" }) { item ->
-                    PosterRailCard(
-                        item = item,
-                        onClick = { onOpenDetail(item) },
-                        modifier = Modifier.fillMaxWidth()
-                    )
+                val sections=listOf(MediaType.MOVIE to "Фильмы",MediaType.SERIES to "Сериалы",MediaType.ANIME to "Аниме")
+                sections.forEach{(kind,label)->
+                    val cards=filteredItems.filter{it.mediaType==kind}
+                    if(cards.isNotEmpty()){
+                        item(key="section_$kind",span={GridItemSpan(maxLineSpan)}){
+                            Text(label,style=MaterialTheme.typography.titleLarge,color=SilkWhite,modifier=Modifier.padding(top=8.dp,bottom=2.dp))
+                        }
+                        items(cards,key={"search_"+it.id}){item->
+                            PosterRailCard(item,onClick={onOpenDetail(item)},modifier=Modifier.fillMaxWidth())
+                        }
+                    }
+                }
+                if(filteredItems.isEmpty()&&uiState.searchQuery.isNotBlank())item(span={GridItemSpan(maxLineSpan)}){
+                    Text("Нет результатов",color=MaterialTheme.colorScheme.onSurfaceVariant,modifier=Modifier.padding(16.dp))
                 }
             }
         }

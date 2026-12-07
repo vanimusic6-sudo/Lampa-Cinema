@@ -205,7 +205,8 @@ private fun LampaCinemaRoot(
                                 onPlayItem = { viewModel.playMediaItem(it) },
                                 onToggleBookmark = { viewModel.toggleBookmark(it.id) },
                                 onRefresh = viewModel::refreshCatalog,
-                                heroEnabled = prefs.heroEnabled
+                                heroEnabled = prefs.heroEnabled,
+                                onLoadMore = viewModel::loadMoreCatalog
                             )
 
                             AppDestination.SEARCH -> SearchScreen(
