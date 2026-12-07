@@ -23,6 +23,8 @@ import com.example.model.MediaItem
 import com.example.model.MirrorStatus
 import com.example.model.OverlayLayer
 import com.example.model.PlaybackProgress
+import com.example.model.PlaybackRequest
+import com.example.model.PlaybackOrigin
 import com.example.model.StreamSource
 import com.example.player.CinemaPlayerController
 import kotlinx.coroutines.Dispatchers
@@ -513,20 +515,14 @@ class CinemaViewModel(application: Application) : AndroidViewModel(application) 
             0L
         }
 
-        _dispatchState.update {
-            it.copy(activePlayerMediaId = item.id, activeOverlay = OverlayLayer.NONE)
-        }
-        playerController.startPlayback(
-            mediaId = item.id,
-            title = item.title,
-            subtitle = subtitle,
-            streamUrl = chosenUrl,
-            voiceOver = chosenSource?.voiceOver ?: "Оригинал",
+        startPlaybackSession(PlaybackRequest(
+            mediaId = item.id, title = item.title, subtitle = subtitle,
+            url = chosenUrl, voice = chosenSource?.voiceOver ?: "Оригинал",
             quality = chosenSource?.quality ?: item.qualityBadge,
-            seasonNumber = episode?.seasonNumber ?: 1,
-            episodeNumber = episode?.episodeNumber ?: 1,
+            origin = if (episode != null) PlaybackOrigin.EPISODE else PlaybackOrigin.FILM,
+            season = episode?.seasonNumber ?: 1, episode = episode?.episodeNumber ?: 1,
             resumePositionMs = resumeMs
-        )
+        ))
     }
 
     fun playTrailer(item: MediaItem, candidate: com.example.data.TrailerCandidate, stream: com.example.data.NativeTrailerStream) {
@@ -536,34 +532,36 @@ class CinemaViewModel(application: Application) : AndroidViewModel(application) 
             return
         }
         onlineJob?.cancel()
-        _statusMessage.value = null
-        val id = "trailer_${item.id}_${candidate.url.hashCode()}"
-        playerController.startPlayback(
-            mediaId = id,
-            title = candidate.title,
-            subtitle = item.title,
-            streamUrl = stream.url,
-            voiceOver = stream.provider,
-            quality = if (stream.height > 0) "${stream.height}p" else "Авто",
-            persistProgress = false
-        )
-        _dispatchState.update { it.copy(activePlayerMediaId = id, activeOverlay = OverlayLayer.NONE) }
+        startPlaybackSession(PlaybackRequest(
+            mediaId = "trailer_${item.id}_${candidate.url.hashCode()}",
+            title = candidate.title, subtitle = item.title, url = stream.url,
+            voice = stream.provider, quality = if (stream.height > 0) "${stream.height}p" else "Авто",
+            origin = PlaybackOrigin.TRAILER
+        ))
     }
 
     fun playExternalStream(title: String, streamUrl: String, voice: String, quality: String) {
-        if (!streamUrl.startsWith("content://")) { _statusMessage.value = "Недопустимый локальный файл"; return }
-        val id = "ext_${streamUrl.hashCode()}"
-        _dispatchState.update {
-            it.copy(activePlayerMediaId = id, activeOverlay = OverlayLayer.NONE)
+        onlineJob?.cancel()
+        startPlaybackSession(PlaybackRequest(
+            mediaId = "ext_${streamUrl.hashCode()}", title = title.ifBlank { "Локальное видео" },
+            subtitle = "Локальный файл", url = streamUrl, voice = voice, quality = quality,
+            origin = PlaybackOrigin.LOCAL_FILE
+        ))
+    }
+
+    private fun startPlaybackSession(request: PlaybackRequest) {
+        if (!request.isValid()) {
+            _statusMessage.value = "Недопустимый адрес воспроизведения"
+            return
         }
+        _statusMessage.value = null
         playerController.startPlayback(
-            mediaId = id,
-            title = title,
-            subtitle = "Локальный или внешний поток",
-            streamUrl = streamUrl,
-            voiceOver = voice,
-            quality = quality
+            mediaId = request.mediaId, title = request.title, subtitle = request.subtitle,
+            streamUrl = request.url, voiceOver = request.voice, quality = request.quality,
+            seasonNumber = request.season, episodeNumber = request.episode,
+            resumePositionMs = request.resumePositionMs, persistProgress = request.persistProgress
         )
+        _dispatchState.update { it.copy(activePlayerMediaId = request.mediaId, activeOverlay = OverlayLayer.NONE) }
     }
 
     fun exitPlayer() {
