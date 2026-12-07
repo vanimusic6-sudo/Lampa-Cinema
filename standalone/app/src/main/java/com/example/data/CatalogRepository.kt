@@ -31,9 +31,12 @@ class CatalogRepository(context: Context?=null) {
         val query = route + (if ('?' in route) "&" else "?") + "email="
         val hosts = (listOf(activeCub) + cubMirrors).distinct()
         var failure: Throwable = java.io.IOException("Каталог CUB недоступен")
+        val deadline = android.os.SystemClock.elapsedRealtime() + timeoutMs.coerceIn(4000L, 12000L)
         for (host in hosts) {
             currentCoroutineContext().ensureActive()
-            val result = LampaNetworkClient.fetchText("https://tmdb.$host/$query", timeoutMs=timeoutMs.coerceAtMost(3500L))
+            val remaining = deadline - android.os.SystemClock.elapsedRealtime()
+            if (remaining < 1000L) break
+            val result = LampaNetworkClient.fetchText("https://tmdb.$host/$query", timeoutMs=remaining.coerceAtMost(2500L))
             val response = result.getOrNull()
             if (response != null && runCatching {
                 val json = JSONObject(response.body)
@@ -94,8 +97,11 @@ class CatalogRepository(context: Context?=null) {
             completed.second.forEach{live.putIfAbsent(it.id,it)}
             if(live.isNotEmpty())onPartial((live.values+old).distinctBy{it.id})
         }
-        tmdb?.await()?.forEach{live[it.id]=it}
-        val result=live.values.toList().ifEmpty{old.ifEmpty{cachedLiveItems}}
+        tmdb?.await()?.forEach { item ->
+            val prior = live[item.id]
+            live[item.id] = if (prior != null) item.copy(seasons = item.seasons.ifEmpty { prior.seasons }) else item
+        }
+        val result=(live.values + old).distinctBy{it.id}.ifEmpty{cachedLiveItems}
         if(result.isNotEmpty())cachedLiveItems=result
         result
     }
@@ -133,14 +139,21 @@ class CatalogRepository(context: Context?=null) {
             val genres = obj.optJSONArray("genres")?.let { array -> (0 until array.length()).mapNotNull { array.optJSONObject(it)?.optString("name")?.takeIf(String::isNotBlank) } }.orEmpty()
             val videos = obj.optJSONObject("videos")?.optJSONArray("results") ?: JSONArray()
             val trailer = (0 until videos.length()).mapNotNull { videos.optJSONObject(it) }.filter { it.optString("site") == "YouTube" && it.optString("type") == "Trailer" && it.optString("key").matches(Regex("[A-Za-z0-9_-]{11}")) }.sortedByDescending { it.optBoolean("official") }.firstOrNull()
-            val seasons = if(type == "tv") obj.optJSONArray("seasons")?.let { array -> (0 until minOf(array.length(), 60)).mapNotNull { i ->
-                val season = array.optJSONObject(i) ?: return@mapNotNull null
-                val number = season.optInt("season_number", -1).takeIf { it >= 0 } ?: return@mapNotNull null
-                Season(number, season.optString("name").ifBlank { "Сезон $number" }, emptyList())
-            }.distinctBy { it.seasonNumber }.sortedBy { it.seasonNumber } }.orEmpty() else emptyList()
+            val seasons = if(type == "tv") parseSeasons(obj, item.id) else emptyList()
             return item.copy(tagline = obj.optString("tagline").takeUnless { it == "null" }.orEmpty(), overview = obj.optString("overview").ifBlank { item.overview }, runtimeMinutes = obj.optInt("runtime", 0).coerceAtLeast(0), genres = genres.ifEmpty { item.genres }, seasons = seasons.ifEmpty{item.seasons}, trailerUrl = trailer?.let { "https://www.youtube.com/watch?v=" + it.optString("key") }.orEmpty())
         }
-        return item
+        // Public CUB search may contain more metadata than the original row, even without a TMDB key.
+        val query = item.title.trim().take(150)
+        if (query.length < 2) return item
+        val raw = fetchCub("search/$type?query="+encode(query)).getOrNull()?.body ?: return item
+        val match = parseTmdbTrending(raw,imageMirror,type).firstOrNull { it.id == item.id } ?: return item
+        return item.copy(
+            overview = match.overview.ifBlank { item.overview },
+            genres = match.genres.ifEmpty { item.genres },
+            seasons = match.seasons.ifEmpty { item.seasons },
+            posterUrl = match.posterUrl.ifBlank { item.posterUrl },
+            backdropUrl = match.backdropUrl.ifBlank { item.backdropUrl }
+        )
     }
 
     suspend fun season(item: MediaItem, number: Int, mirror: String, imageMirror: String, apiKey:String=""): List<Episode> {
@@ -410,7 +423,7 @@ class CatalogRepository(context: Context?=null) {
     }
 
     private fun genreNames(ids: JSONArray?): List<String> {
-        val names = mapOf(28 to "Боевик", 12 to "Приключения", 16 to "Анимация", 35 to "Комедия", 80 to "Криминал", 99 to "Документальный", 18 to "Драма", 10751 to "Семейный", 14 to "Фэнтези", 36 to "История", 27 to "Ужасы", 10402 to "Музыка", 9648 to "Детектив", 10749 to "Мелодрама", 878 to "Фантастика", 53 to "Триллер", 10765 to "Фантастика и фэнтези")
+        val names = mapOf(10759 to "Приключения",10768 to "Военные и политические",28 to "Боевик", 12 to "Приключения", 16 to "Анимация", 35 to "Комедия", 80 to "Криминал", 99 to "Документальный", 18 to "Драма", 10751 to "Семейный", 14 to "Фэнтези", 36 to "История", 27 to "Ужасы", 10402 to "Музыка", 9648 to "Детектив", 10749 to "Мелодрама", 878 to "Фантастика", 53 to "Триллер", 10765 to "Фантастика и фэнтези")
         return ids?.let { a -> (0 until a.length()).mapNotNull { names[a.optInt(it)] }.distinct() }.orEmpty()
     }
 }
