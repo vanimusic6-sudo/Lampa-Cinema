@@ -35,6 +35,7 @@ fun CinemaArtworkImage(
     showFallbackTitle: Boolean = true
 ) {
     var loadFailed by remember(imageUrl) { mutableStateOf(false) }
+    var activeUrl by remember(imageUrl){mutableStateOf(imageUrl)}
     val accent = Color(accentColorHex)
 
     Box(
@@ -51,12 +52,16 @@ fun CinemaArtworkImage(
         if (imageUrl.isNotBlank() && !loadFailed) {
             AsyncImage(
                 model = ImageRequest.Builder(LocalContext.current)
-                    .data(imageUrl)
+                    .data(activeUrl)
                     .crossfade(320)
                     .build(),
                 contentDescription = contentDescription,
                 contentScale = ContentScale.Crop,
-                onError = { loadFailed = true },
+                onError = {
+                    val host=runCatching{java.net.URI(activeUrl).host}.getOrNull()
+                    val alternate=when(host){"imagetmdb.com"->activeUrl.replace("https://imagetmdb.com/","https://image.tmdb.org/");"image.tmdb.org"->activeUrl.replace("https://image.tmdb.org/","https://imagetmdb.com/");else->activeUrl}
+                    if(activeUrl==imageUrl&&alternate!=activeUrl)activeUrl=alternate else loadFailed=true
+                },
                 modifier = Modifier.fillMaxSize()
             )
         } else if (showFallbackTitle) {

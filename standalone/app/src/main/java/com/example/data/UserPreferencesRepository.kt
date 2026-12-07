@@ -27,7 +27,9 @@ data class UserPreferences(
     val preferredImageMirror: String = "https://imagetmdb.com",
     val preferredQuality: String = "4K UHD",
     val autoPlayNextEpisode: Boolean = true,
-    val pluginTimeoutMs: Long = 8000L
+    val pluginTimeoutMs: Long = 8000L,
+    val tmdbApiKey:String = "",
+    val heroEnabled:Boolean = true
 )
 
 private val Context.cinemaDataStore: DataStore<Preferences> by preferencesDataStore(name = "lampa_cinema_prefs")
@@ -45,6 +47,8 @@ class UserPreferencesRepository(private val context: Context) {
         val PREFERRED_QUALITY = stringPreferencesKey("preferred_quality")
         val AUTOPLAY_NEXT = booleanPreferencesKey("autoplay_next")
         val PLUGIN_TIMEOUT_MS = longPreferencesKey("plugin_timeout_ms")
+        val TMDB_KEY = stringPreferencesKey("tmdb_api_key")
+        val HERO_ENABLED = booleanPreferencesKey("hero_enabled")
     }
 
     val preferencesFlow: Flow<UserPreferences> = context.cinemaDataStore.data.map { prefs ->
@@ -62,10 +66,14 @@ class UserPreferencesRepository(private val context: Context) {
             preferredImageMirror = prefs[Keys.PREFERRED_IMAGE_MIRROR] ?: "https://imagetmdb.com",
             preferredQuality = prefs[Keys.PREFERRED_QUALITY] ?: "4K UHD",
             autoPlayNextEpisode = prefs[Keys.AUTOPLAY_NEXT] ?: true,
-            pluginTimeoutMs = prefs[Keys.PLUGIN_TIMEOUT_MS] ?: 8000L
+            pluginTimeoutMs = prefs[Keys.PLUGIN_TIMEOUT_MS] ?: 8000L,
+            tmdbApiKey = prefs[Keys.TMDB_KEY].orEmpty(),
+            heroEnabled = prefs[Keys.HERO_ENABLED] ?: true
         )
     }
 
+    suspend fun setTmdbApiKey(key:String) { context.cinemaDataStore.edit { it[Keys.TMDB_KEY]=key.trim().take(128) } }
+    suspend fun setHeroEnabled(enabled:Boolean) { context.cinemaDataStore.edit { it[Keys.HERO_ENABLED]=enabled } }
     suspend fun setTvDisplayMode(mode: TvDisplayMode) {
         context.cinemaDataStore.edit { it[Keys.TV_DISPLAY_MODE] = mode.name }
     }

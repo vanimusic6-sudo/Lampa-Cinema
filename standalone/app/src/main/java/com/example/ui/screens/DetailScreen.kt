@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -191,12 +192,14 @@ fun DetailScreen(
 
                     Text(
                         text = item.title,
+                        maxLines=3,overflow=TextOverflow.Ellipsis,
                         style = MaterialTheme.typography.headlineLarge,
                         color = SilkWhite
                     )
                     if (item.originalTitle.isNotBlank()) {
                         Text(
                             text = "${item.originalTitle} · ${CinemaPresentation.buildMetaLine(item)}",
+                            maxLines=2,overflow=TextOverflow.Ellipsis,
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -221,13 +224,14 @@ fun DetailScreen(
                         colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
                         modifier = Modifier
                             .weight(1f)
-                            .height(50.dp)
+                            .heightIn(min=50.dp)
                             .testTag("detail_play_button")
                     ) {
                         Icon(Icons.Rounded.PlayArrow, contentDescription = null)
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
                             text = if (progress != null && progress.positionMs > 5000L) "Продолжить" else "Смотреть",
+                            maxLines=2,overflow=TextOverflow.Ellipsis,
                             style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
                         )
                     }
@@ -237,7 +241,7 @@ fun DetailScreen(
                         shape = RoundedCornerShape(16.dp),
                         border = BorderStroke(1.dp, tokens.glassBorder),
                         modifier = Modifier
-                            .height(50.dp)
+                            .heightIn(min=50.dp)
                             .testTag("detail_sources_button")
                     ) {
                         Icon(Icons.Rounded.Tune, contentDescription = null, tint = SilkWhite)
@@ -253,7 +257,7 @@ fun DetailScreen(
                         border = BorderStroke(1.dp, tokens.glassBorder),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(48.dp)
+                            .heightIn(min=48.dp)
                             .testTag("detail_trailer_button")
                     ) {
                         Icon(Icons.Rounded.Movie, contentDescription = null, tint = tokens.ratingGold)

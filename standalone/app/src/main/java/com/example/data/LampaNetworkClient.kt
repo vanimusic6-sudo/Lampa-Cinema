@@ -99,18 +99,13 @@ object LampaNetworkClient {
     }
 
     suspend fun benchmarkMirrors(): List<MirrorStatus> = coroutineScope {
-        val targets = listOf(
-            "https://apitmdb.cub.red" to "CUB TMDB Proxy",
-            "https://tmdb.cub.red" to "CUB TMDB Alt",
-            "https://imagetmdb.com" to "ImageTMDB CDN",
-            "https://api.themoviedb.org" to "TMDB Official"
-        )
+        val targets = listOf("https://tmdb.cub.red/?sort=now_playing&email=" to "Каталог CUB", "https://skaz.tv/onlines.js" to "Сервис Skaz")
         targets.map { (host, label) ->
             async(Dispatchers.IO) {
                 val startNs = System.nanoTime()
                 val ok = runCatching {
-                    val req = Request.Builder().url(host).head().build()
-                    client.newCall(req).execute().use { it.code < 500 }
+                    val req = Request.Builder().url(host).get().build()
+                    client.newCall(req).execute().use { it.isSuccessful }
                 }.getOrDefault(false)
                 val latency = if (ok) ((System.nanoTime() - startNs) / 1_000_000L).coerceAtLeast(1L) else -1L
                 MirrorStatus(host = host, label = label, latencyMs = latency, isHealthy = ok)

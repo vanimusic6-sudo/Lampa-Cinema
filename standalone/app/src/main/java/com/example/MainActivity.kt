@@ -204,7 +204,8 @@ private fun LampaCinemaRoot(
                                 onOpenDetail = { viewModel.openDetail(it.id) },
                                 onPlayItem = { viewModel.playMediaItem(it) },
                                 onToggleBookmark = { viewModel.toggleBookmark(it.id) },
-                                onRefresh = viewModel::refreshCatalog
+                                onRefresh = viewModel::refreshCatalog,
+                                heroEnabled = prefs.heroEnabled
                             )
 
                             AppDestination.SEARCH -> SearchScreen(
@@ -234,6 +235,9 @@ private fun LampaCinemaRoot(
                                 onAllowLanHttpChange = viewModel::setAllowLanHttp,
                                 onTorServerUrlSave = viewModel::setTorServerUrl,
                                 onSelectTmdbMirror = viewModel::setPreferredTmdbMirror,
+                                onTmdbKeySave = viewModel::setTmdbApiKey,
+                                onSelectImageMirror = viewModel::setPreferredImageMirror,
+                                onHeroEnabledChange = viewModel::setHeroEnabled,
                                 onSelectQuality = viewModel::setPreferredQuality,
                                 onBenchmarkMirrors = viewModel::benchmarkMirrors,
                                 onClearHistory = viewModel::clearWatchHistory

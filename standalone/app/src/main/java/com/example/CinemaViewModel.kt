@@ -27,6 +27,7 @@ import com.example.model.StreamSource
 import com.example.player.CinemaPlayerController
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -50,6 +51,7 @@ data class MainCinemaUiState(
     val bookmarkedIds: Set<String> = emptySet(),
     val historyMap: Map<String, PlaybackProgress> = emptyMap(),
     val searchQuery: String = "",
+    val searchResults:List<MediaItem> = emptyList(),
     val mirrorStatuses: List<MirrorStatus> = emptyList(),
     val isBenchmarkingMirrors: Boolean = false,
     val statusMessage: String? = null
@@ -157,6 +159,7 @@ class CinemaViewModel(application: Application) : AndroidViewModel(application) 
             bookmarkedIds = bookmarks,
             historyMap = history.associateBy { it.mediaId },
             searchQuery = query,
+            searchResults = searchResults,
             mirrorStatuses = mirrors,
             isBenchmarkingMirrors = bench,
             statusMessage = statusMsg
@@ -171,11 +174,11 @@ class CinemaViewModel(application: Application) : AndroidViewModel(application) 
             _isLoading.value = true
             try {
                 val prefs = prefsRepo.preferencesFlow.first()
-                val items = catalogRepo.loadCatalog(prefs.preferredTmdbMirror, prefs.preferredImageMirror) { partial -> _catalog.value=partial }
+                val items = catalogRepo.loadCatalog(prefs.preferredTmdbMirror, prefs.preferredImageMirror,prefs.tmdbApiKey) { partial -> _catalog.value=partial }
                 kotlinx.coroutines.currentCoroutineContext().ensureActive()
                 if (items.isNotEmpty()) { _catalog.value = items; _statusMessage.value=null }
                 else _statusMessage.value = "Каталог недоступен. Проверьте подключение."
-            } finally { _isLoading.value = false }
+            } finally { if(kotlinx.coroutines.currentCoroutineContext().isActive) _isLoading.value = false }
         }
     }
 
@@ -192,7 +195,7 @@ class CinemaViewModel(application: Application) : AndroidViewModel(application) 
         val item = uiState.value.allCatalog.firstOrNull { it.id == mediaId } ?: return
         detailJob = viewModelScope.launch {
             val prefs = preferences.value
-            val detail = catalogRepo.details(item, prefs.preferredTmdbMirror, prefs.preferredImageMirror)
+            val detail = catalogRepo.details(item, prefs.preferredTmdbMirror, prefs.preferredImageMirror, prefs.tmdbApiKey)
             if (_dispatchState.value.selectedMediaId != mediaId) return@launch
             _catalog.update { list -> list.map { if (it.id == mediaId) detail else it } }
             _searchResults.update { list -> list.map { if (it.id == mediaId) detail else it } }
@@ -204,7 +207,7 @@ class CinemaViewModel(application: Application) : AndroidViewModel(application) 
         seasonJob?.cancel()
         seasonJob = viewModelScope.launch {
             val prefs = preferences.value
-            val episodes = catalogRepo.season(item, number, prefs.preferredTmdbMirror, prefs.preferredImageMirror)
+            val episodes = catalogRepo.season(item, number, prefs.preferredTmdbMirror, prefs.preferredImageMirror, prefs.tmdbApiKey)
             kotlinx.coroutines.currentCoroutineContext().ensureActive()
             if (_dispatchState.value.selectedMediaId != item.id) return@launch
             fun update(list: List<MediaItem>) = list.map { entry -> if (entry.id == item.id) entry.copy(seasons = entry.seasons.map { if (it.seasonNumber == number) it.copy(episodes = episodes) else it }) else entry }
@@ -257,7 +260,7 @@ class CinemaViewModel(application: Application) : AndroidViewModel(application) 
         searchJob = viewModelScope.launch {
             kotlinx.coroutines.delay(300)
             val prefs = preferences.value
-            val results = catalogRepo.search(query, prefs.preferredTmdbMirror, prefs.preferredImageMirror)
+            val results = catalogRepo.search(query, prefs.preferredTmdbMirror, prefs.preferredImageMirror, prefs.tmdbApiKey)
             if (_searchQuery.value == query.take(150)) _searchResults.value = results
         }
     }
@@ -355,6 +358,9 @@ class CinemaViewModel(application: Application) : AndroidViewModel(application) 
         prefsRepo.setPreferredTmdbMirror(mirror)
         refreshCatalog()
     }
+    fun setTmdbApiKey(key:String)=viewModelScope.launch { prefsRepo.setTmdbApiKey(key);refreshCatalog() }
+    fun setPreferredImageMirror(mirror:String)=viewModelScope.launch { prefsRepo.setPreferredImageMirror(mirror);refreshCatalog() }
+    fun setHeroEnabled(enabled:Boolean)=viewModelScope.launch { prefsRepo.setHeroEnabled(enabled) }
     fun setPreferredQuality(quality: String) = viewModelScope.launch { prefsRepo.setPreferredQuality(quality) }
     fun setAutoPlayNext(enabled: Boolean) = viewModelScope.launch { prefsRepo.setAutoPlayNextEpisode(enabled) }
 

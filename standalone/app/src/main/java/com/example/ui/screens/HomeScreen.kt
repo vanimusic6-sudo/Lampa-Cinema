@@ -36,6 +36,7 @@ fun HomeScreen(
     onPlayItem: (MediaItem) -> Unit,
     onToggleBookmark: (MediaItem) -> Unit,
     onRefresh: () -> Unit,
+    heroEnabled:Boolean=true,
     modifier: Modifier = Modifier
 ) {
     val tokens = LocalCinemaTokens.current
@@ -68,7 +69,7 @@ fun HomeScreen(
             .background(ObsidianVoid),
         contentPadding = PaddingValues(bottom = if (tokens.isTvLayout) 48.dp else 112.dp)
     ) {
-        item(key = "hero_carousel") {
+        if(heroEnabled&&uiState.heroItems.isNotEmpty())item(key = "hero_carousel") {
             HeroCarousel(
                 items = uiState.heroItems,
                 bookmarkedIds = uiState.bookmarkedIds,

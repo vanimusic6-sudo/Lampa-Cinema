@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -290,39 +291,44 @@ private fun HeroSlide(
             Spacer(modifier = Modifier.height(2.dp))
 
             Row(
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier=Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 HeroFocusableButton(
+                    modifier=Modifier.weight(1f),
                     isPrimary = true,
                     testTag = "hero_play_${item.id}",
                     onClick = onPlay
                 ) {
-                    Icon(
+                    if(isTv) { Icon(
                         imageVector = Icons.Rounded.PlayArrow,
                         contentDescription = null,
                         modifier = Modifier.size(22.dp)
                     )
-                    Spacer(modifier = Modifier.width(6.dp))
+                    Spacer(modifier = Modifier.width(6.dp)) }
                     Text(
                         text = "Смотреть",
+                        maxLines=1,overflow=TextOverflow.Ellipsis,
                         style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
                     )
                 }
 
                 HeroFocusableButton(
+                    modifier=Modifier.weight(1f),
                     isPrimary = false,
                     testTag = "hero_detail_${item.id}",
                     onClick = onDetail
                 ) {
-                    Icon(
+                    if(isTv) { Icon(
                         imageVector = Icons.Rounded.Info,
                         contentDescription = null,
                         modifier = Modifier.size(18.dp)
                     )
-                    Spacer(modifier = Modifier.width(6.dp))
+                    Spacer(modifier = Modifier.width(6.dp)) }
                     Text(
                         text = "О фильме",
+                        maxLines=1,overflow=TextOverflow.Ellipsis,
                         style = MaterialTheme.typography.labelLarge
                     )
                 }
@@ -346,6 +352,7 @@ private fun HeroSlide(
 
 @Composable
 private fun HeroFocusableButton(
+    modifier:Modifier=Modifier,
     isPrimary: Boolean,
     testTag: String,
     onClick: () -> Unit,
@@ -365,11 +372,11 @@ private fun HeroFocusableButton(
             shape = RoundedCornerShape(16.dp),
             colors = ButtonDefaults.buttonColors(
                 containerColor = MaterialTheme.colorScheme.primary,
-                contentColor = SilkWhite
+                contentColor = ObsidianVoid
             ),
-            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 13.dp),
-            modifier = Modifier
-                .height(48.dp)
+            contentPadding = PaddingValues(horizontal = 7.dp, vertical = 8.dp),
+            modifier = modifier
+                .heightIn(min=48.dp)
                 .graphicsLayer {
                     scaleX = scale
                     scaleY = scale
@@ -396,9 +403,9 @@ private fun HeroFocusableButton(
                 width = if (focused) 2.dp else 1.dp,
                 color = if (focused) tokens.focusRing else tokens.glassBorder
             ),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 13.dp),
-            modifier = Modifier
-                .height(48.dp)
+            contentPadding = PaddingValues(horizontal = 7.dp, vertical = 8.dp),
+            modifier = modifier
+                .heightIn(min=48.dp)
                 .graphicsLayer {
                     scaleX = scale
                     scaleY = scale

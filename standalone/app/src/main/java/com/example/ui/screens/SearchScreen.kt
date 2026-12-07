@@ -52,17 +52,17 @@ fun SearchScreen(
     modifier: Modifier = Modifier
 ) {
     val tokens = LocalCinemaTokens.current
-    val filteredItems = remember(uiState.searchQuery, uiState.allCatalog) {
+    val filteredItems = remember(uiState.searchQuery, uiState.allCatalog,uiState.searchResults) {
         val q = uiState.searchQuery.trim()
         if (q.isEmpty()) {
             uiState.allCatalog
         } else {
-            uiState.allCatalog.filter { item ->
+            (uiState.searchResults + uiState.allCatalog.filter { item ->
                 item.title.contains(q, ignoreCase = true) ||
                     item.originalTitle.contains(q, ignoreCase = true) ||
                     item.genres.any { it.contains(q, ignoreCase = true) } ||
                     item.overview.contains(q, ignoreCase = true)
-            }
+            }).distinctBy{it.id}
         }
     }
 

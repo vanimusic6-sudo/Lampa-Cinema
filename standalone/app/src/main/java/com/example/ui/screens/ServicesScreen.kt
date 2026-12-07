@@ -60,7 +60,7 @@ import kotlinx.coroutines.withContext
     LaunchedEffect(dialog, requestId) {
         if (dialog) pairing.start { next -> state = next; if(next == SkazPairingState.Approved) approved = true }
     }
-    fun open(url: String) { runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) } }
+    fun open(url: String) { if(!SkazPairingPolicy.allowedLink(url))return;runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }.onFailure{android.widget.Toast.makeText(context,"Не удалось открыть ссылку. Используйте QR-код.",android.widget.Toast.LENGTH_LONG).show()} }
     Surface(shape=RoundedCornerShape(24.dp), color=MaterialTheme.colorScheme.surface) {
         Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement=Arrangement.spacedBy(12.dp)) {
             Text("Capsule Online", style=MaterialTheme.typography.titleLarge)
@@ -82,8 +82,8 @@ import kotlinx.coroutines.withContext
                         Bitmap.createBitmap(pixels,matrix.width,matrix.height,Bitmap.Config.ARGB_8888).asImageBitmap()
                     }.getOrNull() }
                     Text("Отсканируйте QR и подтвердите вход в личном кабинете или Telegram.")
-                    qr?.let { Image(it,contentDescription="QR-код активации Skaz",modifier=Modifier.size(200.dp)) }
-                    Text(current.code, style=MaterialTheme.typography.headlineMedium, letterSpacing=3.sp)
+                    qr?.let { Image(it,contentDescription="QR-код активации Skaz",modifier=Modifier.sizeIn(maxWidth=200.dp,maxHeight=200.dp).fillMaxWidth().aspectRatio(1f)) }
+                    Text(current.code, style=MaterialTheme.typography.headlineMedium, letterSpacing=3.sp,maxLines=1)
                     Button(onClick={if(SkazPairingPolicy.allowedLink(current.link))open(current.link)},modifier=Modifier.fillMaxWidth()){Text("Открыть ссылку активации")}
                     Text(if(current.connectionLost) "Восстанавливаем связь…" else "Ожидаем подтверждения…", color=MaterialTheme.colorScheme.onSurfaceVariant)
                 }

@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
@@ -36,6 +37,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.TvDisplayMode
 import com.example.data.UserPreferences
@@ -56,13 +59,16 @@ fun SettingsScreen(
     onAllowLanHttpChange: (Boolean) -> Unit,
     onTorServerUrlSave: (String) -> Unit,
     onSelectTmdbMirror: (String) -> Unit,
+    onTmdbKeySave:(String)->Unit,
+    onSelectImageMirror:(String)->Unit,
+    onHeroEnabledChange:(Boolean)->Unit,
     onSelectQuality: (String) -> Unit,
     onBenchmarkMirrors: () -> Unit,
     onClearHistory: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val tokens = LocalCinemaTokens.current
-    var torInput by remember(prefs.torServerUrl) { mutableStateOf(prefs.torServerUrl) }
+    var apiInput by remember(prefs.tmdbApiKey) { mutableStateOf(prefs.tmdbApiKey) }
 
     LazyColumn(
         modifier = modifier
@@ -106,7 +112,7 @@ fun SettingsScreen(
                             color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
                             modifier = Modifier
                                 .weight(1f)
-                                .height(48.dp)
+                                .heightIn(min=48.dp)
                                 .clickable { onTvModeChange(mode) }
                                 .testTag("tv_mode_${mode.name}")
                         ) {
@@ -114,14 +120,15 @@ fun SettingsScreen(
                                 Text(
                                     text = mode.label.substringBefore(' '),
                                     style = MaterialTheme.typography.labelLarge,
-                                    color = SilkWhite,
-                                    maxLines = 1
+                                    color = if(selected)ObsidianVoid else SilkWhite,
+                                    maxLines = 2, overflow=TextOverflow.Ellipsis
                                 )
                             }
                         }
                     }
                 }
 
+                SettingsToggleRow("Рекомендательный баннер","Показывать крупный баннер на главной",prefs.heroEnabled,onHeroEnabledChange,"hero_enabled")
                 SettingsToggleRow(
                     title = "Снизить интенсивность анимаций",
                     subtitle = "Отключает авто-прокрутку Hero и spring-масштабирование",
@@ -151,7 +158,7 @@ fun SettingsScreen(
                             color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
                             modifier = Modifier
                                 .weight(1f)
-                                .height(48.dp)
+                                .heightIn(min=48.dp)
                                 .clickable { onSelectQuality(q) }
                         ) {
                             Box(contentAlignment = Alignment.Center) {
@@ -169,60 +176,23 @@ fun SettingsScreen(
         item(key = "settings_network") {
             SettingsCard(title = "Каталог и сеть") {
                 Text(
-                    text = "Основное зеркало каталога TMDB",
+                    text = "Каталог CUB и TMDB",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                CinemaHostPolicy.tmdbMirrors.filter { it != "https://api.themoviedb.org" }.forEach { mirror ->
-                    val active = prefs.preferredTmdbMirror == mirror
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = if (active) MaterialTheme.colorScheme.primary.copy(alpha = 0.24f) else MaterialTheme.colorScheme.surfaceVariant,
-                        border = BorderStroke(1.dp, if (active) MaterialTheme.colorScheme.primary else tokens.glassBorder),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(48.dp)
-                            .clickable { onSelectTmdbMirror(mirror) }
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 14.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text(mirror, style = MaterialTheme.typography.bodyMedium, color = SilkWhite)
-                            if (active) {
-                                Text("Выбрано", style = MaterialTheme.typography.labelSmall, color = tokens.ratingGold)
-                            }
+                Text("CUB работает без ключа. Для расширенных метаданных TMDB добавьте собственный API-ключ.",style=MaterialTheme.typography.bodyMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                OutlinedTextField(value=apiInput,onValueChange={apiInput=it.take(128)},label={Text("API-ключ TMDB")},singleLine=true,visualTransformation=PasswordVisualTransformation(),modifier=Modifier.fillMaxWidth())
+                Button(onClick={onTmdbKeySave(apiInput)},modifier=Modifier.fillMaxWidth()){Text("Сохранить и обновить каталог")}
+                Text("Сервер изображений",style=MaterialTheme.typography.titleMedium)
+                CinemaHostPolicy.imageMirrors.forEach{host ->
+                    Surface(shape=RoundedCornerShape(12.dp),color=if(prefs.preferredImageMirror==host)MaterialTheme.colorScheme.primary.copy(alpha=.20f) else MaterialTheme.colorScheme.surfaceVariant,modifier=Modifier.fillMaxWidth().clickable{onSelectImageMirror(host)}){
+                        Row(Modifier.padding(12.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                            Text(host.removePrefix("https://"),Modifier.weight(1f),maxLines=2,overflow=TextOverflow.Ellipsis)
+                            if(prefs.preferredImageMirror==host)Text("Выбрано",color=tokens.ratingGold,style=MaterialTheme.typography.labelSmall)
                         }
                     }
                 }
-
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(
-                        onClick = onBenchmarkMirrors,
-                        enabled = !isBenchmarking,
-                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(48.dp)
-                            .testTag("benchmark_mirrors_button")
-                    ) {
-                        Icon(Icons.Rounded.Speed, contentDescription = null)
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(if (isBenchmarking) "Проверка…" else "Пинг зеркал")
-                    }
-
-                    OutlinedButton(
-                        onClick = onClearHistory,
-                        border = BorderStroke(1.dp, tokens.glassBorder),
-                        modifier = Modifier
-                            .height(48.dp)
-                            .testTag("clear_history_button")
-                    ) {
-                        Text("Очистить историю", color = SilkWhite)
-                    }
-                }
-
+                Button(onClick=onBenchmarkMirrors,enabled=!isBenchmarking,modifier=Modifier.fillMaxWidth().testTag("benchmark_mirrors_button")){Text(if(isBenchmarking)"Проверка…" else "Проверить подключение")}
                 mirrorStatuses.forEach { st ->
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -239,10 +209,11 @@ fun SettingsScreen(
             }
         }
 
+        item(key="history"){SettingsCard("История просмотров"){OutlinedButton(onClick=onClearHistory,modifier=Modifier.fillMaxWidth().testTag("clear_history_button")){Text("Очистить историю")}}}
         item(key = "settings_about") {
             SettingsCard(title = "О Lampa Cinema") {
                 Text(
-                    text = "Версия 2.0 (Native Jetpack Compose + CinemaNative v2 Push Bridge). Адаптировано для смартфонов и Android TV.",
+                    text = "Lampa Cinema Standalone · нативное приложение для смартфонов и Android TV.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
