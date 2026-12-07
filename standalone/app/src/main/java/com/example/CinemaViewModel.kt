@@ -51,6 +51,7 @@ data class MainCinemaUiState(
     val bookmarkedIds: Set<String> = emptySet(),
     val historyMap: Map<String, PlaybackProgress> = emptyMap(),
     val searchQuery: String = "",
+    val isSearching: Boolean = false,
     val searchResults:List<MediaItem> = emptyList(),
     val relatedItems:List<MediaItem> = emptyList(),
     val mirrorStatuses: List<MirrorStatus> = emptyList(),
@@ -95,6 +96,7 @@ class CinemaViewModel(application: Application) : AndroidViewModel(application) 
     private val _catalog = MutableStateFlow<List<MediaItem>>(emptyList())
     private val _isLoading = MutableStateFlow(true)
     private val _searchQuery = MutableStateFlow("")
+    private val _isSearching = MutableStateFlow(false)
     private val _mirrors = MutableStateFlow<List<MirrorStatus>>(emptyList())
     private val _isBenchmarkingMirrors = MutableStateFlow(false)
     private val _statusMessage = MutableStateFlow<String?>(null)
@@ -141,7 +143,8 @@ class CinemaViewModel(application: Application) : AndroidViewModel(application) 
         _isBenchmarkingMirrors,
         _statusMessage,
         _related,
-        _detailCache
+        _detailCache,
+        _isSearching
     ) { values ->
         val loading = values[0] as Boolean
         val genre = values[1] as GenreFilter
@@ -172,6 +175,7 @@ class CinemaViewModel(application: Application) : AndroidViewModel(application) 
             bookmarkedIds = bookmarks,
             historyMap = history.associateBy { it.mediaId },
             searchQuery = query,
+            isSearching = values[12] as Boolean,
             searchResults = searchResults,
             mirrorStatuses = mirrors,
             isBenchmarkingMirrors = bench,
@@ -193,25 +197,42 @@ class CinemaViewModel(application: Application) : AndroidViewModel(application) 
                 kotlinx.coroutines.currentCoroutineContext().ensureActive()
                 if (items.isNotEmpty()) { _catalog.value = items; _statusMessage.value=null }
                 else _statusMessage.value = "Каталог недоступен. Проверьте подключение."
-            } finally { if(kotlinx.coroutines.currentCoroutineContext().isActive) _isLoading.value = false }
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (_: Exception) { _statusMessage.value = "Не удалось обновить каталог. Сохранённые карточки доступны." }
+            finally { if(kotlinx.coroutines.currentCoroutineContext().isActive) _isLoading.value = false }
         }
     }
 
     fun loadMoreCatalog(){
         if(catalogueJob?.isActive==true||pageJob?.isActive==true||endReached||nextPage>30)return
         pageJob=viewModelScope.launch{
-            val prefs=prefsRepo.preferencesFlow.first()
-            val items=catalogRepo.loadMore(nextPage,prefs.preferredImageMirror,prefs.tmdbApiKey)
-            kotlinx.coroutines.currentCoroutineContext().ensureActive()
-            val ids=_catalog.value.mapTo(hashSetOf()){it.id}
-            val fresh=items.filter{it.id !in ids}
-            if(fresh.isEmpty()){endReached=true;return@launch}
-            _catalog.update{(it+fresh).distinctBy{row->row.id}}
-            nextPage++
+            try {
+                val prefs=prefsRepo.preferencesFlow.first()
+                // Repeated pages are not proof that the entire catalogue is exhausted.
+                repeat(3) {
+                    if (nextPage > 30) { endReached = true; return@launch }
+                    val items = catalogRepo.loadMore(nextPage,prefs.preferredImageMirror,prefs.tmdbApiKey)
+                    kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                    // Empty data also represents temporary network failure; retry the same page later.
+                    if (items.isEmpty()) return@launch
+                    nextPage++
+                    val ids = _catalog.value.mapTo(hashSetOf()){it.id}
+                    val fresh = items.filter{it.id !in ids}
+                    if(fresh.isNotEmpty()) {
+                        _catalog.update{(it+fresh).distinctBy{row->row.id}}
+                        return@launch
+                    }
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (_: Exception) { /* Existing catalogue remains available. */ }
         }
     }
     fun selectTab(tab: AppDestination) {
         onlineJob?.cancel()
+        detailJob?.cancel()
+        seasonJob?.cancel()
+        _related.value = emptyList()
+        _statusMessage.value = null
         _dispatchState.update {
             it.copy(currentTab = tab, selectedMediaId = null, activeOverlay = OverlayLayer.NONE)
         }
@@ -219,6 +240,7 @@ class CinemaViewModel(application: Application) : AndroidViewModel(application) 
 
     fun openDetail(mediaId: String) {
         onlineJob?.cancel()
+        _statusMessage.value = null
         val item = uiState.value.allCatalog.firstOrNull { it.id == mediaId } ?: return
         _detailCache.update{(listOf(item)+it.filter{old->old.id!=mediaId}).take(100)}
         _dispatchState.update { it.copy(selectedMediaId = mediaId, activeOverlay = OverlayLayer.NONE) }
@@ -263,7 +285,9 @@ class CinemaViewModel(application: Application) : AndroidViewModel(application) 
         onlineJob?.cancel()
         seasonJob?.cancel()
         detailJob?.cancel()
-        _dispatchState.update { it.copy(selectedMediaId = null) }
+        _related.value = emptyList()
+        _statusMessage.value = null
+        _dispatchState.update { it.copy(selectedMediaId = null, activeOverlay = OverlayLayer.NONE) }
     }
 
     fun setOverlay(layer: OverlayLayer) {
@@ -297,15 +321,25 @@ class CinemaViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun updateSearchQuery(query: String) {
-        _searchQuery.value = query.take(150)
+        val bounded = query.take(150)
+        if (_searchQuery.value == bounded) return
+        _searchQuery.value = bounded
         searchJob?.cancel()
         _searchResults.value = emptyList()
-        if (query.trim().length < 2) return
+        _isSearching.value = bounded.trim().length >= 2
+        if (!_isSearching.value) return
         searchJob = viewModelScope.launch {
-            kotlinx.coroutines.delay(300)
-            val prefs = preferences.value
-            val results = catalogRepo.search(query, prefs.preferredTmdbMirror, prefs.preferredImageMirror, prefs.tmdbApiKey)
-            if (_searchQuery.value == query.take(150)) _searchResults.value = results
+            try {
+                kotlinx.coroutines.delay(300)
+                val prefs = preferences.value
+                val results = catalogRepo.search(bounded, prefs.preferredTmdbMirror, prefs.preferredImageMirror, prefs.tmdbApiKey)
+                kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                if (_searchQuery.value == bounded) _searchResults.value = results
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (_: Exception) { /* Local results remain available. */ }
+            finally {
+                if (kotlinx.coroutines.currentCoroutineContext().isActive && _searchQuery.value == bounded) _isSearching.value = false
+            }
         }
     }
 
@@ -389,6 +423,7 @@ class CinemaViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun exitPlayer() {
+        onlineJob?.cancel()
         playerController.stopAndReleaseSurface()
         _dispatchState.update { it.copy(activePlayerMediaId = null) }
     }
@@ -403,8 +438,8 @@ class CinemaViewModel(application: Application) : AndroidViewModel(application) 
     fun benchmarkMirrors() {
         viewModelScope.launch {
             _isBenchmarkingMirrors.value = true
-            _mirrors.value = LampaNetworkClient.benchmarkMirrors()
-            _isBenchmarkingMirrors.value = false
+            try { _mirrors.value = LampaNetworkClient.benchmarkMirrors() }
+            finally { _isBenchmarkingMirrors.value = false }
         }
     }
 
