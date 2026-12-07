@@ -67,7 +67,7 @@ internal fun geminiNavigate(tab:AppDestination,cmd:(String,String)->Unit){
         AppDestination.HOME->cmd("home","")
         AppDestination.SEARCH->cmd("search","")
         AppDestination.COLLECTION->cmd("collection","")
-        AppDestination.EXTENSIONS->cmd("settings","")
+        AppDestination.EXTENSIONS->cmd("services","")
         AppDestination.SETTINGS->cmd("settings","")
         else->Unit
     }
