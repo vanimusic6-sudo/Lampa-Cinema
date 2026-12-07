@@ -92,7 +92,12 @@ internal class SkazOnlineClient(private val store:SkazDeviceStore){
     }
     // The server may return an asynchronous catalogue handle rather than finished rows.
     private suspend fun discover(url: HttpUrl, approval: SkazApproval): String {
-        val initial = request(url, approval)
+        val initial = try {
+            request(url, approval)
+        } catch (e: Refusal) {
+            if (e.code != 404 && e.code != 405) throw e
+            return request(url.newBuilder().setQueryParameter("life", "false").build(), approval)
+        }
         val info = obj(initial) ?: return initial
         if (!(info.optBoolean("life") || info.optInt("life") == 1)) return initial
         val handle = info.optString("memkey")
@@ -130,17 +135,37 @@ internal class SkazOnlineClient(private val store:SkazDeviceStore){
         val approval=withContext(Dispatchers.IO){store.approval()}?:return@withContext Outcome(message="Привяжите устройство Skaz в сервисах")
         val id=item.id.substringAfterLast('_').toIntOrNull()?.takeIf{it>0}?:return@withContext Outcome(message="Нет идентификатора фильма")
         if(item.mediaType!=MediaType.MOVIE&&episode==null)return@withContext Outcome(message="Выберите сезон и серию")
-        val base="https://online3.skaz.tv/".toHttpUrlOrNull()!!
-        val url=base.newBuilder().addPathSegments("lite/events").addQueryParameter("life","true").addQueryParameter("id",id.toString())
-            .addQueryParameter("tmdb_id",id.toString()).addQueryParameter("source","tmdb").addQueryParameter("title",item.title)
-            .addQueryParameter("original_title",item.originalTitle).addQueryParameter("year",item.year.toString())
-            .addQueryParameter("serial",if(item.mediaType==MediaType.MOVIE)"0" else "1").addQueryParameter("similar","false").addQueryParameter("clarification","0").build()
-        val raw=try{discover(url,approval)}catch(e:CancellationException){throw e}catch(e:Refusal){return@withContext Outcome(message=if(e.code in listOf(401,403))"Skaz отклонил авторизацию. Проверьте подписку." else "Skaz: HTTP ${e.code}")}catch(e:Exception){return@withContext Outcome(message="Не удалось получить каталог Skaz")}
+        var selectedBase: HttpUrl? = null
+        var catalogue: String? = null
+        // Retry only transport/server failures. An explicit access refusal is final.
+        for (host in listOf("online3.skaz.tv", "online4.skaz.tv")) {
+            val candidate = "https://$host/".toHttpUrlOrNull() ?: continue
+            val url = candidate.newBuilder().addPathSegments("lite/events").addQueryParameter("life","true")
+                .addQueryParameter("id",id.toString()).addQueryParameter("tmdb_id",id.toString())
+                .addQueryParameter("source","tmdb").addQueryParameter("title",item.title)
+                .addQueryParameter("original_title",item.originalTitle).addQueryParameter("year",item.year.toString())
+                .addQueryParameter("serial",if(item.mediaType==MediaType.MOVIE)"0" else "1")
+                .addQueryParameter("similar","false").addQueryParameter("clarification","0").build()
+            try {
+                catalogue = discover(url, approval)
+                selectedBase = candidate
+                break
+            } catch(e: CancellationException) { throw e }
+            catch(e: Refusal) {
+                if (e.code < 500) return@withContext Outcome(message=when(e.code) {
+                    401,403 -> "Skaz отклонил авторизацию. Проверьте подписку."
+                    429 -> "Skaz ограничил запросы. Повторите позднее."
+                    else -> "Skaz: HTTP ${e.code}"
+                })
+            } catch(_: IOException) { /* Try the next official mirror on connection failure. */ }
+        }
+        val raw = catalogue ?: return@withContext Outcome(message="Не удалось получить каталог Skaz")
+        val base = selectedBase ?: return@withContext Outcome(message="Нет доступного сервера Skaz")
         val info=obj(raw)
         if(info?.optBoolean("rch")==true||info?.optInt("rch")==1)return@withContext Outcome(message="Источник требует неподдерживаемый RCH-режим")
         if(info?.optBoolean("accsdb")==true||info?.optInt("accsdb")==1)return@withContext Outcome(message="Skaz требует повторной авторизации или подписки")
         val order=if(item.mediaType==MediaType.MOVIE)listOf("alloha","hdrezka","mirkinoz","filmix") else listOf("alloha","hdrezka","vibix","filmix")
-        val providers=rows(raw).filter { row -> !row.has("show") || row.optBoolean("show", true) }.mapNotNull{row->val f=family(row);val u=safe(base,row.optString("url"));if(f in order&&u!=null)f!! to u else null}.distinctBy{it.first}.sortedBy{order.indexOf(it.first)}.take(4)
+        val providers=rows(raw).filter { row -> !row.has("show") || (row.optBoolean("show", true) && row.optInt("show",1) != 0) }.mapNotNull{row->val f=family(row);val u=safe(base,row.optString("url"));if(f in order&&u!=null)f!! to u else null}.distinctBy{it.first}.sortedBy{order.indexOf(it.first)}.take(4)
         data class ProviderResult(val streams: List<StreamSource>, val state: String)
         val results=providers.map{(family,providerUrl)->async{
             val rawResult=try{request(providerUrl,approval)}catch(e:CancellationException){throw e}
