@@ -145,8 +145,19 @@ fun SearchScreen(
                         }
                     }
                 }
-                if(filteredItems.isEmpty()&&uiState.searchQuery.isNotBlank())item(span={GridItemSpan(maxLineSpan)}){
-                    Text("Нет результатов",color=MaterialTheme.colorScheme.onSurfaceVariant,modifier=Modifier.padding(16.dp))
+                if (uiState.isSearching) item(key="search_loading",span={GridItemSpan(maxLineSpan)}) {
+                    Row(
+                        modifier=Modifier.fillMaxWidth().padding(16.dp),
+                        horizontalArrangement=Arrangement.spacedBy(12.dp),
+                        verticalAlignment=Alignment.CenterVertically
+                    ) {
+                        androidx.compose.material3.CircularProgressIndicator(
+                            modifier=Modifier.size(20.dp), strokeWidth=2.dp
+                        )
+                        Text("Ищем в каталоге…",color=MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                } else if(filteredItems.isEmpty()&&uiState.searchQuery.isNotBlank())item(key="search_empty",span={GridItemSpan(maxLineSpan)}){
+                    Text(if(uiState.searchQuery.trim().length<2) "Введите хотя бы два символа" else "Нет результатов",color=MaterialTheme.colorScheme.onSurfaceVariant,modifier=Modifier.padding(16.dp))
                 }
             }
         }
