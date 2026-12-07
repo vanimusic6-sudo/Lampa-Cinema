@@ -290,3 +290,36 @@ test('offline native model keeps scoped playback and queue actions without expor
 
 
 test('native commands validate live route, scope and offline revision before dispatch',()=>{const r=runtime({component:'main'});let frame=r.api.snapshot();assert.equal(r.api.matchesScope(frame.route,frame.scope,0),true);assert.equal(r.api.matchesScope(frame.route,frame.scope,1),false);r.current.component='full';assert.equal(r.api.matchesScope(frame.route,frame.scope,0),false);});
+
+test('Gemini play rejects unknown, malformed and stale catalogue action tokens',()=>{
+ const r=runtime({component:'main'});
+ r.api.snapshot();
+ for(const value of ['https://example.org/video.mp4','0','99999999999999','1e3','-1'])assert.equal(r.api.command('card_play',value),false);
+ r.current.component='full';r.api.snapshot();
+ assert.equal(r.api.command('card_play','123'),false);
+});
+test('built-in services never use the external plugins entry point',()=>{
+ const r=runtime({component:'main'});
+ r.window.capsule_builtin_only=true;
+ assert.equal(r.api.command('plugins',''),false);
+ // No settings root exists in this fixture: do not create a dummy service screen.
+ assert.equal(r.api.command('services',''),false);
+});
+test('Gemini UI routes and bounded bridge recovery remain installed',()=>{
+ const base='native-android/app/src/main/java/';
+ const host=fs.readFileSync(base+'com/vanimusic/lampa/offline/CinemaActivity.kt','utf8');
+ const catalogue=fs.readFileSync(base+'com/vanimusic/lampa/offline/CinemaCatalogue.kt','utf8');
+ const shell=fs.readFileSync(base+'com/vanimusic/lampa/offline/CinemaShell.kt','utf8');
+ const player=fs.readFileSync(base+'com/example/ui/screens/PlayerScreen.kt','utf8');
+ const chrome=fs.readFileSync(base+'com/vanimusic/lampa/offline/CinemaPlayback.kt','utf8');
+ assert.ok(catalogue.includes('com.example.ui.screens.HomeScreen('));
+ assert.ok(catalogue.includes('com.example.ui.screens.CollectionScreen('));
+ assert.ok(shell.includes('GeminiServices(s,wide,act)'));
+ assert.ok(chrome.includes('com.example.ui.screens.PlayerScreen('));
+ assert.doesNotMatch(player,/AndroidView\s*\(|VideoView\s*\(/);
+ assert.match(player,/onValueChangeFinished\s*=\s*\{[^\n]*onSeekTo/);
+ assert.ok(host.includes('delay(12000L)'));
+ assert.ok(host.includes('bridgeBlocked=true'));
+ assert.ok(host.includes('if(ticket!=bridgeTicket||bridgeBlocked)return false'));
+ assert.ok(host.includes('artworkBridgePermits=Semaphore(2)'));
+});
