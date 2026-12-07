@@ -529,6 +529,27 @@ class CinemaViewModel(application: Application) : AndroidViewModel(application) 
         )
     }
 
+    fun playTrailer(item: MediaItem, candidate: com.example.data.TrailerCandidate, stream: com.example.data.NativeTrailerStream) {
+        if (_dispatchState.value.selectedMediaId != item.id || candidate.provider != stream.provider ||
+            !com.example.data.NativeTrailerResolver.validMedia(stream.url, stream.provider)) {
+            _statusMessage.value = "Нет совместимого потока трейлера"
+            return
+        }
+        onlineJob?.cancel()
+        _statusMessage.value = null
+        val id = "trailer_${item.id}_${candidate.url.hashCode()}"
+        playerController.startPlayback(
+            mediaId = id,
+            title = candidate.title,
+            subtitle = item.title,
+            streamUrl = stream.url,
+            voiceOver = stream.provider,
+            quality = if (stream.height > 0) "${stream.height}p" else "Авто",
+            persistProgress = false
+        )
+        _dispatchState.update { it.copy(activePlayerMediaId = id, activeOverlay = OverlayLayer.NONE) }
+    }
+
     fun playExternalStream(title: String, streamUrl: String, voice: String, quality: String) {
         if (!streamUrl.startsWith("content://")) { _statusMessage.value = "Недопустимый локальный файл"; return }
         val id = "ext_${streamUrl.hashCode()}"
