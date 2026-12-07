@@ -118,6 +118,10 @@ class CinemaActivity : MainActivity() {
     private var web: WebView? = null
     private var screen by mutableStateOf(Screen())
     private var inFlight = false
+    private var bridgeTicket=0L
+    private var bridgeDeadline=0L
+    private var bridgeBlocked=false
+    private var bridgeWatchdog:kotlinx.coroutines.Job?=null
     private var busy = false
     private var generation = 0L
     private var loadingSince = 0L
@@ -251,14 +255,42 @@ class CinemaActivity : MainActivity() {
             uri.path in setOf("/lampa-clean/", "/lampa-clean/index.html")
     }
 
+    private fun beginBridgeRequest():Long {
+        val ticket=++bridgeTicket
+        bridgeDeadline=android.os.SystemClock.elapsedRealtime()+12000L
+        bridgeWatchdog?.cancel()
+        bridgeWatchdog=lifecycleScope.launch {
+            delay(12000L)
+            if(ticket==bridgeTicket&&bridgeDeadline!=0L&&!isFinishing) {
+                // Never retry a possibly executed non-idempotent command.
+                // A renderer that did not respond must be explicitly restarted.
+                bridgeBlocked=true
+                generation++;bridgeTicket++;bridgeDeadline=0L
+                inFlight=false;busy=false;pageInFlight=false
+                dispatch.clear();pagePending=null
+                releaseMedia()
+                screen=Screen(route="error",notice="Ядро Лампы не отвечает. Перезапустите приложение.")
+            }
+        }
+        return ticket
+    }
+
+    private fun endBridgeRequest(ticket:Long):Boolean {
+        if(ticket!=bridgeTicket||bridgeBlocked)return false
+        bridgeWatchdog?.cancel();bridgeWatchdog=null;bridgeDeadline=0L
+        return true
+    }
+
     private fun poll() {
         val view=web?:return
-        if(!trustedOrigin()||inFlight||busy||pageInFlight)return
+        if(bridgeBlocked||!trustedOrigin()||inFlight||busy||pageInFlight)return
         inFlight=true
+        val ticket=beginBridgeRequest()
         val stamp=generation
         val force=forceFrame
         forceFrame=false
         view.evaluateJavascript("(function(){try{return (window.CinemaNative && window.CinemaNative.version===1) ? window.CinemaNative.readFrame("+force+") : null}catch(e){return {ready:!!window.show_app,route:'error'}}})()"){raw->
+            if(ticket!=bridgeTicket||bridgeBlocked)return@evaluateJavascript
             lifecycleScope.launch {
                 var verified=false
                 try{
@@ -285,15 +317,17 @@ class CinemaActivity : MainActivity() {
                     syncMedia(next)
                     verified=true
                 }finally{
-                    inFlight=false
-                    if(!busy&&view===web&&!isFinishing&&verified)drainCommands()
+                    if(endBridgeRequest(ticket)){
+                        inFlight=false
+                        if(!busy&&view===web&&!isFinishing&&verified)drainCommands()
+                    }
                 }
             }
         }
     }
 
     private fun send(script:String, kind:String="action"){
-        if(!trustedOrigin()||isFinishing)return
+        if(bridgeBlocked||!trustedOrigin()||isFinishing)return
         val guard="window.CinemaNative && window.CinemaNative.matchesScope("+JSONObject.quote(screen.route)+","+JSONObject.quote(screen.scope)+","+screen.offlineRevision+")"
         dispatch.offer(CinemaDispatch.Request(commandScope(),kind,"(function(){if(!("+guard+"))return false;return ("+script+")})()"))
         drainCommands()
@@ -301,14 +335,15 @@ class CinemaActivity : MainActivity() {
 
     private fun drainCommands(){
         val view=web?:return
-        if(!trustedOrigin()||isFinishing||busy||inFlight||pageInFlight)return
+        if(bridgeBlocked||!trustedOrigin()||isFinishing||busy||inFlight||pageInFlight)return
         if(forceFrame){poll();return}
         val request=dispatch.take(commandScope())
         if(request==null){flushPage();return}
         val stamp=++generation
         busy=true
+        val ticket=beginBridgeRequest()
         view.evaluateJavascript(request.script){raw->
-            if(view!==web||stamp!=generation||isFinishing)return@evaluateJavascript
+            if(view!==web||stamp!=generation||isFinishing||!endBridgeRequest(ticket))return@evaluateJavascript
             busy=false
             if(request.kind=="back"&&raw=="\"exit\""){dispatch.clear();finish();return@evaluateJavascript}
             forceFrame=true
@@ -324,16 +359,17 @@ class CinemaActivity : MainActivity() {
     private fun flushPage(){
         val request=pagePending?:return
         val view=web?:return
-        if(!trustedOrigin()||busy||inFlight||pageInFlight||dispatch.hasPending())return
+        if(bridgeBlocked||!trustedOrigin()||busy||inFlight||pageInFlight||dispatch.hasPending())return
         pagePending=null
         if(screen.route !in setOf("home","catalog")||request.scope!=screen.scope||!screen.canLoadMore)return
         if(request.target==0&&(request.revision!=screen.pageRevision||screen.loading))return
         if(request.target>0&&(screen.route!="home"||screen.pageError||screen.rows.size>=request.target))return
         pageInFlight=true
+        val ticket=beginBridgeRequest()
         val stamp=generation
         val value=if(request.target>0)request.target.toString() else ""
         view.evaluateJavascript("window.CinemaNative && window.CinemaNative.command(\"nextpage\","+JSONObject.quote(value)+")"){
-            if(stamp!=generation||view!==web||isFinishing)return@evaluateJavascript
+            if(stamp!=generation||view!==web||isFinishing||!endBridgeRequest(ticket))return@evaluateJavascript
             pageInFlight=false
             forceFrame=true;poll()
         }
@@ -341,7 +377,15 @@ class CinemaActivity : MainActivity() {
 
     private fun command(name: String, value: String = "") {
         if (name !in setOf("home","menu","search","settings","collection","plugins","genre","card_bookmark","card_play","query","back","playpause","skipback","skipforward","seek","playeroptions","nextpage","inputSubmit","inputCancel","inputLinks","reload","refresh","menuclose","menu_settings","cancel_online","close_player","offline_previous","offline_next","offline_fit","offline_speed","offline_auto","player_episode","player_previous","player_next","player_speed","player_fit","player_volume","player_auto","player_retry","media_play","media_pause") || value.length > (if(name=="inputSubmit")4096 else 256)) return
-        if(name=="reload"){if(trustedOrigin()){releaseMedia();generation++;forceFrame=true;dispatch.clear();pagePending=null;pageInFlight=false;busy=false;loadingSince=0L;lastGoodFrame=android.os.SystemClock.elapsedRealtime();screen=Screen();Artwork.clearSession();web?.reload()};return}
+        if(name=="reload"){
+            if(bridgeBlocked){recreate();return}
+            if(trustedOrigin()){
+                releaseMedia();generation++;bridgeTicket++;bridgeWatchdog?.cancel();bridgeWatchdog=null;bridgeDeadline=0L
+                forceFrame=true;dispatch.clear();pagePending=null;pageInFlight=false;busy=false;inFlight=false
+                loadingSince=0L;lastGoodFrame=android.os.SystemClock.elapsedRealtime();screen=Screen();Artwork.clearSession();web?.reload()
+            };return
+        }
+        if(bridgeBlocked)return
         if(name=="nextpage"){
             val target=value.toIntOrNull()?.takeIf{it in 1..400}?:0
             if(value.isNotEmpty()&&target==0)return
@@ -438,5 +482,5 @@ class CinemaActivity : MainActivity() {
         }
         super.onPause()
     }
-    override fun onDestroy() { backgroundPoll?.cancel();releaseMedia();generation++;dispatch.clear();web=null;Artwork.proxy=null;super.onDestroy() }
+    override fun onDestroy() { bridgeWatchdog?.cancel();bridgeTicket++;backgroundPoll?.cancel();releaseMedia();generation++;dispatch.clear();web=null;Artwork.proxy=null;super.onDestroy() }
 }
