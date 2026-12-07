@@ -431,7 +431,7 @@ function copyOfflineAssets(){
 
 function copyOfflineIndex(){
     return src(idxFolder + 'github/index.html')
-        .pipe(replace('window.youtube_lazy_load = true', 'window.youtube_lazy_load = true\n        window.lampa_offline_bundle = true'))
+        .pipe(replace('window.youtube_lazy_load = true', 'window.youtube_lazy_load = true\n        window.lampa_offline_bundle = true\n        window.capsule_builtin_only = true'))
         .pipe(replace('</head>', '    <link rel="stylesheet" href="./layout.css">\n    <link rel="stylesheet" href="./cinema.css">\n</head>'))
         .pipe(replace('<div class="welcome"></div>', '<div class="welcome"></div>\n    <script src="./startup.js"></script>\n    <script src="./cinema-native.js"></script>'))
         .pipe(replace("putScript('app.min.js?v=' + cache_version, function () {})", "putScript('app.min.js?v=' + cache_version, function () { putScript('hero.js', function () {}) })"))
@@ -453,10 +453,14 @@ function copyOfflineShellAssets(){
         .pipe(dest(offlineFolder));
 }
 
+function copyCapsuleModules(){
+    return src(idxFolder + 'android-offline/capsule/*.js').pipe(dest(offlineFolder + 'capsule/'));
+}
+
 function copyOfflineCinemaStyles(){
     return src('design/styles/90-warm-cinema.css').pipe(concat('cinema.css')).pipe(dest(offlineFolder));
 }
 
 exports.pack_android_offline = series(merge, uglify_task, parallel(
-    copyOfflineAssets, copyOfflineIndex, copyOfflineIndexAssets, copyOfflineBundle, copyOfflineShellAssets, copyOfflineCinemaStyles
+    copyOfflineAssets, copyOfflineIndex, copyOfflineIndexAssets, copyOfflineBundle, copyOfflineShellAssets, copyOfflineCinemaStyles, copyCapsuleModules
 ));
