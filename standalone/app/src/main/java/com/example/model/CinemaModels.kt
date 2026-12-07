@@ -38,7 +38,8 @@ data class Episode(
 data class Season(
     val seasonNumber: Int,
     val title: String,
-    val episodes: List<Episode>
+    val episodes: List<Episode>,
+    val episodeCount: Int = episodes.size
 )
 
 data class CastMember(
