@@ -29,7 +29,7 @@ class CatalogRepository(context: Context?=null) {
     private data class Feed(val path:String,val type:String?=null)
     private val feeds=listOf(Feed("?sort=now_playing&email="),Feed("?sort=latest&email="),Feed("top/hundred/movie?email=","movie"),Feed("top/hundred/tv?email=","tv"))
     private suspend fun fetchTmdb(path: String, key: String, timeoutMs: Long = 6500L): Result<NetworkFetchResult> {
-        val credential = key.trim()
+        val credential = key.trim().removePrefix("Bearer ").trim()
         if (credential.isEmpty()) return Result.failure(IllegalStateException("TMDB: не задан ключ"))
         val url = "$direct/3/$path"
         return if (credential.matches(Regex("[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+"))) {
@@ -72,7 +72,7 @@ class CatalogRepository(context: Context?=null) {
             completed.second.forEach{live.putIfAbsent(it.id,it)}
             if(live.isNotEmpty())onPartial((live.values+old).distinctBy{it.id})
         }
-        tmdb?.await()?.forEach{live.putIfAbsent(it.id,it)}
+        tmdb?.await()?.forEach{live[it.id]=it}
         val result=live.values.toList().ifEmpty{old.ifEmpty{cachedLiveItems}}
         if(result.isNotEmpty())cachedLiveItems=result
         result
@@ -188,15 +188,15 @@ class CatalogRepository(context: Context?=null) {
     suspend fun discoveryBatch(start: Int, imageMirror: String, key: String): DiscoveryBatch = coroutineScope {
         val feeds = (start until start + 4).mapNotNull(::discoveryFeed)
         val rows = feeds.map { feed -> async {
-            val cubResult = LampaNetworkClient.fetchText("$cub/" + feed.cubPath + "&email=", timeoutMs=6500L)
-            var items = cubResult.getOrNull()?.let { parseTmdbTrending(it.body, imageMirror, feed.type) }.orEmpty()
-            if (items.isEmpty() && key.isNotBlank()) {
-                items = fetchTmdb(feed.tmdbPath + "&language=ru-RU&include_adult=false", key)
+            var items = if (key.isNotBlank()) fetchTmdb(feed.tmdbPath + "&language=ru-RU&include_adult=false", key)
+                .getOrNull()?.let { parseTmdbTrending(it.body, imageMirror, feed.type) }.orEmpty() else emptyList()
+            if (items.isEmpty()) {
+                items = LampaNetworkClient.fetchText("$cub/" + feed.cubPath + "&email=", timeoutMs=6500L)
                     .getOrNull()?.let { parseTmdbTrending(it.body, imageMirror, feed.type) }.orEmpty()
             }
             ContentRail(feed.id, feed.title, style=RailStyle.POSTER, items=items)
         }}.awaitAll().filter { it.items.isNotEmpty() }
-        DiscoveryBatch(rows, start + 4, feeds.isEmpty())
+        DiscoveryBatch(rows, if (rows.isEmpty() && feeds.isNotEmpty()) start else start + 4, feeds.isEmpty())
     }
 
     fun buildRails(
