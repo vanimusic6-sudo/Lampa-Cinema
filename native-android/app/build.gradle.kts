@@ -15,6 +15,7 @@ val webAssets = tasks.register<Sync>("stageWebAssets") {
     val web = rootProject.file("../build/offline")
     doFirst {
         check(web.resolve("index.html").isFile && web.resolve("app.min.js").isFile && web.resolve("cinema-native.js").isFile) { "Build Web assets from source first" }
+        check(listOf("trailer", "artwork", "wiki").all { web.resolve("capsule/$it.js").isFile }) { "Missing bundled Capsule modules" }
     }
     from(web)
     into(layout.buildDirectory.dir("generated/cinemaAssets/lampa"))
@@ -26,8 +27,8 @@ android {
         applicationId = "com.vanimusic.lampa.offline.player"
         minSdk = 24
         targetSdk = 35
-        versionCode = 55
-        versionName = "0.9.7"
+        versionCode = 56
+        versionName = "0.10.0-dev"
     }
     signingConfigs {
         create("permanent") {
