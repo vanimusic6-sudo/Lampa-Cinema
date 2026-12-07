@@ -700,6 +700,7 @@ function command(name,value){
   if(name==='seek'){var pos=Number(value);if(!Number.isFinite(pos)||!Number.isFinite(v.duration)||pos<0||pos>v.duration)return false;try{v.currentTime=pos;return true;}catch(e){return false;}}
   if(name==='playeroptions'){var button=q(node(Lampa.PlayerPanel.render()),'.player-panel__settings');if(!button)return false;Lampa.Utils.trigger(button,'hover:enter');return true;}
  }
+ if(name==='plugins'&&window.capsule_builtin_only===true)return false;
  var primaryNavigation=['home','search','menu','settings','collection','plugins','genre'];
  if(primaryNavigation.includes(name)&&extensionControllers.includes(c.ctl)){
   if(name==='plugins')return true;
