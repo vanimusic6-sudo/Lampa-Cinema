@@ -97,10 +97,12 @@ data class PlaybackProgress(
     val durationMs: Long,
     val seasonNumber: Int = 1,
     val episodeNumber: Int = 1,
-    val updatedAtMs: Long = System.currentTimeMillis()
+    val updatedAtMs: Long = System.currentTimeMillis(),
+    val engineFraction: Float? = null,
+    val engineLabel: String = ""
 ) {
     val fraction: Float
-        get() = if (durationMs > 0L) (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f
+        get() = engineFraction?.coerceIn(0f,1f) ?: if (durationMs > 0L) (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f
 }
 
 data class MirrorStatus(
