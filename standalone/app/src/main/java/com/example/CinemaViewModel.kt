@@ -46,6 +46,7 @@ data class MainCinemaUiState(
     val isLoading: Boolean = true,
     val isLoadingDiscovery: Boolean = false,
     val discoveryExhausted: Boolean = false,
+    val discoveryFailed: Boolean = false,
     val selectedGenre: GenreFilter = GenreFilter.ALL,
     val heroItems: List<MediaItem> = emptyList(),
     val rails: List<ContentRail> = emptyList(),
@@ -134,6 +135,7 @@ class CinemaViewModel(application: Application) : AndroidViewModel(application) 
     private val discoveryRows = MutableStateFlow<List<ContentRail>>(emptyList())
     private val discoveryLoading = MutableStateFlow(false)
     private val discoveryExhausted = MutableStateFlow(false)
+    private val discoveryFailed = MutableStateFlow(false)
     private var nextPage=2
     private var endReached=false
     private val _searchResults = MutableStateFlow<List<MediaItem>>(emptyList())
@@ -157,7 +159,8 @@ class CinemaViewModel(application: Application) : AndroidViewModel(application) 
         libraryItems,
         discoveryRows,
         discoveryLoading,
-        discoveryExhausted
+        discoveryExhausted,
+        discoveryFailed
     ) { values ->
         val loading = values[0] as Boolean
         val genre = values[1] as GenreFilter
@@ -185,6 +188,7 @@ class CinemaViewModel(application: Application) : AndroidViewModel(application) 
             isLoading = loading,
             isLoadingDiscovery = values[15] as Boolean,
             discoveryExhausted = values[16] as Boolean,
+            discoveryFailed = values[17] as Boolean,
             selectedGenre = genre,
             heroItems = filtered.take(5),
             rails = rails,
@@ -225,6 +229,7 @@ class CinemaViewModel(application: Application) : AndroidViewModel(application) 
         discoveryRows.value = emptyList()
         discoveryLoading.value = false
         discoveryExhausted.value = false
+        discoveryFailed.value = false
         nextPage=2;endReached=false
         catalogueJob = viewModelScope.launch {
             _isLoading.value = true
@@ -243,16 +248,18 @@ class CinemaViewModel(application: Application) : AndroidViewModel(application) 
     fun loadMoreDiscovery() {
         if (discoveryJob?.isActive == true || discoveryExhausted.value || _selectedGenre.value != GenreFilter.ALL) return
         discoveryLoading.value = true
+        discoveryFailed.value = false
         discoveryJob = viewModelScope.launch {
             try {
                 val prefs = prefsRepo.preferencesFlow.first()
                 val batch = catalogRepo.discoveryBatch(discoveryIndex, prefs.preferredImageMirror, prefs.tmdbApiKey)
                 kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                discoveryFailed.value = batch.nextIndex == discoveryIndex && !batch.exhausted
                 discoveryIndex = batch.nextIndex
                 discoveryRows.update { old -> (old + batch.rails).distinctBy { it.id } }
                 discoveryExhausted.value = batch.exhausted
             } catch (e: kotlinx.coroutines.CancellationException) { throw e }
-            catch (_: Exception) { _statusMessage.value = "Не удалось загрузить подборки" }
+            catch (_: Exception) { discoveryFailed.value = true }
             finally { if (kotlinx.coroutines.currentCoroutineContext().isActive) discoveryLoading.value = false }
         }
     }
@@ -565,7 +572,7 @@ class CinemaViewModel(application: Application) : AndroidViewModel(application) 
         prefsRepo.setTmdbApiKey(key)
         refreshCatalog()
         catalogueJob?.join()
-        _statusMessage.value = catalogRepo.checkTmdb(key.trim())
+        _statusMessage.value = catalogRepo.checkTmdb(key.trim().removePrefix("Bearer ").trim())
     }
     fun setPreferredImageMirror(mirror:String)=viewModelScope.launch { prefsRepo.setPreferredImageMirror(mirror);refreshCatalog() }
     fun setHeroEnabled(enabled:Boolean)=viewModelScope.launch { prefsRepo.setHeroEnabled(enabled) }
