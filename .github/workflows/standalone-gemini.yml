@@ -71,7 +71,7 @@ jobs:
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '17'
+          java-version: '21'
       - uses: gradle/actions/setup-gradle@v4
       - name: Install required Android SDK
         shell: bash
@@ -90,6 +90,8 @@ jobs:
           fi
           test -s "$sdk/platforms/android-36.1/android.jar"
           test -x "$sdk/build-tools/36.0.0/apksigner"
+      - name: Verify JDK for Robolectric API 36
+        run: java -version
       - name: Compile and test the native project
         working-directory: standalone
         run: |
