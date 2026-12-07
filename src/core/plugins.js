@@ -23,7 +23,7 @@ let _awaits = []
 let _noload = []
 
 // Native Cinema release: local, versioned application modules only.
-const builtins = Object.freeze(['./capsule/trailer.js','./capsule/artwork.js','./capsule/wiki.js'])
+const builtins = Object.freeze(['./capsule/trailer.js','./capsule/artwork.js','./capsule/wiki.js','./capsule/online.js'])
 const builtinOnly = () => window.capsule_builtin_only === true
 let builtinPromise = null
 
