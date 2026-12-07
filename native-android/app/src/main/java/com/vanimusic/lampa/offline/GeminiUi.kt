@@ -71,3 +71,26 @@ internal fun geminiNavigate(tab:AppDestination,cmd:(String,String)->Unit){
         else->Unit
     }
 }
+
+@Composable internal fun GeminiDetail(s:Screen,wide:Boolean,act:(String,Boolean)->Unit,cmd:(String,String)->Unit){
+    val actions=remember(s.actions,s.extraActions,s.headerActions){(s.actions+s.extraActions+s.headerActions).distinctBy{it.id}}
+    val primary=actions.firstOrNull{it.kind=="online"}?:actions.firstOrNull{it.kind=="play"}
+    val trailer=actions.firstOrNull{it.title.contains("Capsule Trailer",true)}?:actions.firstOrNull{it.kind=="trailer"}
+    val bookmark=actions.firstOrNull{it.kind=="bookmark"}
+    val remainder=actions.filter{it.id!=primary?.id&&it.id!=trailer?.id&&it.id!=bookmark?.id}
+    val item=remember(s.scope,s.title,s.poster,s.backdrop,s.rating,s.meta,s.description,s.tagline){
+        Film(s.scope,s.title,s.meta,s.poster,s.backdrop,s.description,s.rating).geminiItem().copy(tagline=s.tagline)
+    }
+    com.example.ui.screens.DetailScreen(
+        item=item,isBookmarked=bookmark?.selected==true,progress=null,similarItems=emptyList(),
+        onBack={cmd("back","")},onPlayMain={primary?.let{act(it.id,false)}},
+        onPlayTrailer={trailer?.let{act(it.id,false)}},onOpenSources={},
+        onToggleBookmark={bookmark?.let{act(it.id,false)}},
+        onPlayEpisode={},onLoadSeason={},onSelectSimilar={},
+        playAvailable=primary!=null,trailerAvailable=trailer!=null,bookmarkAvailable=bookmark!=null,
+        extraContent={
+            if(remainder.isNotEmpty())item(key="engine_detail_actions"){ActionStrip(remainder,act,wide)}
+            s.rows.forEach{rail->item(key="engine_detail_"+rail.id){GeminiRail(rail,wide,act,cmd)}}
+        }
+    )
+}
