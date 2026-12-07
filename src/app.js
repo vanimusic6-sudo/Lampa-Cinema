@@ -259,6 +259,12 @@ Arrays.extend(window.lampa_settings,{
 })
 
 
+// Cinema uses its own bundled modules; never fetch cloud/user plugin lists.
+if(window.capsule_builtin_only === true){
+    window.lampa_settings.plugins_use = false
+    window.lampa_settings.plugins_store = false
+}
+
 // Если отключили 
 if(window.localStorage.getItem('remove_white_and_demo')){
     window.lampa_settings.demo         = false
