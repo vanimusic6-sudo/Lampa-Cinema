@@ -149,7 +149,7 @@ import javax.net.ssl.HttpsURLConnection
         if(home)item(key="home-header"){
             Column(verticalArrangement=Arrangement.spacedBy(18.dp)){
                 if(!prefs.light){
-                    if(heroes.isNotEmpty())HeroDeck(heroes,wide,act)
+                    if(heroes.isNotEmpty())HeroDeck(heroes,wide,act,navigate)
                     else if(!s.offline&&(s.loading||s.canLoadMore||!s.ready))HeroPlaceholder(wide)
                 }
                 HomeGenreStrip(wide,navigate)
@@ -181,7 +181,7 @@ import javax.net.ssl.HttpsURLConnection
     }
 }
 
-@Composable internal fun HeroDeck(films:List<Film>,wide:Boolean,act:(String,Boolean)->Unit){
+@Composable internal fun HeroDeck(films:List<Film>,wide:Boolean,act:(String,Boolean)->Unit,navigate:(String,String)->Unit){
     val tv=LocalCinemaTv.current
     val motion=LocalUiPrefs.current.let{it.animation&&it.advanced}
     val interactive=LocalCinemaInteractive.current
@@ -193,7 +193,7 @@ import javax.net.ssl.HttpsURLConnection
     Column(verticalArrangement=Arrangement.spacedBy(12.dp)){
         HorizontalPager(state=pager,contentPadding=PaddingValues(0.dp),pageSpacing=0.dp,key={page->films.getOrNull(page)?.id?:"hero-fallback-$page"}){ page ->
             val f=films.getOrNull(page)?:return@HorizontalPager
-            Box(Modifier.fillMaxWidth()){Featured(f,wide,{act(f.id,false)},{act(f.id,true)})}
+            Box(Modifier.fillMaxWidth()){Featured(f,wide,{act(f.id,false)},{act(f.id,true)},{navigate("card_bookmark",f.id)})}
         }
         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.Center,verticalAlignment=Alignment.CenterVertically){
             repeat(films.size){i->
@@ -240,7 +240,7 @@ import javax.net.ssl.HttpsURLConnection
     }
 }
 
-@Composable internal fun Featured(f:Film,wide:Boolean,onClick:()->Unit,onLong:()->Unit){
+@Composable internal fun Featured(f:Film,wide:Boolean,onClick:()->Unit,onLong:()->Unit,onBookmark:()->Unit){
     BoxWithConstraints(Modifier.fillMaxWidth()){
         val height=if(wide)(maxWidth*.48f).coerceIn(300.dp,440.dp) else (maxWidth*1.25f).coerceIn(360.dp,490.dp)
         val pad=if(wide)40.dp else 18.dp
@@ -263,8 +263,9 @@ import javax.net.ssl.HttpsURLConnection
                     FocusTile(Modifier.weight(1f).heightIn(min=48.dp),shape=RoundedCornerShape(16.dp),color=Accent,onClick=onClick){
                         Row(Modifier.padding(horizontal=14.dp,vertical=10.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)){Glyph("info",Ink,Modifier.size(20.dp));Text("Подробнее",color=Ink,fontSize=14.sp,fontWeight=FontWeight.SemiBold,maxLines=1,overflow=TextOverflow.Ellipsis)}
                     }
+                    if(f.canBookmark)FocusTile(Modifier.size(48.dp).semantics{contentDescription=if(f.bookmarked)"Убрать из закладок" else "Добавить в закладки"},shape=RoundedCornerShape(16.dp),color=if(f.bookmarked)Accent.copy(alpha=.24f) else Panel.copy(alpha=.85f),onClick=onBookmark){Glyph(if(f.bookmarked)"check" else "bookmark",if(f.bookmarked)Accent else Ivory,Modifier.size(23.dp))}
                     FocusTile(Modifier.weight(1f).heightIn(min=48.dp),shape=RoundedCornerShape(16.dp),color=Panel.copy(alpha=.85f),onClick=onLong){
-                        Row(Modifier.padding(horizontal=12.dp,vertical=10.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)){Glyph("more",Ivory,Modifier.size(20.dp));Text("Действия",color=Ivory,fontSize=14.sp,maxLines=1,overflow=TextOverflow.Ellipsis)}
+                        Row(Modifier.padding(horizontal=8.dp,vertical=10.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(5.dp)){Glyph("more",Ivory,Modifier.size(20.dp));Text("Ещё",color=Ivory,fontSize=14.sp,maxLines=1,overflow=TextOverflow.Ellipsis)}
                     }
                 }
             }
@@ -329,6 +330,7 @@ import javax.net.ssl.HttpsURLConnection
                         }else Glyph(if(f.shape=="person")"account" else "trailer",Quiet,Modifier.size(24.dp))
                     }
                 }
+                if(f.bookmarked&&!f.disabled)Box(Modifier.align(Alignment.TopEnd).padding(8.dp).size(25.dp).background(Ink.copy(alpha=.82f),RoundedCornerShape(8.dp)),contentAlignment=Alignment.Center){Glyph("bookmark",Accent,Modifier.size(15.dp))}
                 if(f.disabled)Box(Modifier.fillMaxSize().background(Ink.copy(alpha=.66f)),contentAlignment=Alignment.Center){Text("Скоро",color=Ivory,fontSize=12.sp)}
                 if(f.rating.isNotBlank()&&!f.disabled&&posterOnly)Box(Modifier.align(Alignment.TopStart).padding(8.dp).clip(RoundedCornerShape(8.dp)).background(Ink.copy(alpha=.78f))){
                     Text("★ "+f.rating,Modifier.padding(horizontal=6.dp,vertical=3.dp),fontSize=11.sp,fontWeight=FontWeight.SemiBold,color=Ivory)

@@ -92,3 +92,11 @@ test('Gemini top-level navigation leaves search and extensions before routing',(
  assert.ok(bridge.includes('primaryNavigation.includes(name)&&extensionControllers.includes(c.ctl)'));
  assert.ok(bridge.includes("name==='settings'&&c.ctl==='settings'"));
 });
+
+test('catalogue bookmark action is scoped and uses parental policy',()=>{
+ const bridge=fs.readFileSync('index/android-offline/cinema-native.js','utf8');
+ assert.ok(bridge.includes("name==='card_bookmark'"));
+ assert.ok(bridge.includes("t.kind!=='catalogue'||t.a!==c.a"));
+ assert.ok(bridge.includes("Lampa.ParentalControl.personal('bookmarks'"));
+ assert.ok(bridge.includes("Lampa.Favorite.toggle('book',data)"));
+});

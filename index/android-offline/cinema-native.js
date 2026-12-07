@@ -242,7 +242,9 @@ function downloadsEntry(){
 function card(el,c){
  var d=el.card_data||el.cinema_card_data||{}, tile=el.classList.contains('surs-tile')||el.classList.contains('card--button-compact')||d.source==='custom'&&!!q(el,'.card__view'), title=label(el,'.card__title',400)||String(d.title||d.name||'').slice(0,400);
  if(!title)return null;
- return {id:remember(el,c,'catalogue'),title:title,meta:label(el,'.card__age',80)||String(d.character||d.job||(d.episode_number?'Серия '+d.episode_number:'')||d.release_date||d.first_air_date||'').slice(0,80),poster:(tile?elementArt(el):'')||([d.poster_path,d.profile_path,d.still_path,d.poster,d.img,d.icon_img,d.logo].map(function(p){return picture(p,false);}).find(Boolean)||''),backdrop:picture(d.backdrop_path||d.background_image||d.backdrop,true),description:typeof d.overview==='string'?d.overview.slice(0,360):'',rating:Number.isFinite(Number(d.vote_average))&&Number(d.vote_average)>0?Number(d.vote_average).toFixed(1):'',shape:tile?'logo':d.episode_number?'episode':d.profile_path?'person':'poster',disabled:!!d.comeing};
+ var bookmark=false,canBookmark=false;
+ try{canBookmark=!tile&&!d.profile_path&&!d.episode_number&&Number.isSafeInteger(Number(d.id))&&Number(d.id)>0&&!!(d.original_title||d.original_name);if(canBookmark)bookmark=!!Lampa.Favorite.check(d).book;}catch(e){canBookmark=false;}
+ return {id:remember(el,c,'catalogue'),bookmarked:bookmark,canBookmark:canBookmark,title:title,meta:label(el,'.card__age',80)||String(d.character||d.job||(d.episode_number?'Серия '+d.episode_number:'')||d.release_date||d.first_air_date||'').slice(0,80),poster:(tile?elementArt(el):'')||([d.poster_path,d.profile_path,d.still_path,d.poster,d.img,d.icon_img,d.logo].map(function(p){return picture(p,false);}).find(Boolean)||''),backdrop:picture(d.backdrop_path||d.background_image||d.backdrop,true),description:typeof d.overview==='string'?d.overview.slice(0,360):'',rating:Number.isFinite(Number(d.vote_average))&&Number(d.vote_average)>0?Number(d.vote_average).toFixed(1):'',shape:tile?'logo':d.episode_number?'episode':d.profile_path?'person':'poster',disabled:!!d.comeing};
 }
 function actions(root,selector,c){return all(root,selector).filter(available).map(function(e){return action(e,c);}).filter(Boolean).slice(0,500);}
 function rows(root,c){
@@ -657,6 +659,17 @@ function command(name,value){
   return Lampa.Input.nativeLinks();
  }
  if(!window.appready)return false;
+ if(name==='card_bookmark'){
+  if(!/^[0-9]{1,14}$/.test(String(value))||normal.indexOf(c.ctl)<0||!c.a)return false;
+  catalogVisibility=new WeakMap();
+  var t=targets.get(String(value));if(!t||t.kind!=='catalogue'||t.a!==c.a||!catalogueAvailable(t.el)||!nativeCard(t.el))return false;
+  var data=t.el.card_data||t.el.cinema_card_data;
+  if(!data||data.comeing||data.profile_path||data.episode_number||!Number.isSafeInteger(Number(data.id))||Number(data.id)<=0||!(data.original_title||data.original_name))return false;
+  Lampa.ParentalControl.personal('bookmarks',function(){
+   var current=state();if(current.a!==c.a||!t.el.isConnected)return;
+   Lampa.Favorite.toggle('book',data);dirty=true;
+  },false,true);return true;
+ }
  if(name==='query')return inSearch(c)&&typeof value==='string'&&Lampa.Search.setNativeQuery(value,true);
  if((name==='menuclose'||name==='menu_settings')&&(c.ctl==='menu'||(c.ctl==='modal'&&q(document,'.menu-modal')))){
   Lampa.Menu.close();if(name==='menuclose')return true;

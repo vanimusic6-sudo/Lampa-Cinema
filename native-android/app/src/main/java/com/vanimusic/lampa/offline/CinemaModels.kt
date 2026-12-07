@@ -139,7 +139,7 @@ internal data class UiPrefs(val animation:Boolean=true,val advanced:Boolean=true
 internal val LocalUiPrefs=staticCompositionLocalOf{UiPrefs()}
 
 internal data class Action(val id:String,val title:String,val value:String,val description:String,val kind:String,val selected:Boolean,val icon:String="",val glyph:String="",val settingKey:String="")
-internal data class Film(val id:String,val title:String,val meta:String,val poster:String,val backdrop:String,val description:String,val rating:String,val shape:String="poster",val disabled:Boolean=false,val progress:Float=-1f,val resumeLabel:String="")
+internal data class Film(val id:String,val title:String,val meta:String,val poster:String,val backdrop:String,val description:String,val rating:String,val shape:String="poster",val disabled:Boolean=false,val progress:Float=-1f,val resumeLabel:String="",val bookmarked:Boolean=false,val canBookmark:Boolean=false)
 internal data class Rail(val id:String,val title:String,val cards:List<Film>,val actions:List<Action>,val media:String="")
 internal data class OnlineItem(val id:String,val title:String,val value:String,val description:String,val kind:String,val selected:Boolean,val disabled:Boolean,val art:String,val progress:Float)
 internal data class Screen(
@@ -172,7 +172,7 @@ internal fun parseScreen(raw:String?):Screen {
         if(!token.matches(id)) null else Rail(id,r.optString("title").take(250),
             r.optJSONArray("cards").objects(1800).mapNotNull { c ->
                 val cid=c.optString("id")
-                if(!token.matches(cid)) null else Film(cid,c.optString("title").take(400),c.optString("meta").take(80),art(c.optString("poster")),art(c.optString("backdrop")),c.optString("description").take(1200),c.optString("rating").take(8),c.optString("shape").take(16),c.optBoolean("disabled"),c.optDouble("progress",-1.0).takeIf{it.isFinite()&&it in 0.0..100.0}?.toFloat()?:-1f,c.optString("resumeLabel").take(100))
+                if(!token.matches(cid)) null else Film(cid,c.optString("title").take(400),c.optString("meta").take(80),art(c.optString("poster")),art(c.optString("backdrop")),c.optString("description").take(1200),c.optString("rating").take(8),c.optString("shape").take(16),c.optBoolean("disabled"),c.optDouble("progress",-1.0).takeIf{it.isFinite()&&it in 0.0..100.0}?.toFloat()?:-1f,c.optString("resumeLabel").take(100),c.optBoolean("bookmarked"),c.optBoolean("canBookmark"))
             }.distinctBy { it.id },parseActions(r.optJSONArray("actions")),r.optString("media").take(20))
     }.distinctBy { it.id }
     return Screen(o.optBoolean("ready"),route,o.optString("title").take(400),rows,parseActions(o.optJSONArray("actions")),
