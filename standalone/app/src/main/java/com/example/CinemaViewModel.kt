@@ -253,9 +253,17 @@ class CinemaViewModel(application: Application) : AndroidViewModel(application) 
                 launch{
                     val detail=catalogRepo.details(item,prefs.preferredTmdbMirror,prefs.preferredImageMirror,prefs.tmdbApiKey)
                     if (_dispatchState.value.selectedMediaId == mediaId) {
-                        _detailCache.update{list->list.map{if(it.id==mediaId)detail else it}}
-                        _catalog.update { list -> list.map { if (it.id == mediaId) detail else it } }
-                        _searchResults.update { list -> list.map { if (it.id == mediaId) detail else it } }
+                        // A concurrent season request may already have populated the episode list.
+                        fun merge(old: MediaItem): MediaItem {
+                            if (old.id != mediaId) return old
+                            return detail.copy(seasons = detail.seasons.map { season ->
+                                if (season.episodes.isNotEmpty()) season else
+                                    season.copy(episodes = old.seasons.firstOrNull { it.seasonNumber == season.seasonNumber }?.episodes.orEmpty())
+                            })
+                        }
+                        _detailCache.update { it.map(::merge) }
+                        _catalog.update { it.map(::merge) }
+                        _searchResults.update { it.map(::merge) }
                     }
                 }
                 launch{
@@ -359,6 +367,10 @@ class CinemaViewModel(application: Application) : AndroidViewModel(application) 
         source: StreamSource? = null,
         episode: Episode? = null
     ) {
+        if (item.mediaType != com.example.model.MediaType.MOVIE && episode == null) {
+            playSeriesMain(item)
+            return
+        }
         val chosenSource = source ?: com.example.data.CapsuleOnline.choose(item, maxHeight = if (preferences.value.preferredQuality == "1080p") 1080 else 2160)
         val chosenUrl = com.example.data.CapsuleOnline.stream(item, chosenSource, episode)
         if (chosenUrl.isNullOrBlank()) {
@@ -376,6 +388,44 @@ class CinemaViewModel(application: Application) : AndroidViewModel(application) 
         }
         onlineJob?.cancel()
         startVerifiedPlayback(item,chosenSource,episode,chosenUrl)
+    }
+
+    private fun playSeriesMain(item: MediaItem) {
+        onlineJob?.cancel()
+        val current = uiState.value.allCatalog.firstOrNull { it.id == item.id } ?: item
+        val history = uiState.value.historyMap[item.id]
+        val seasons = current.seasons.sortedBy { it.seasonNumber }
+        val season = history?.let { h -> seasons.firstOrNull { it.seasonNumber == h.seasonNumber } }
+            ?: seasons.firstOrNull { it.seasonNumber > 0 } ?: seasons.firstOrNull()
+        if (season == null) {
+            if (_dispatchState.value.selectedMediaId != item.id) openDetail(item.id)
+            _statusMessage.value = "Выберите сезон после загрузки карточки"
+            return
+        }
+        onlineJob = viewModelScope.launch {
+            try {
+                val prefs = preferences.value
+                val episodes = season.episodes.ifEmpty {
+                    catalogRepo.season(current, season.seasonNumber, prefs.preferredTmdbMirror, prefs.preferredImageMirror, prefs.tmdbApiKey)
+                }.sortedBy { it.episodeNumber }
+                kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                val selected = history?.takeIf { it.seasonNumber == season.seasonNumber }?.let { h ->
+                    episodes.firstOrNull { it.episodeNumber == h.episodeNumber }
+                } ?: episodes.firstOrNull()
+                if (selected == null) {
+                    if (_dispatchState.value.selectedMediaId != item.id) openDetail(item.id)
+                    _statusMessage.value = "Не удалось загрузить серии. Проверьте доступ к TMDB в настройках."
+                    return@launch
+                }
+                val enriched = current.copy(seasons = current.seasons.map {
+                    if (it.seasonNumber == season.seasonNumber) it.copy(episodes = episodes) else it
+                })
+                _detailCache.update { (listOf(enriched) + it.filter { old -> old.id != enriched.id }).take(100) }
+                // The existing episode-specific flow handles authorization and source verification.
+                playMediaItem(enriched, episode = selected)
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (_: Exception) { _statusMessage.value = "Не удалось загрузить серии. Попробуйте ещё раз." }
+        }
     }
 
     private fun startVerifiedPlayback(item:MediaItem,chosenSource:StreamSource?,episode:Episode?,chosenUrl:String){
