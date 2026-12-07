@@ -44,12 +44,14 @@ import com.example.ui.theme.SilkWhite
 @Composable
 fun CollectionScreen(
     modifier: Modifier = Modifier,
+    state: androidx.compose.foundation.lazy.LazyListState = androidx.compose.foundation.lazy.rememberLazyListState(),
     headerContent: @Composable () -> Unit,
     collectionContent: androidx.compose.foundation.lazy.LazyListScope.() -> Unit
 ) {
     val tokens = LocalCinemaTokens.current
 
     LazyColumn(
+        state = state,
         modifier = modifier
             .fillMaxSize()
             .background(ObsidianVoid)
