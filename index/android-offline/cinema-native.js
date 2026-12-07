@@ -505,7 +505,7 @@ function snapshotCore(){
   }).filter(function(item){return item&&item.title;});
   if(!result.actions.length||result.actions.filter(function(item){return item.kind!=='heading';}).length!==selectors.length)return localSurface(result,c);
   result.route='settings';result.settingsRoot=ctl==='settings'||(selectors.length>0&&selectors.every(function(el){return el.matches('.settings-folder');}));result.title=root.getAttribute('data-cinema-title')||label(document,'.settings__title',200)||Lampa.Lang.translate('title_settings');
-  result.scope='settings:'+key(root.firstElementChild||root);return result;
+  result.scope='settings:'+key(root.firstElementChild||root);if(servicesMode&&ctl==='settings')result.destination='services';return result;
  }
  if(ctl==='menu'||(ctl==='modal'&&q(document,'.menu-modal'))){
   root=q(document,ctl==='modal'?'.menu-modal .menu':'.menu');if(!root)return result;
@@ -626,6 +626,7 @@ function matchesScope(route,scope,revision){
  var now=snapshot();return now.ready===true&&now.route===route&&now.scope===scope&&(now.offlineRevision||0)===revision;
 }
 var pendingCardPlay=null;
+var servicesMode=false;
 function advanceCardPlay(c){
  var pending=pendingCardPlay;if(!pending)return false;
  if(Date.now()>pending.expires||!c.a){pendingCardPlay=null;return false;}
@@ -669,6 +670,8 @@ function command(name,value){
  if(!window.Lampa)return false;
  var c=state();
  if(name!=='nextpage')pendingCardPlay=null;
+ if(name==='services'){var opened=command('settings','');if(opened){servicesMode=true;dirty=true;}return opened;}
+ if(['home','search','collection','genre','settings','menu'].includes(name))servicesMode=false;
  if(name==='card_play'){
   if(!window.appready||!c.a||normal.indexOf(c.ctl)<0||!/^[0-9]{1,14}$/.test(String(value)))return false;
   catalogVisibility=new WeakMap();
