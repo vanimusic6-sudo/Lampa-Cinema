@@ -54,6 +54,34 @@ class ExampleRobolectricTest {
   }
 
   @Test
+  fun `offline library retains metadata but never signed streams`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val prefs = context.getSharedPreferences("cinema_library_metadata_v1", Context.MODE_PRIVATE)
+    prefs.edit().clear().commit()
+    try {
+      val repo = CatalogRepository()
+      val raw = """{"results":[{"id":42,"title":"Offline film","poster_path":"/abc.jpg","genre_ids":[18]}]}"""
+      val item = repo.parseTmdbTrending(raw, "https://image.tmdb.org").single().copy(
+        sources = listOf(com.example.model.StreamSource("1","Source","Voice","1080p","https://example.com/private?token=secret","test")),
+        trailerUrl = "https://example.com/private"
+      )
+      com.example.data.LibraryMetadataCache(context).save(item)
+      val restored = com.example.data.LibraryMetadataCache(context).read().single()
+      assertEquals(item.id, restored.id)
+      assertEquals(item.title, restored.title)
+      assertEquals(item.posterUrl, restored.posterUrl)
+      assertTrue(restored.sources.isEmpty())
+      assertTrue(restored.trailerUrl.isEmpty())
+      assertTrue(!prefs.getString("items","").orEmpty().contains("secret"))
+      val rails = repo.buildRails(emptyList(), com.example.model.GenreFilter.ALL,
+        listOf(com.example.model.PlaybackProgress(item.id, 10_000L, 100_000L)), listOf(restored))
+      assertEquals(listOf(item.id), rails.single().items.map { it.id })
+    } finally {
+      prefs.edit().clear().commit()
+    }
+  }
+
+  @Test
   fun `read string from context`() {
     val context = ApplicationProvider.getApplicationContext<Context>()
     val appName = context.getString(R.string.app_name)
