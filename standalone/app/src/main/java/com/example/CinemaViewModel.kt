@@ -561,7 +561,11 @@ class CinemaViewModel(application: Application) : AndroidViewModel(application) 
     fun benchmarkMirrors() {
         viewModelScope.launch {
             _isBenchmarkingMirrors.value = true
-            try { _mirrors.value = LampaNetworkClient.benchmarkMirrors() }
+            try {
+                _mirrors.value = LampaNetworkClient.benchmarkMirrors()
+                _statusMessage.value = catalogRepo.checkTmdb(preferences.value.tmdbApiKey)
+            } catch(e: kotlinx.coroutines.CancellationException) { throw e }
+            catch(_: Exception) { _statusMessage.value = "Проверка соединения завершилась ошибкой" }
             finally { _isBenchmarkingMirrors.value = false }
         }
     }
