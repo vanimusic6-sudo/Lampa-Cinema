@@ -189,6 +189,7 @@ function action(el,c){
  else if(el.matches('.full-review-add'))kind='comment_add';
  else if(el.matches('.items-line__more,.card-more,.more')&&el.closest('.items-line')&&q(el.closest('.items-line'),'.full-review,.full-review-add'))kind='comments';
  else if(el.classList.contains('cinema-notifications'))kind='notification';
+ else if(el.getAttribute('data-capsule-online')==='1'||el.classList.contains('capsule-online--button'))kind='online';
  else if(el.classList.contains('view--torrent'))kind='torrent';
  else if(el.classList.contains('button--play'))kind='play';
  else if(el.classList.contains('button--book'))kind='bookmark';
@@ -556,7 +557,7 @@ function snapshotCore(){
   // Stock film detail is always native. Unlabelled actionable elements retain a token.
   var represented=new Set(result.actions.concat(result.extraActions).map(function(a){return a.id;}));
   result.rows.forEach(function(r){r.cards.forEach(function(a){represented.add(a.id);});r.actions.forEach(function(a){represented.add(a.id);});});
-  all(root,'.selector').filter(available).filter(function(el){return !el.matches('.card,.items-line__more,.more')&&!represented.has(key(el));}).forEach(function(el,i){result.extraActions.push({id:remember(el,c),title:el.getAttribute('aria-label')||el.getAttribute('title')||'Действие '+(i+1),kind:'more',value:'',description:'',selected:false});});
+  all(root,'.selector:not(.card):not(.items-line__more):not(.more)').filter(function(el){return !represented.has(key(el))&&available(el);}).forEach(function(el,i){result.extraActions.push({id:remember(el,c),title:el.getAttribute('aria-label')||el.getAttribute('title')||'Действие '+(i+1),kind:'more',value:'',description:'',selected:false});});
   return result;
  }
  if(catalog.indexOf(a.component)>=0){
@@ -568,7 +569,7 @@ function snapshotCore(){
   // Partial/lazy cards are not a reason to swap the renderer. Preserve extra actions.
   var represented=new Set(result.actions.map(function(a){return a.id;}));
   result.rows.forEach(function(r){r.cards.forEach(function(card){represented.add(card.id);});r.actions.forEach(function(a){represented.add(a.id);});});
-  all(root,'.selector').filter(available).filter(function(el){return !el.matches('.card,.items-line__more,.more')&&!represented.has(key(el));}).forEach(function(el,i){result.actions.push({id:remember(el,c),title:el.getAttribute('title')||el.getAttribute('aria-label')||'Действие '+(i+1),kind:'more',value:'',description:'',selected:false});});
+  all(root,'.selector:not(.card):not(.items-line__more):not(.more)').filter(function(el){return !represented.has(key(el))&&available(el);}).forEach(function(el,i){result.actions.push({id:remember(el,c),title:el.getAttribute('title')||el.getAttribute('aria-label')||'Действие '+(i+1),kind:'more',value:'',description:'',selected:false});});
   {
    result.route=a.component==='main'?'home':'catalog';
    result.destination=['favorite','bookmarks','watch_history','subscribes','mytorrents'].includes(a.component)?'collection':'home';
@@ -623,6 +624,13 @@ function snapshot(){
 }
 function matchesScope(route,scope,revision){
  if(typeof route!=='string'||typeof scope!=='string'||!Number.isSafeInteger(revision))return false;
+ // Catalogue commands can validate their live activity without serializing
+ // thousands of cards and mutating the visible HTML surface a second time.
+ var c=state();
+ if((route==='home'||route==='catalog'||route==='detail')&&revision===0&&window.appready&&window.show_app&&activeContext&&c.a===activeContext.a&&c.root===activeContext.root&&c.root&&normal.indexOf(c.ctl)>=0&&!inSearch(c)&&!playerVideo(c)&&!Lampa.Player.opened()&&!onlineOwner(c)&&!headerWidget&&!needsHtml(c)&&!document.body.classList.contains('menu--open')&&!document.body.classList.contains('settings--open')&&!document.body.classList.contains('keyboard-input--visible')&&!c.root.classList.contains('activity--load')){
+  var expected=c.a.component==='main'?'home':c.a.component==='full'?'detail':catalog.indexOf(c.a.component)>=0?'catalog':'';
+  return expected===route&&scope===key(c.root)+':content';
+ }
  var now=snapshot();return now.ready===true&&now.route===route&&now.scope===scope&&(now.offlineRevision||0)===revision;
 }
 var pendingCardPlay=null;
@@ -631,10 +639,12 @@ function advanceCardPlay(c){
  var pending=pendingCardPlay;if(!pending)return false;
  if(Date.now()>pending.expires||!c.a){pendingCardPlay=null;return false;}
  if(c.a===pending.from)return false;
- if(c.a.component!=='full'||!c.a.card||String(c.a.card.id)!==pending.id||
-    (!!c.a.card.original_name)!==pending.series){pendingCardPlay=null;return false;}
- if(pending.target&&pending.target!==c.a){pendingCardPlay=null;return false;}
+ if(c.a.component!=='full'||(pending.target&&pending.target!==c.a)){pendingCardPlay=null;return false;}
  pending.target=c.a;
+ // Lampa assigns activity.card only after Api.full has completed. Waiting
+ // here preserves the user's intent without bypassing any checks or gates.
+ if(!c.a.card)return false;
+ if(String(c.a.card.id)!==pending.id|| (!!c.a.card.original_name)!==pending.series){pendingCardPlay=null;return false;}
  if(normal.indexOf(c.ctl)<0||!c.root)return false;
  var button=q(c.root,'.capsule-online--button.selector,[data-capsule-online="1"]');
  if(!button||!available(button))return false;
@@ -795,12 +805,20 @@ function readFrame(force){
  var now=Date.now(),c=state();if(advanceCardPlay(c))c=state();var p=paging(c),pg=p&&p.cinemaPage();
  var signature=pg?[pg.revision,pg.more,pg.loading,pg.error].join(':'):'';
  if(!observer&&typeof MutationObserver==='function'&&document.body){
-  observer=new MutationObserver(function(){dirty=true;});
+  observer=new MutationObserver(function(records){
+   if(records.some(function(record){
+    if(record.type!=='attributes'||record.attributeName!=='class')return true;
+    var el=record.target;
+    // Focus/hover and artwork animation are presentation-only. Important
+    // controller and row changes still refresh, and periodic scans cover all.
+    return !(el&&el.matches&&el.matches('.card,.card__view,.card__img,.items-line__title'));
+   }))dirty=true;
+  });
   observer.observe(document.body,{subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:['class','src','hidden','aria-hidden','aria-label','title','data-cinema-loading','data-cinema-notice']});
  }
  // A periodic full scan also covers plugin state changes without DOM mutations.
  var same=lastContext&&lastContext.a===c.a&&lastContext.root===c.root&&lastContext.ctl===c.ctl&&lastContext.title===(c.a&&c.a.title);
- if(!force&&observer&&!dirty&&same&&lastPage===signature&&now-lastRead<1800&&normal.indexOf(c.ctl)>=0&&c.a&&catalog.indexOf(c.a.component)>=0)return null;
+ if(!force&&observer&&!dirty&&same&&lastPage===signature&&now-lastRead<3000&&normal.indexOf(c.ctl)>=0&&c.a&&catalog.indexOf(c.a.component)>=0)return null;
  var result=snapshot();var value=JSON.stringify(result);lastRead=now;lastPage=signature;lastContext={a:c.a,root:c.root,ctl:c.ctl,title:c.a&&c.a.title};dirty=false;
  if(observer)observer.takeRecords();
  if(!force&&value===lastSnapshot)return null;lastSnapshot=value;return result;
