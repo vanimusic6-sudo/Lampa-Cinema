@@ -225,7 +225,8 @@ private fun navGlyph(id:String)=when(id){"collection"->"bookmark";"plugins"->"pl
     val interactive=LocalCinemaInteractive.current
     LaunchedEffect(s.route,wide){if(wide&&interactive&&back)runCatching{focus.requestFocus()}}
     val onCommand by rememberUpdatedState(cmd)
-    val swipe=if(!wide&&interactive&&s.route in setOf("home","catalog","search"))Modifier.pointerInput(s.scope){var travel=0f;detectHorizontalDragGestures(onDragStart={travel=0f},onDragEnd={if(travel < -48.dp.toPx())onCommand("menu","")},onDragCancel={travel=0f}){change,amount->travel+=amount;change.consume()}}else Modifier
+    // Horizontal content gestures must not navigate into the sections drawer.
+    val swipe=Modifier
     BoxWithConstraints(Modifier.fillMaxWidth()){
     val layout=CinemaLayout.from(maxWidth.value,if(wide)0f else 100000f,wide)
     val showNotification=notification!=null&&maxWidth>=(if(back&&menu)440.dp else if(menu)420.dp else 390.dp)
