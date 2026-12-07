@@ -22,6 +22,36 @@ let _blacklist = []
 let _awaits = []
 let _noload = []
 
+// Native Cinema release: local, versioned application modules only.
+const builtins = Object.freeze(['./capsule/trailer.js','./capsule/artwork.js','./capsule/wiki.js'])
+const builtinOnly = () => window.capsule_builtin_only === true
+let builtinPromise = null
+
+function loadBuiltins(call){
+    if(!builtinPromise){
+        builtinPromise = Promise.all(builtins.map(url => new Promise(resolve => {
+            const script = document.createElement('script')
+            let settled = false
+            let timer
+            function finish(ok){
+                if(settled) return
+                settled = true
+                clearTimeout(timer)
+                script.onload = script.onerror = null
+                if(ok) _created.push(url)
+                else { _noload.push(url); script.remove() }
+                resolve()
+            }
+            script.onload = () => finish(true)
+            script.onerror = () => finish(false)
+            script.src = url
+            timer = setTimeout(() => finish(false), 4000)
+            document.body.appendChild(script)
+        })))
+    }
+    return builtinPromise.then(() => call())
+}
+
 function blacklist(saved){
     const list = Array.isArray(saved) ? saved.filter(url=>typeof url === 'string' && url.length > 0) : []
 
@@ -33,6 +63,11 @@ function blacklist(saved){
  * Запуск
  */
 function init(){
+    if(builtinOnly()){
+        _loaded = []
+        Settings.main().render().find('[data-component="plugins"]').remove()
+        return
+    }
     _loaded = Storage.get('plugins','[]')
 
     Settings.main().render().find('[data-component="plugins"]').attr('data-static','true').unbind('hover:enter').on('hover:enter',()=>{
@@ -63,6 +98,7 @@ function modify(){
 }
 
 function remove(plug){
+    if(builtinOnly()) return false
     Arrays.remove(_loaded, plug)
 
     console.log('Plugins','remove:', plug, 'index:', _loaded.indexOf(plug) ,'from:', _loaded)
@@ -73,6 +109,7 @@ function remove(plug){
 }
 
 function add(plug){
+    if(builtinOnly()) return false
     _loaded.push(plug)
 
     console.log('Plugins','add:', plug)
@@ -83,6 +120,7 @@ function add(plug){
 }
 
 function push(plug){
+    if(builtinOnly()) return false
     let find = _created.find(a=>a == plug.url)
 
     if(!find && plug.status == 1){
@@ -103,6 +141,7 @@ function push(plug){
 }
 
 function save(){
+    if(builtinOnly()) return false
     console.log('Plugins','save:', _loaded)
 
     Storage.set('plugins', _loaded)
@@ -203,6 +242,7 @@ function loadBlackList(call){
  * Загрузка всех плагинов
  */
 function load(call){
+    if(builtinOnly()) return loadBuiltins(call)
     if(Offline.active()){
         const loads = _awaits.map(async url=>{
             if(!await createPluginDB(url) && _noload.indexOf(url) < 0) _noload.push(url)
@@ -256,6 +296,11 @@ function load(call){
 }
 
 function task(call){
+    if(builtinOnly()){
+        _loaded = []
+        _awaits = []
+        return call()
+    }
     modify()
 
     _loaded = Storage.get('plugins','[]')
