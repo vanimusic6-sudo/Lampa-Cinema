@@ -121,140 +121,46 @@ internal fun clockTime(value:Double):String {
 
 @Composable internal fun NativePlayer(s:Screen,cmd:(String,String)->Unit,act:(String,Boolean)->Unit){
     val offline=s.route=="offline_player"
-    val tv=LocalCinemaTv.current
-    val motion=LocalUiPrefs.current.animation
-    var panel by remember(s.scope){mutableStateOf("")}
-    var visible by remember(s.scope){mutableStateOf(true)}
-    var interaction by remember{mutableIntStateOf(0)}
-    val scrub=remember(s.scope){CinemaPlaybackState()}
-    var seeking by remember(s.scope){mutableStateOf(false)}
-    var seekTicket by remember(s.scope){mutableIntStateOf(0)}
-    var position by remember(s.scope){mutableFloatStateOf(0f)}
-    val currentScreen by rememberUpdatedState(s)
-    fun sync(snapshot:Screen){scrub.update(snapshot.position,snapshot.duration,snapshot.offlineRevision,android.os.SystemClock.elapsedRealtime());position=scrub.position().toFloat();seeking=scrub.dragging()}
-    val playFocus=remember{FocusRequester()}
-    val maxDuration=s.duration.takeIf{it.isFinite()}?.coerceIn(1.0,356400.0)?.toFloat()?:1f
-    LaunchedEffect(s.position,s.duration,s.offlineRevision){sync(s)}
-    LaunchedEffect(seekTicket){if(seekTicket>0){delay(1700);sync(currentScreen)}}
-    LaunchedEffect(s.paused,interaction,seeking,panel,s.loading,visible){
-        if(!tv&&visible&&!s.paused&&!seeking&&panel.isEmpty()&&!s.loading&&s.notice.isBlank()){delay(4500);visible=false}
+    var panel by remember(s.scope,s.offlineRevision){mutableStateOf("")}
+    fun touch(){}
+    val state=remember(s.scope,s.offlineRevision,s.title,s.meta,s.position,s.duration,s.paused,s.loading,s.notice,s.playbackFit,s.playbackSpeed,s.playbackVolume,s.buffered){
+        com.example.model.PlayerUiState(
+            mediaId=s.scope+":"+s.offlineRevision,title=s.title.ifBlank{"Видео"},
+            voiceOver=if(offline)"На устройстве" else s.meta,quality="",
+            status=when{
+                s.notice.isNotBlank()->com.example.model.PlaybackStatus.Error(s.notice)
+                s.loading->com.example.model.PlaybackStatus.Buffering
+                s.paused->com.example.model.PlaybackStatus.Paused
+                else->com.example.model.PlaybackStatus.Playing
+            },
+            positionMs=(s.position.coerceIn(0.0,356400.0)*1000).toLong(),
+            durationMs=(s.duration.coerceIn(0.0,356400.0)*1000).toLong(),
+            playbackSpeed=s.playbackSpeed.toFloat(),
+            aspectMode=when(s.playbackFit){
+                "cover"->com.example.model.AspectRatioMode.FILL
+                "fill","s115","s130"->com.example.model.AspectRatioMode.ZOOM
+                else->com.example.model.AspectRatioMode.FIT
+            },
+            volumeLevel=s.playbackVolume.toFloat()
+        )
     }
-    LaunchedEffect(s.paused,s.notice,s.loading){if(s.paused||s.loading||s.notice.isNotBlank())visible=true}
-    LaunchedEffect(s.offlineRevision){visible=true;panel=""}
-    LaunchedEffect(s.scope,visible,panel,s.loading,s.notice){if(tv&&visible&&panel.isEmpty()&&!s.loading&&s.notice.isBlank())runCatching{playFocus.requestFocus()}}
-    val fadeDuration=if(motion&&!tv)220 else 0
-    fun touch(){visible=true;interaction++}
-    BoxWithConstraints(Modifier.fillMaxSize()){
-        val wide=tv||maxWidth>=600.dp
-        val compact=CinemaLayout.playerCompact(maxHeight.value)
-        val centerTransport=CinemaLayout.playerCenterTransport(maxHeight.value)
-        val safe=WindowInsets.displayCutout.asPaddingValues()
-        val direction=androidx.compose.ui.platform.LocalLayoutDirection.current
-        val gutter=maxOf(if(wide)24.dp else if(maxWidth<340.dp)12.dp else 16.dp,safe.calculateLeftPadding(direction)+8.dp,safe.calculateRightPadding(direction)+8.dp)
-        val topSafe=safe.calculateTopPadding()
-        val bottomSafe=safe.calculateBottomPadding()
-        val keySize=if(tv)CinemaLayout.playerControlSize(maxWidth.value,maxHeight.value,true).dp else if(compact)44.dp else 48.dp
-        val hasQueue=s.extraActions.size>1
-        val ready=s.notice.isBlank()&&!s.loading
-        val showEpisodeButtons=hasQueue&&maxWidth>=360.dp
-        val showAudioShortcut=maxWidth>=400.dp
-        val showQualityShortcut=maxWidth>=360.dp
-        val topShortcuts=wide&&maxWidth>=640.dp&&!offline
-        val quality=s.actions.firstOrNull{it.kind=="quality"}
-        val subtitles=s.actions.firstOrNull{it.kind=="subs"}
-        val tracks=s.actions.firstOrNull{it.kind=="tracks"}
-        val transport:@Composable ()->Unit={
-            Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(if(wide&&!compact)20.dp else 8.dp)){
-                if(showEpisodeButtons)PlayerIcon("previous","Предыдущая серия",keySize,{cmd(if(offline)"offline_previous" else "player_previous","");touch()},enabled=s.offlinePrevious)
-                PlayerIcon("skip10back","Назад 10 секунд",keySize,{cmd("skipback","");touch()},enabled=s.duration>0)
-                FocusTile(Modifier.size(keySize+10.dp).focusRequester(playFocus).semantics{contentDescription=if(s.paused)"Воспроизвести" else "Пауза"},shape=RoundedCornerShape(50),color=Accent.copy(alpha=.88f),onClick={cmd("playpause","");touch()}){
-                    Glyph(if(s.paused)"play" else "pause",Ink,Modifier.size(keySize*.75f))
-                }
-                PlayerIcon("skip10forward","Вперёд 10 секунд",keySize,{cmd("skipforward","");touch()},enabled=s.duration>0)
-                if(showEpisodeButtons)PlayerIcon("episode_next","Следующая серия",keySize,{cmd(if(offline)"offline_next" else "player_next","");touch()},enabled=s.offlineNext)
+    com.example.ui.screens.PlayerScreen(
+        state=state,onExitPlayer={cmd("back","")},
+        onTogglePlay={cmd("playpause","")},
+        onSeekBy={delta->if(s.duration>0)cmd("seek",(s.position+delta/1000.0).coerceIn(0.0,s.duration).toString())},
+        onSeekTo={ms->if(s.duration>0)cmd("seek",(ms/1000.0).coerceIn(0.0,s.duration).toString())},
+        onSpeed={panel="speed"},onAspect={if(offline)cmd("offline_fit","") else panel="fit"},
+        onRetry={cmd(if(offline)"playpause" else "player_retry","")},
+        onSettings={panel="settings"},
+        extraControls={
+            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp,Alignment.CenterHorizontally)){
+                if(s.extraActions.size>1)PlayerAction("queue","Очередь",Modifier.weight(1f)){panel="queue"}
+                if(!offline)s.actions.firstOrNull{it.kind=="subs"}?.let{a->PlayerAction("subtitles","Субтитры",Modifier.weight(1f)){act(a.id,false)}}
+                if(!offline)s.actions.firstOrNull{it.kind=="tracks"}?.let{a->PlayerAction("audio_track","Звук",Modifier.weight(1f)){act(a.id,false)}}
+                s.actions.firstOrNull{it.kind=="quality"}?.let{a->PlayerAction("display","Качество",Modifier.weight(1f)){act(a.id,false)}}
             }
         }
-        // The video stays untouched; a single click surface only controls chrome visibility.
-        val toggleChrome by rememberUpdatedState<()->Unit>({visible=if(s.paused||!ready)true else !visible;interaction++})
-        val doubleTap by rememberUpdatedState<(Float)->Unit>({fraction->
-            if(ready){when{fraction<.4f&&s.duration>0->cmd("skipback","");fraction>.6f&&s.duration>0->cmd("skipforward","");fraction in 0.4f..0.6f->cmd("playpause","")};touch()}
-        })
-        Box(Modifier.fillMaxSize().then(if(tv)Modifier.clickable(interactionSource=remember{MutableInteractionSource()},indication=null){toggleChrome()} else Modifier.pointerInput(s.scope){detectTapGestures(onTap={toggleChrome()},onDoubleTap={offset->doubleTap(offset.x/size.width.coerceAtLeast(1))})}))
-        AnimatedVisibility(visible,enter=fadeIn(tween(fadeDuration)),exit=fadeOut(tween(fadeDuration))){
-            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha=if(s.paused&&ready).18f else .04f)))
-        }
-        AnimatedVisibility(visible,modifier=Modifier.align(Alignment.TopCenter),enter=fadeIn(tween(fadeDuration)),exit=fadeOut(tween(fadeDuration))){
-            Box(Modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(Color.Black.copy(alpha=.72f),Color.Black.copy(alpha=.30f),Color.Transparent)))){
-                Row(Modifier.fillMaxWidth().padding(start=gutter,end=gutter,top=topSafe+(if(compact)4.dp else 12.dp),bottom=if(compact)10.dp else 22.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
-                    PlayerIcon("back","Закрыть видео",44.dp,{cmd("back","")})
-                    Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(3.dp)){
-                        Text(s.title.ifBlank{"Видео"},fontSize=if(compact)15.sp else if(wide)20.sp else 18.sp,fontWeight=FontWeight.SemiBold,color=Color.White,maxLines=if(compact)1 else 2,overflow=TextOverflow.Ellipsis,letterSpacing=(-.3).sp)
-                        if(!compact){
-                            val subtitle=if(offline)"На устройстве" else s.meta
-                            if(subtitle.isNotBlank())Text(subtitle,color=Color.White.copy(alpha=.66f),fontSize=12.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
-                        }
-                    }
-                    if(!compact&&offline)Glyph("download",Color(0xffa4d9b7),Modifier.size(20.dp))
-                    if(topShortcuts){
-                        PlayerAction("speed",s.playbackSpeed.toString()+"×",Modifier.widthIn(min=58.dp)){panel="speed";touch()}
-                        PlayerAction("display","Масштаб",Modifier.widthIn(min=66.dp)){panel="fit";touch()}
-                    }
-                }
-            }
-        }
-        if(ready&&centerTransport)AnimatedVisibility(visible,modifier=Modifier.align(Alignment.Center),enter=fadeIn(tween(fadeDuration)),exit=fadeOut(tween(fadeDuration))){transport()}
-        if(s.loading&&s.notice.isBlank()){
-            Column(Modifier.align(Alignment.Center).background(Color(0xff211e1c).copy(alpha=.90f),RoundedCornerShape(28.dp)).padding(horizontal=26.dp,vertical=20.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(12.dp)){
-                CinemaProgress(-1f,Modifier.size(40.dp))
-                Text("Подготавливаем видео",color=Ivory,fontSize=14.sp,fontWeight=FontWeight.Medium)
-            }
-        }
-        if(s.notice.isNotBlank()){
-            Surface(Modifier.align(Alignment.Center).padding(horizontal=20.dp).widthIn(max=380.dp),shape=RoundedCornerShape(28.dp),color=Color(0xff211e1c),contentColor=Ivory){
-                Column(Modifier.padding(if(compact)14.dp else 24.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(if(compact)8.dp else 14.dp)){
-                    if(!compact)Box(Modifier.size(52.dp).background(Color.White.copy(alpha=.08f),RoundedCornerShape(18.dp)),contentAlignment=Alignment.Center){Glyph("sync",Accent,Modifier.size(28.dp))}
-                    Text("Видео не загрузилось",color=Ivory,fontSize=if(compact)17.sp else 21.sp,fontWeight=FontWeight.SemiBold)
-                    Text(s.notice,color=Quiet,fontSize=13.sp,lineHeight=18.sp,maxLines=if(compact)2 else 4,overflow=TextOverflow.Ellipsis,textAlign=androidx.compose.ui.text.style.TextAlign.Center)
-                    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
-                        CinemaButton("Назад","back",Modifier.weight(1f),primary=false,onClick={cmd("back","")})
-                        CinemaButton("Повторить","sync",Modifier.weight(1f),onClick={cmd(if(offline)"playpause" else "player_retry","");touch()})
-                    }
-                }
-            }
-        }
-        AnimatedVisibility(visible&&s.notice.isBlank(),modifier=Modifier.align(Alignment.BottomCenter),enter=fadeIn(tween(fadeDuration)),exit=fadeOut(tween(fadeDuration))){
-            Column(Modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(Color.Transparent,Color.Black.copy(alpha=.48f),Color.Black.copy(alpha=.85f)))).padding(start=gutter,end=gutter,top=if(compact)10.dp else 24.dp,bottom=bottomSafe+(if(compact)8.dp else 14.dp)),verticalArrangement=Arrangement.spacedBy(if(compact)2.dp else 6.dp)){
-                if(!centerTransport&&ready)Box(Modifier.fillMaxWidth(),contentAlignment=Alignment.Center){transport()}
-                Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween){
-                    Text(clockTime(position.toDouble()),fontSize=12.sp,fontWeight=FontWeight.Medium,color=Ivory)
-                    if(seeking)Text("Перемотка",color=Accent,fontSize=12.sp)
-                    Text(if(s.duration>0) clockTime(s.duration) else "—:—",fontSize=12.sp,color=Color.White.copy(alpha=.68f))
-                }
-                // Keep Material's touch, keyboard and accessibility handling, but draw one clean track.
-                var timelineFocused by remember{mutableStateOf(false)}
-                Box(Modifier.fillMaxWidth().height(36.dp),contentAlignment=Alignment.Center){
-                    Canvas(Modifier.fillMaxWidth().padding(horizontal=10.dp).height(18.dp)){
-                        val center=size.height/2f
-                        val played=(position/maxDuration).coerceIn(0f,1f)
-                        val buffered=if(s.duration>0&&!offline)(s.buffered/s.duration).toFloat().coerceIn(0f,1f) else played
-                        val line=if(seeking||timelineFocused)5.dp.toPx() else 3.dp.toPx()
-                        drawLine(Color.White.copy(alpha=.22f),Offset(0f,center),Offset(size.width,center),line,StrokeCap.Round)
-                        if(buffered>0f)drawLine(Color.White.copy(alpha=.40f),Offset(0f,center),Offset(size.width*buffered,center),line,StrokeCap.Round)
-                        if(played>0f)drawLine(Accent,Offset(0f,center),Offset(size.width*played,center),line,StrokeCap.Round)
-                        drawCircle(Ivory,(if(seeking||timelineFocused)6.dp else 4.dp).toPx(),Offset(size.width*played,center))
-                    }
-                    Slider(value=position.coerceIn(0f,maxDuration),modifier=Modifier.fillMaxWidth().onFocusChanged{timelineFocused=it.isFocused}.semantics{contentDescription="Позиция воспроизведения"},onValueChange={scrub.drag(it.toDouble());position=scrub.position().toFloat();seeking=scrub.dragging();touch()},valueRange=0f..maxDuration,enabled=s.duration>0&&ready,onValueChangeFinished={val target=scrub.release(android.os.SystemClock.elapsedRealtime());seeking=false;if(target.isFinite()){cmd("seek",target.toString());seekTicket++};touch()},colors=SliderDefaults.colors(thumbColor=Color.Transparent,activeTrackColor=Color.Transparent,inactiveTrackColor=Color.Transparent,activeTickColor=Color.Transparent,inactiveTickColor=Color.Transparent,disabledThumbColor=Color.Transparent,disabledActiveTrackColor=Color.Transparent,disabledInactiveTrackColor=Color.Transparent))
-                }
-                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(if(wide)14.dp else 6.dp,Alignment.CenterHorizontally),verticalAlignment=Alignment.CenterVertically){
-                    if(hasQueue)PlayerAction("queue","Очередь",if(wide)Modifier.widthIn(min=72.dp) else Modifier.weight(1f)){panel="queue";touch()}
-                    if(!offline&&subtitles!=null)PlayerAction("subtitles","Субтитры",if(wide)Modifier.widthIn(min=72.dp) else Modifier.weight(1f)){act(subtitles.id,false);touch()}
-                    if(!offline&&tracks!=null&&showAudioShortcut)PlayerAction("audio_track","Звук",if(wide)Modifier.widthIn(min=72.dp) else Modifier.weight(1f)){act(tracks.id,false);touch()}
-                    if(quality!=null&&showQualityShortcut)PlayerAction("display",quality.value.ifBlank{"Качество"}.take(14),if(wide)Modifier.widthIn(min=72.dp) else Modifier.weight(1f)){act(quality.id,false);touch()}
-                    PlayerAction("settings","Настройки",if(wide)Modifier.widthIn(min=72.dp) else Modifier.weight(1f)){panel="settings";touch()}
-                }
-            }
-        }
-    }
+    )
     if(panel.isNotEmpty())PlayerPanel(dismiss={panel=""}){
             val queueIndex=s.extraActions.indexOfFirst{it.selected}.coerceAtLeast(0)
             val menuState=rememberLazyListState(initialFirstVisibleItemIndex=if(panel=="queue")queueIndex else 0)
