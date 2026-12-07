@@ -66,7 +66,7 @@ jobs:
           node --check index/android-offline/cinema-native.js
           test -s build/offline/cinema-native.js
           test -s build/offline/cinema.css
-          for module in trailer artwork wiki; do
+          for module in trailer artwork wiki online; do
             test -s "build/offline/capsule/$module.js"
             cmp "index/android-offline/capsule/$module.js" "build/offline/capsule/$module.js"
           done
