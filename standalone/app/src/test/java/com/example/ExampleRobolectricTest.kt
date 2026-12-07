@@ -28,6 +28,32 @@ class ExampleRobolectricTest {
   }
 
   @Test
+  fun `switching pending streams resets playback state and exit clears source`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val controller = com.example.player.CinemaPlayerController(context) { _, _, _, _, _ -> }
+    try {
+      controller.startPlayback("first", "First", "", "https://example.com/first.mp4", "", "", resumePositionMs = 42_000L)
+      controller.pause()
+      assertEquals(com.example.model.PlaybackStatus.Paused, controller.uiState.value.status)
+      assertEquals(42_000L, controller.uiState.value.positionMs)
+      controller.startPlayback("second", "Second", "", "https://example.com/second.mp4", "", "")
+      assertEquals("second", controller.uiState.value.mediaId)
+      assertEquals(com.example.model.PlaybackStatus.Buffering, controller.uiState.value.status)
+      assertEquals(0L, controller.uiState.value.positionMs)
+      assertEquals(0L, controller.uiState.value.durationMs)
+      assertEquals(0, controller.uiState.value.bufferedPercent)
+      controller.stopAndReleaseSurface()
+      assertEquals(com.example.model.PlaybackStatus.Idle, controller.uiState.value.status)
+      assertEquals("", controller.uiState.value.streamUrl)
+      assertEquals("", controller.uiState.value.mediaId)
+      controller.retryStream()
+      assertEquals(com.example.model.PlaybackStatus.Idle, controller.uiState.value.status)
+    } finally {
+      controller.releaseAll()
+    }
+  }
+
+  @Test
   fun `read string from context`() {
     val context = ApplicationProvider.getApplicationContext<Context>()
     val appName = context.getString(R.string.app_name)
