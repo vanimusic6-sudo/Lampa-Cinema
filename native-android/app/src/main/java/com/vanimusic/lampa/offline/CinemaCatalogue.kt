@@ -130,7 +130,7 @@ import javax.net.ssl.HttpsURLConnection
         if(interactive&&home&&s.canLoadMore&&!s.pageError&&target>s.rows.size)prefetch(target)
     }
     LaunchedEffect(interactive,home,nearEnd,s.pageRevision,s.canLoadMore,s.loading,s.pageError){
-        if(interactive&&!home&&nearEnd&&s.canLoadMore&&!s.loading&&!s.pageError)nextPage()
+        if(interactive&&!home&&!collection&&nearEnd&&s.canLoadMore&&!s.loading&&!s.pageError)nextPage()
     }
     if(collection){
         // Preserve engine collection actions and scroll demand in the original
@@ -140,7 +140,7 @@ import javax.net.ssl.HttpsURLConnection
             headerContent={CollectionLinks(s.collectionSection,wide,navigate,false,s.downloadsAvailable)},
             collectionContent={
                 if(s.actions.isNotEmpty())item(key="collection-actions"){ActionStrip(s.actions,act,wide)}
-                items(s.rows,key={it.id}){rail->GeminiRail(rail,wide,act,navigate)}
+                items(s.rows,key={it.id}){rail->GeminiRail(rail,wide,act,navigate,onNearEnd=if(interactive&&s.canLoadMore&&!s.loading&&!s.pageError)nextPage else null)}
                 if(s.loading||s.pageError)item(key="collection-progress"){PageStatus(s,nextPage)}
                 if(s.rows.isEmpty()&&!s.loading)item(key="collection-empty"){
                     Text(s.notice.ifBlank{"В этой коллекции пока ничего нет"},Modifier.padding(horizontal=18.dp,vertical=20.dp),color=Quiet)
