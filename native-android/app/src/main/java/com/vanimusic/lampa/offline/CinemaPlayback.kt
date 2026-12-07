@@ -123,7 +123,28 @@ internal fun clockTime(value:Double):String {
     val offline=s.route=="offline_player"
     var panel by remember(s.scope,s.offlineRevision){mutableStateOf("")}
     fun touch(){}
-    val state=remember(s.scope,s.offlineRevision,s.title,s.meta,s.position,s.duration,s.paused,s.loading,s.notice,s.playbackFit,s.playbackSpeed,s.playbackVolume,s.buffered){
+    val scrub=remember(s.scope,s.offlineRevision){CinemaPlaybackState()}
+    var seekTicket by remember(s.scope,s.offlineRevision){mutableIntStateOf(0)}
+    var displayedPosition by remember(s.scope,s.offlineRevision){mutableStateOf(s.position)}
+    val currentScreen by rememberUpdatedState(s)
+    fun sync(snapshot:Screen){
+        scrub.update(snapshot.position,snapshot.duration,snapshot.offlineRevision,android.os.SystemClock.elapsedRealtime())
+        displayedPosition=scrub.position()
+    }
+    LaunchedEffect(s.position,s.duration,s.offlineRevision){sync(s)}
+    LaunchedEffect(seekTicket){if(seekTicket>0){delay(1700);sync(currentScreen)}}
+    fun seek(value:Double){
+        if(s.duration<=0||!value.isFinite())return
+        sync(s)
+        scrub.drag(value)
+        val target=scrub.release(android.os.SystemClock.elapsedRealtime())
+        if(target.isFinite()){
+            displayedPosition=target
+            cmd("seek",target.toString())
+            seekTicket++
+        }
+    }
+    val state=remember(s.scope,s.offlineRevision,s.title,s.meta,displayedPosition,s.duration,s.paused,s.loading,s.notice,s.playbackFit,s.playbackSpeed,s.playbackVolume,s.buffered){
         com.example.model.PlayerUiState(
             mediaId=s.scope+":"+s.offlineRevision,title=s.title.ifBlank{"Видео"},
             voiceOver=if(offline)"На устройстве" else s.meta,quality="",
@@ -133,7 +154,7 @@ internal fun clockTime(value:Double):String {
                 s.paused->com.example.model.PlaybackStatus.Paused
                 else->com.example.model.PlaybackStatus.Playing
             },
-            positionMs=(s.position.coerceIn(0.0,356400.0)*1000).toLong(),
+            positionMs=(displayedPosition.coerceIn(0.0,356400.0)*1000).toLong(),
             durationMs=(s.duration.coerceIn(0.0,356400.0)*1000).toLong(),
             playbackSpeed=s.playbackSpeed.toFloat(),
             aspectMode=when(s.playbackFit){
@@ -147,8 +168,8 @@ internal fun clockTime(value:Double):String {
     com.example.ui.screens.PlayerScreen(
         state=state,onExitPlayer={cmd("back","")},
         onTogglePlay={cmd("playpause","")},
-        onSeekBy={delta->if(s.duration>0)cmd("seek",(s.position+delta/1000.0).coerceIn(0.0,s.duration).toString())},
-        onSeekTo={ms->if(s.duration>0)cmd("seek",(ms/1000.0).coerceIn(0.0,s.duration).toString())},
+        onSeekBy={delta->seek(displayedPosition+delta/1000.0)},
+        onSeekTo={ms->seek(ms/1000.0)},
         onSpeed={panel="speed"},onAspect={if(offline)cmd("offline_fit","") else panel="fit"},
         onRetry={cmd(if(offline)"playpause" else "player_retry","")},
         onSettings={panel="settings"},
