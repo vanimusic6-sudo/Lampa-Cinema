@@ -68,6 +68,7 @@ internal val LocalSkazActivity=staticCompositionLocalOf<CinemaActivity?>{null}
                 if(ok){saved=false;host.refreshSkazApproval();error=""}else error="Не удалось отвязать устройство."
             }
         }){Text("Отвязать локально")}
+        if(host.skazSyncStatus.isNotBlank())Text(host.skazSyncStatus,color=MaterialTheme.colorScheme.error)
         if(error.isNotBlank())Text(error,color=MaterialTheme.colorScheme.error)
     }
     if(dialog)AlertDialog(
@@ -88,7 +89,13 @@ internal val LocalSkazActivity=staticCompositionLocalOf<CinemaActivity?>{null}
                         }
                         qr?.let{Image(it,contentDescription="QR-код привязки Skaz",modifier=Modifier.size(200.dp))}
                         Text(current.code,style=MaterialTheme.typography.headlineMedium)
-                        Text("Отсканируйте код или откройте ссылку и подтвердите устройство.")
+                        Text("Отсканируйте QR-код или введите код вручную на странице активации.")
+                        val manual=remember(current.link){
+                            val domain=Uri.parse(current.link).host
+                            if(domain in setOf("skaz.tv","skaz.team","skaztv.online"))"https://"+domain+"/lampa" else "https://skaz.tv/lampa"
+                        }
+                        Text(manual,style=MaterialTheme.typography.bodyMedium)
+                        OutlinedButton(onClick={open(manual)},modifier=Modifier.fillMaxWidth()){Text("Ввести код вручную")}
                         Button(onClick={open(current.link)},modifier=Modifier.fillMaxWidth()){Text("Открыть активацию")}
                         Text(if(current.connectionLost)"Восстанавливаем связь…" else "Ожидаем подтверждения…")
                     }
