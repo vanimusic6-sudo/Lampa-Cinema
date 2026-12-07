@@ -67,8 +67,8 @@ fun HomeScreen(
 
     val listState = androidx.compose.foundation.lazy.rememberLazyListState()
     val latestLoadMore = androidx.compose.runtime.rememberUpdatedState(onLoadMoreDiscovery)
-    androidx.compose.runtime.LaunchedEffect(listState, uiState.selectedGenre, uiState.rails.size, uiState.isLoadingDiscovery, uiState.discoveryExhausted) {
-        if (uiState.selectedGenre != GenreFilter.ALL || uiState.discoveryExhausted || uiState.isLoadingDiscovery || uiState.rails.isEmpty()) return@LaunchedEffect
+    androidx.compose.runtime.LaunchedEffect(listState, uiState.selectedGenre, uiState.rails.size, uiState.isLoadingDiscovery, uiState.discoveryExhausted, uiState.discoveryFailed) {
+        if (uiState.selectedGenre != GenreFilter.ALL || uiState.discoveryExhausted || uiState.discoveryFailed || uiState.isLoadingDiscovery || uiState.rails.isEmpty()) return@LaunchedEffect
         androidx.compose.runtime.snapshotFlow {
             val layout = listState.layoutInfo
             val last = layout.visibleItemsInfo.lastOrNull()?.index ?: -1
@@ -112,6 +112,14 @@ fun HomeScreen(
             )
         }
 
+        if (uiState.discoveryFailed && uiState.selectedGenre == GenreFilter.ALL) {
+            item(key="discovery_retry") {
+                Column(Modifier.fillMaxWidth().padding(16.dp), horizontalAlignment=Alignment.CenterHorizontally) {
+                    Text("Не удалось загрузить следующую подборку", color=MaterialTheme.colorScheme.onSurfaceVariant)
+                    androidx.compose.material3.OutlinedButton(onClick=onLoadMoreDiscovery) { Text("Повторить") }
+                }
+            }
+        }
         if (uiState.isLoadingDiscovery && uiState.selectedGenre == GenreFilter.ALL) {
             item(key="discovery_loading") {
                 Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment=Alignment.Center) {
