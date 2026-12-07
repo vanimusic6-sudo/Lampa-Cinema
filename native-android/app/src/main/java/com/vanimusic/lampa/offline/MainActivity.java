@@ -101,6 +101,17 @@ public class MainActivity extends ComponentActivity {
 
         browser.setWebChromeClient(new WebChromeClient());
         browser.setWebViewClient(new WebViewClient() {
+            @Override public boolean onRenderProcessGone(WebView view, android.webkit.RenderProcessGoneDetail detail) {
+                closePlayerPort();
+                if (view.getParent() instanceof android.view.ViewGroup) {
+                    ((android.view.ViewGroup)view.getParent()).removeView(view);
+                }
+                if (browser == view) browser = null;
+                view.destroy();
+                onEngineRendererLost();
+                return true;
+            }
+
             @Override public void onPageStarted(WebView view, String url, Bitmap favicon) {
                 closePlayerPort();
             }
@@ -145,6 +156,8 @@ public class MainActivity extends ComponentActivity {
         AssetWorker(AssetManager assets){this.assets=assets;}
         @Override public WebResourceResponse shouldInterceptRequest(WebResourceRequest request){return loadAsset(assets,request);}
     }
+
+    protected void onEngineRendererLost() { finish(); }
 
     protected void installContent(FrameLayout root, WebView view) {
         setContentView(root);
