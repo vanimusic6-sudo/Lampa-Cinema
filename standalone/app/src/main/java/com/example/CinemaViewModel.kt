@@ -64,6 +64,8 @@ class CinemaViewModel(application: Application) : AndroidViewModel(application) 
     private val db = CinemaDatabase.getInstance(application)
     private val prefsRepo = UserPreferencesRepository(application)
     private val catalogRepo = CatalogRepository(application)
+    private val libraryCache = com.example.data.LibraryMetadataCache(application)
+    private val libraryItems = MutableStateFlow<List<MediaItem>>(emptyList())
     private val skazOnline=com.example.data.SkazOnlineClient(com.example.data.SkazDeviceStore(application))
     private var onlineJob:kotlinx.coroutines.Job?=null
 
@@ -144,7 +146,8 @@ class CinemaViewModel(application: Application) : AndroidViewModel(application) 
         _statusMessage,
         _related,
         _detailCache,
-        _isSearching
+        _isSearching,
+        libraryItems
     ) { values ->
         val loading = values[0] as Boolean
         val genre = values[1] as GenreFilter
@@ -163,14 +166,15 @@ class CinemaViewModel(application: Application) : AndroidViewModel(application) 
         val statusMsg = values[9] as String?
         @Suppress("UNCHECKED_CAST") val related=values[10] as List<MediaItem>
         @Suppress("UNCHECKED_CAST") val details=values[11] as List<MediaItem>
+        @Suppress("UNCHECKED_CAST") val savedItems = values[13] as List<MediaItem>
         val filtered = catalogRepo.filterCatalog(catalog, genre)
-        val rails = catalogRepo.buildRails(catalog, genre, history)
+        val rails = catalogRepo.buildRails(catalog, genre, history, savedItems)
         MainCinemaUiState(
             isLoading = loading,
             selectedGenre = genre,
             heroItems = filtered.take(5),
             rails = rails,
-            allCatalog = (details + catalog + searchResults + related).distinctBy { it.id },
+            allCatalog = (details + catalog + searchResults + related + savedItems.filter { it.id in bookmarks || history.any { h -> h.mediaId == it.id } }).distinctBy { it.id },
             relatedItems=related,
             bookmarkedIds = bookmarks,
             historyMap = history.associateBy { it.mediaId },
@@ -183,7 +187,21 @@ class CinemaViewModel(application: Application) : AndroidViewModel(application) 
         )
     }.stateIn(viewModelScope, SharingStarted.Eagerly, MainCinemaUiState())
 
-    init { refreshCatalog() }
+    init {
+        viewModelScope.launch(Dispatchers.IO) {
+            synchronized(libraryCache) { libraryItems.value = libraryCache.read() }
+        }
+        refreshCatalog()
+    }
+
+    private fun rememberLibraryItem(item: MediaItem) {
+        viewModelScope.launch(Dispatchers.IO) {
+            synchronized(libraryCache) {
+                libraryCache.save(item)
+                libraryItems.value = libraryCache.read()
+            }
+        }
+    }
 
     fun refreshCatalog() {
         catalogueJob?.cancel()
@@ -352,11 +370,16 @@ class CinemaViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun toggleBookmark(mediaId: String) {
+        val item = uiState.value.allCatalog.firstOrNull { it.id == mediaId }
         viewModelScope.launch(Dispatchers.IO) {
             val isBookmarked = bookmarksFlow.value.contains(mediaId)
             if (isBookmarked) {
                 db.libraryDao().removeBookmark(mediaId)
             } else {
+                if (item != null) synchronized(libraryCache) {
+                    libraryCache.save(item)
+                    libraryItems.value = libraryCache.read()
+                }
                 db.libraryDao().addBookmark(BookmarkEntity(mediaId, System.currentTimeMillis()))
             }
         }
@@ -429,6 +452,7 @@ class CinemaViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     private fun startVerifiedPlayback(item:MediaItem,chosenSource:StreamSource?,episode:Episode?,chosenUrl:String){
+        rememberLibraryItem(item)
         val history = uiState.value.historyMap[item.id]
         val subtitle = when {
             episode != null -> "S%02d·E%02d  ${episode.title}".format(episode.seasonNumber, episode.episodeNumber)
