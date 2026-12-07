@@ -146,17 +146,9 @@ class CinemaActivity : MainActivity() {
         if(android.os.Build.VERSION.SDK_INT>=29)window.isStatusBarContrastEnforced=false
         androidx.core.view.WindowCompat.getInsetsController(window,window.decorView).isAppearanceLightStatusBars=false
         setContent {
-            MaterialTheme(colorScheme = darkColorScheme(
-                primary = Accent, onPrimary = Ink, background = Ink,
-                surface = Panel, onSurface = Ivory, surfaceVariant = Raised,
-                onSurfaceVariant = Quiet
-            ), typography = CinemaTypography, shapes = Shapes(
-                extraSmall=RoundedCornerShape(10.dp), small=RoundedCornerShape(14.dp),
-                medium=RoundedCornerShape(CinemaGeometry.control),large=RoundedCornerShape(24.dp),
-                extraLarge=RoundedCornerShape(CinemaGeometry.sheet)
-            )) {
-                val mode=LocalConfiguration.current.uiMode
-                val isTv=remember(mode){(mode and Configuration.UI_MODE_TYPE_MASK)==Configuration.UI_MODE_TYPE_TELEVISION || packageManager.hasSystemFeature("android.software.leanback")}
+            val mode=LocalConfiguration.current.uiMode
+            val isTv=remember(mode){(mode and Configuration.UI_MODE_TYPE_MASK)==Configuration.UI_MODE_TYPE_TELEVISION || packageManager.hasSystemFeature("android.software.leanback")}
+            com.example.ui.theme.LampaCinemaTheme(isTvLayout=isTv,reduceMotion=!screen.ui.animation||screen.ui.light) {
                 val density=androidx.compose.ui.platform.LocalDensity.current
                 val factor=when(screen.ui.size){"small"->.90f;"bigger"->1.12f;else->1f}
                 CompositionLocalProvider(LocalContentColor provides Ivory,LocalCinemaTv provides isTv,LocalUiPrefs provides screen.ui,androidx.compose.ui.platform.LocalDensity provides androidx.compose.ui.unit.Density(density.density*factor,density.fontScale)) {
@@ -348,7 +340,7 @@ class CinemaActivity : MainActivity() {
     }
 
     private fun command(name: String, value: String = "") {
-        if (name !in setOf("home","menu","search","settings","collection","plugins","genre","card_bookmark","query","back","playpause","skipback","skipforward","seek","playeroptions","nextpage","inputSubmit","inputCancel","inputLinks","reload","refresh","menuclose","menu_settings","cancel_online","close_player","offline_previous","offline_next","offline_fit","offline_speed","offline_auto","player_episode","player_previous","player_next","player_speed","player_fit","player_volume","player_auto","player_retry","media_play","media_pause") || value.length > (if(name=="inputSubmit")4096 else 256)) return
+        if (name !in setOf("home","menu","search","settings","collection","plugins","genre","card_bookmark","card_play","query","back","playpause","skipback","skipforward","seek","playeroptions","nextpage","inputSubmit","inputCancel","inputLinks","reload","refresh","menuclose","menu_settings","cancel_online","close_player","offline_previous","offline_next","offline_fit","offline_speed","offline_auto","player_episode","player_previous","player_next","player_speed","player_fit","player_volume","player_auto","player_retry","media_play","media_pause") || value.length > (if(name=="inputSubmit")4096 else 256)) return
         if(name=="reload"){if(trustedOrigin()){releaseMedia();generation++;forceFrame=true;dispatch.clear();pagePending=null;pageInFlight=false;busy=false;loadingSince=0L;lastGoodFrame=android.os.SystemClock.elapsedRealtime();screen=Screen();Artwork.clearSession();web?.reload()};return}
         if(name=="nextpage"){
             val target=value.toIntOrNull()?.takeIf{it in 1..400}?:0
