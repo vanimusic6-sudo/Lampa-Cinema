@@ -27,7 +27,7 @@ internal fun Film.geminiItem(rank:Int?=null, media:String=""):MediaItem = MediaI
         onBookmarkClick={cmd("card_bookmark",it.id)})
 }
 
-@Composable internal fun GeminiRail(rail:Rail,wide:Boolean,act:(String,Boolean)->Unit,cmd:(String,String)->Unit){
+@Composable internal fun GeminiRail(rail:Rail,wide:Boolean,act:(String,Boolean)->Unit,cmd:(String,String)->Unit,onNearEnd:(()->Unit)?=null){
     // Specialized original Lampa tiles (people, episodes, services) retain their
     // own action semantics rather than being converted into movie cards.
     if(rail.cards.isEmpty()||rail.cards.any{it.disabled||it.shape!="poster"}){
@@ -39,7 +39,7 @@ internal fun Film.geminiItem(rank:Int?=null, media:String=""):MediaItem = MediaI
     }}.toMap()}
     val style=if(rail.media=="continue")RailStyle.CONTINUE_WATCHING else RailStyle.POSTER
     CinemaContentRail(ContentRail(rail.id,rail.title,style=style,items=items),progress,
-        onItemClick={act(it.id,false)},onPlayClick={cmd("card_play",it.id)})
+        onItemClick={act(it.id,false)},onPlayClick={cmd("card_play",it.id)},onNearEnd=onNearEnd)
     if(rail.actions.isNotEmpty())ActionStrip(rail.actions,act,wide)
 }
 
