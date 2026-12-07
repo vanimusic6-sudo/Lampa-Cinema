@@ -57,6 +57,7 @@ internal fun Film.geminiItem(rank:Int?=null, media:String=""):MediaItem = MediaI
 
 internal fun Screen.geminiTab():AppDestination = when {
     route=="search"->AppDestination.SEARCH
+    destination=="services"->AppDestination.EXTENSIONS
     route=="settings"->AppDestination.SETTINGS
     destination=="collection"->AppDestination.COLLECTION
     else->AppDestination.HOME
