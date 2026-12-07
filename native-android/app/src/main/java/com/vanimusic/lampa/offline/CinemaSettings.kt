@@ -217,17 +217,13 @@ internal fun optionSubtitle(a:Action):String{
     val visual=remember(s.actions){s.actions.filter{it.settingKey in visualSettingKeys}.distinctBy{it.id}}
     val simple=remember(s.actions){settingSections(s.actions.filterNot{it.settingKey in visualSettingKeys},false)}
     var expanded by rememberSaveable(s.scope){mutableStateOf(true)}
-    LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(horizontal=gutter,vertical=6.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
+    com.example.ui.screens.SettingsScreen(title=if(s.settingsRoot)"Настройки" else s.title.ifBlank{"Настройки"}) {
         if(s.settingsRoot){
             val titles=listOf("Аккаунт","Интерфейс и воспроизведение","Источники","Прочее")
             groups.forEach{(group,entries)->
-                item(key="group-"+group){Text(titles.getOrElse(group){"Настройки"},Modifier.padding(top=16.dp,bottom=6.dp,start=4.dp),color=Ivory,fontSize=17.sp,fontWeight=FontWeight.SemiBold)}
                 item(key="settings-block-$group"){
-                    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(Panel).border(1.dp,Hairline.copy(alpha=.65f),RoundedCornerShape(24.dp)).padding(vertical=4.dp)){
-                        entries.forEachIndexed{index,a->
-                            SettingsGroupTile(a,wide,act)
-                            if(index<entries.lastIndex)HorizontalDivider(Modifier.padding(start=64.dp,end=12.dp),color=Hairline.copy(alpha=.48f))
-                        }
+                    com.example.ui.screens.SettingsCard(titles.getOrElse(group){"Настройки"}){
+                        entries.forEach { entry -> SettingsGroupTile(entry,wide,act) }
                     }
                 }
             }
@@ -236,17 +232,17 @@ internal fun optionSubtitle(a:Action):String{
                 if(visual.isNotEmpty()){
                     item(key="appearance-preview"){AppearancePreview(s.ui)}
                     item(key="appearance-heading"){SettingHeading("Оформление")}
-                    items(visual,key={it.id}){item->OptionRow(item,act,false);HorizontalDivider(Modifier.padding(start=16.dp),color=Hairline.copy(alpha=.30f))}
+                    items(visual,key={it.id}){item->GeminiSettingRow(item,act)}
                 }
                 simple.forEachIndexed{index,section->
                     if(section.title.isNotBlank())item(key="basic-heading-$index"){SettingHeading(section.title)}
-                    items(section.entries,key={it.id}){item->OptionRow(item,act,false);HorizontalDivider(Modifier.padding(start=16.dp),color=Hairline.copy(alpha=.30f))}
+                    items(section.entries,key={it.id}){item->GeminiSettingRow(item,act)}
                 }
                 if(advanced.isNotEmpty()){
                 item(key="advanced-toggle"){FocusTile(Modifier.fillMaxWidth().padding(top=12.dp).heightIn(min=52.dp),shape=RoundedCornerShape(CinemaGeometry.control),color=Panel,onClick={expanded=!expanded}){Row(Modifier.fillMaxWidth().padding(14.dp),verticalAlignment=Alignment.CenterVertically){Glyph("settings",Accent);Spacer(Modifier.width(12.dp));Text(if(expanded)"Скрыть дополнительные" else "Дополнительные настройки",Modifier.weight(1f),fontWeight=FontWeight.Medium);Glyph("next",Quiet)}}}
                 if(expanded)advanced.forEachIndexed{index,section->
                     if(section.title.isNotBlank())item(key="advanced-heading-$index"){SettingHeading(section.title)}
-                    items(section.entries,key={it.id}){item->OptionRow(item,act,false)}
+                    items(section.entries,key={it.id}){item->GeminiSettingRow(item,act)}
                 }
                 }
             }else items(s.actions,key={it.id}){item->
@@ -300,3 +296,15 @@ internal fun optionSubtitle(a:Action):String{
     }
 }
 @Composable private fun SettingHeading(title:String){Text(title,Modifier.padding(top=24.dp,bottom=8.dp,start=12.dp),color=Accent,fontSize=12.sp,fontWeight=FontWeight.SemiBold)}
+
+@Composable private fun GeminiSettingRow(a:Action,act:(String,Boolean)->Unit){
+    com.example.ui.screens.SettingsCard(title=a.title){
+        if(a.kind=="switch"||a.kind=="toggle"){
+            com.example.ui.screens.SettingsToggleRow(
+                title=if(a.selected)"Включено" else "Выключено",
+                subtitle=a.description,checked=a.selected,
+                onCheckedChange={if(it!=a.selected)act(a.id,false)},testTag="setting_"+a.id
+            )
+        }else OptionRow(a,act,false)
+    }
+}
