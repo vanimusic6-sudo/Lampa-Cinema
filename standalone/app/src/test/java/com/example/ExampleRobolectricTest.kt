@@ -23,9 +23,11 @@ class ExampleRobolectricTest {
     assertEquals(listOf("tmdb_movie_12","tmdb_tv_13"),items.map{it.id})
     assertEquals(MediaType.SERIES,items[1].mediaType)
     assertEquals(listOf(1,2),items[1].seasons.map{it.seasonNumber})
-    assertEquals(listOf(8,10),items[1].seasons.map{it.episodes.size})
-    assertEquals((1..8).toList(),items[1].seasons[0].episodes.map{it.episodeNumber})
-    assertTrue(items[1].seasons.flatMap{it.episodes}.all{it.streamUrl.isEmpty()})
+    assertEquals(listOf(8,10),items[1].seasons.map{it.episodeCount})
+    assertTrue(items[1].seasons.all { it.episodes.isEmpty() })
+    val episodes = kotlinx.coroutines.runBlocking { repo.season(items[1],1,"","https://image.tmdb.org") }
+    assertEquals((1..8).toList(),episodes.map{it.episodeNumber})
+    assertTrue(episodes.all{it.streamUrl.isEmpty()})
     assertTrue(items[0].posterUrl.endsWith("/abc.jpg"))
   }
 
@@ -36,7 +38,8 @@ class ExampleRobolectricTest {
     val item = repo.parseTmdbTrending(raw,"https://image.tmdb.org","anime").single()
     assertEquals(MediaType.ANIME,item.mediaType)
     assertEquals("tmdb_tv_71",item.id)
-    assertEquals(listOf(2,3,0,0,0),item.seasons.map{it.episodes.size})
+    assertEquals(listOf(2,3,0,0,0),item.seasons.map{it.episodeCount})
+    assertTrue(item.seasons.all{it.episodes.isEmpty()})
   }
 
   @Test
