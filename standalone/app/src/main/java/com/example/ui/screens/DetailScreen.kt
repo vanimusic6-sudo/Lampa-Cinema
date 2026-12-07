@@ -250,7 +250,7 @@ fun DetailScreen(
                     }
                 }
 
-                if (item.trailerUrl.isNotBlank()) {
+                run {
                     OutlinedButton(
                         onClick = onPlayTrailer,
                         shape = RoundedCornerShape(16.dp),
@@ -455,6 +455,8 @@ fun DetailScreen(
                 }
             }
         }
+
+        item(key="cub_comments"){com.example.ui.components.CubCommentsSection(item)}
 
         // Similar Titles
         if (similarItems.isNotEmpty()) {

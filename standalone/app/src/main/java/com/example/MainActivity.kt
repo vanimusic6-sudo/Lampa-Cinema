@@ -27,6 +27,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -163,6 +166,8 @@ private fun LampaCinemaRoot(
             }
 
             selectedItem != null -> {
+                var showTrailers by remember(selectedItem.id){mutableStateOf(false)}
+                if(showTrailers)com.example.ui.components.CapsuleTrailerDialog(selectedItem){showTrailers=false}
                 val similar = uiState.allCatalog.filter {
                     it.id != selectedItem.id && it.genres.any { g -> selectedItem.genres.contains(g) }
                 }.ifEmpty { uiState.allCatalog.filter { it.id != selectedItem.id }.take(6) }
@@ -174,11 +179,7 @@ private fun LampaCinemaRoot(
                     similarItems = similar,
                     onBack = { viewModel.closeDetail() },
                     onPlayMain = { viewModel.playMediaItem(selectedItem) },
-                    onPlayTrailer = {
-                        com.example.data.CapsuleTrailer.officialUrl(selectedItem)?.let { url ->
-                            runCatching { context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url))) }
-                        }
-                    },
+                    onPlayTrailer = { showTrailers=true },
                     onOpenSources = { viewModel.setOverlay(OverlayLayer.SOURCE_SHEET) },
                     onToggleBookmark = { viewModel.toggleBookmark(selectedItem.id) },
                     onPlayEpisode = { ep -> viewModel.playMediaItem(selectedItem, episode = ep) },
