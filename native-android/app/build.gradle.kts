@@ -56,6 +56,9 @@ android {
 }
 tasks.named("preBuild") { dependsOn(webAssets) }
 dependencies {
+    // Apache-2.0: bounded HTTPS requests and local QR encoding.
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    implementation("com.google.zxing:core:3.5.3")
     implementation("androidx.activity:activity-compose:1.10.1")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.9.1")
     implementation("androidx.compose.ui:ui:1.8.3")
