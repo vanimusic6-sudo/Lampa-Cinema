@@ -1,0 +1,19 @@
+<resources>
+    <string name="app_name">Lampa Cinema</string>
+    <string name="nav_home">Главная</string>
+    <string name="nav_search">Поиск</string>
+    <string name="nav_collection">Моё</string>
+    <string name="nav_plugins">Плагины</string>
+    <string name="nav_settings">Настройки</string>
+    <string name="action_watch">Смотреть</string>
+    <string name="action_continue">Продолжить</string>
+    <string name="action_trailer">Трейлер</string>
+    <string name="action_bookmark">В избранное</string>
+    <string name="action_bookmarked">В избранном</string>
+    <string name="action_sources">Источники</string>
+    <string name="action_back">Назад</string>
+    <string name="action_close">Закрыть</string>
+    <string name="search_hint">Фильмы, сериалы, актёры или плагин…</string>
+    <string name="ai_placeholder_notice">Демо-режим AI-подборок: живой поиск Gemini и Google Поиск требуют подключения Firebase.</string>
+    <string name="plugins_safe_mode">Безопасный режим плагинов</string>
+</resources>

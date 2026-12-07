@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Cinema outer glowing aperture ring inside 66dp safe zone (21..87) -->
+    <path
+        android:fillColor="#E7B98E"
+        android:pathData="M54,23C36.9,23 23,36.9 23,54C23,71.1 36.9,85 54,85C71.1,85 85,71.1 85,54C85,36.9 71.1,23 54,23ZM54,77.5C41.0,77.5 30.5,67.0 30.5,54C30.5,41.0 41.0,30.5 54,30.5C67.0,30.5 77.5,41.0 77.5,54C77.5,67.0 67.0,77.5 54,77.5Z" />
+    <!-- Warm amber lamp accent arc -->
+    <path
+        android:fillColor="#EDC799"
+        android:pathData="M54,26.8C43.2,26.8 33.9,33.1 29.4,42.3L35.0,45.1C38.5,37.9 45.7,33.0 54,33.0C62.3,33.0 69.5,37.9 73.0,45.1L78.6,42.3C74.1,33.1 64.8,26.8 54,26.8Z" />
+    <!-- Bold cinema play prism -->
+    <path
+        android:fillColor="#F5EEE5"
+        android:pathData="M45.5,40.8C45.5,39.2 47.2,38.2 48.6,39.0L69.4,52.2C70.7,53.0 70.7,55.0 69.4,55.8L48.6,69.0C47.2,69.8 45.5,68.8 45.5,67.2Z" />
+</vector>

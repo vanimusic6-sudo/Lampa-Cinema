@@ -1,0 +1,29 @@
+name: Standalone DEV
+on:
+  workflow_dispatch:
+  push:
+    branches: [standalone/gemini]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Install required SDK
+        run: sdkmanager 'platforms;android-36.1' 'build-tools;36.0.0'
+      - name: Build separate debug APK
+        run: bash gradlew :app:assembleDebug --no-daemon
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Lampa-Cinema-Standalone-DEV
+          path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error

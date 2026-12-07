@@ -1,0 +1,369 @@
+package com.example
+
+import android.app.Application
+import android.content.Context
+import android.net.Uri
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.data.CatalogRepository
+import com.example.data.LampaNetworkClient
+import com.example.data.TvDisplayMode
+import com.example.data.UserPreferences
+import com.example.data.UserPreferencesRepository
+import com.example.data.local.BookmarkEntity
+import com.example.data.local.CinemaDatabase
+import com.example.data.local.WatchHistoryEntity
+import com.example.model.AppDestination
+import com.example.model.CinemaDispatch
+import com.example.model.ContentRail
+import com.example.model.DispatchState
+import com.example.model.Episode
+import com.example.model.GenreFilter
+import com.example.model.MediaItem
+import com.example.model.MirrorStatus
+import com.example.model.OverlayLayer
+import com.example.model.PlaybackProgress
+import com.example.model.StreamSource
+import com.example.player.CinemaPlayerController
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+data class MainCinemaUiState(
+    val isLoading: Boolean = true,
+    val selectedGenre: GenreFilter = GenreFilter.ALL,
+    val heroItems: List<MediaItem> = emptyList(),
+    val rails: List<ContentRail> = emptyList(),
+    val allCatalog: List<MediaItem> = emptyList(),
+    val bookmarkedIds: Set<String> = emptySet(),
+    val historyMap: Map<String, PlaybackProgress> = emptyMap(),
+    val searchQuery: String = "",
+    val mirrorStatuses: List<MirrorStatus> = emptyList(),
+    val isBenchmarkingMirrors: Boolean = false,
+    val statusMessage: String? = null
+)
+
+class CinemaViewModel(application: Application) : AndroidViewModel(application) {
+
+    private val db = CinemaDatabase.getInstance(application)
+    private val prefsRepo = UserPreferencesRepository(application)
+    private val catalogRepo = CatalogRepository()
+
+
+    val playerController = CinemaPlayerController(application) { mediaId, posMs, durMs, season, ep ->
+        viewModelScope.launch(Dispatchers.IO) {
+            db.libraryDao().upsertHistory(
+                WatchHistoryEntity(
+                    mediaId = mediaId,
+                    positionMs = posMs,
+                    durationMs = durMs,
+                    seasonNumber = season,
+                    episodeNumber = ep,
+                    updatedAtMs = System.currentTimeMillis()
+                )
+            )
+        }
+    }
+
+    val preferences: StateFlow<UserPreferences> = prefsRepo.preferencesFlow.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.Eagerly,
+        initialValue = UserPreferences()
+    )
+
+    private val _dispatchState = MutableStateFlow(DispatchState())
+    val dispatchState: StateFlow<DispatchState> = _dispatchState.asStateFlow()
+
+    private val _selectedGenre = MutableStateFlow(GenreFilter.ALL)
+    private val _catalog = MutableStateFlow<List<MediaItem>>(emptyList())
+    private val _isLoading = MutableStateFlow(true)
+    private val _searchQuery = MutableStateFlow("")
+    private val _mirrors = MutableStateFlow<List<MirrorStatus>>(emptyList())
+    private val _isBenchmarkingMirrors = MutableStateFlow(false)
+    private val _statusMessage = MutableStateFlow<String?>(null)
+
+    private val bookmarksFlow: StateFlow<Set<String>> = db.libraryDao().observeBookmarks()
+        .map { list -> list.map { it.mediaId }.toSet() }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptySet())
+
+    private val historyFlow: StateFlow<List<PlaybackProgress>> = db.libraryDao().observeHistory()
+        .map { list ->
+            list.map {
+                PlaybackProgress(
+                    mediaId = it.mediaId,
+                    positionMs = it.positionMs,
+                    durationMs = it.durationMs,
+                    seasonNumber = it.seasonNumber,
+                    episodeNumber = it.episodeNumber,
+                    updatedAtMs = it.updatedAtMs
+                )
+            }
+        }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    private var searchJob: kotlinx.coroutines.Job? = null
+    private var detailJob: kotlinx.coroutines.Job? = null
+    private var seasonJob: kotlinx.coroutines.Job? = null
+    private var catalogueJob: kotlinx.coroutines.Job? = null
+    private val _searchResults = MutableStateFlow<List<MediaItem>>(emptyList())
+
+    val uiState: StateFlow<MainCinemaUiState> = combine(
+        _isLoading,
+        _selectedGenre,
+        _catalog,
+        bookmarksFlow,
+        historyFlow,
+        _searchQuery,
+        _searchResults,
+        _mirrors,
+        _isBenchmarkingMirrors,
+        _statusMessage
+    ) { values ->
+        val loading = values[0] as Boolean
+        val genre = values[1] as GenreFilter
+        @Suppress("UNCHECKED_CAST")
+        val catalog = values[2] as List<MediaItem>
+        @Suppress("UNCHECKED_CAST")
+        val bookmarks = values[3] as Set<String>
+        @Suppress("UNCHECKED_CAST")
+        val history = values[4] as List<PlaybackProgress>
+        val query = values[5] as String
+        @Suppress("UNCHECKED_CAST")
+        val searchResults = values[6] as List<MediaItem>
+        @Suppress("UNCHECKED_CAST")
+        val mirrors = values[7] as List<MirrorStatus>
+        val bench = values[8] as Boolean
+        val statusMsg = values[9] as String?
+        val filtered = catalogRepo.filterCatalog(catalog, genre)
+        val rails = catalogRepo.buildRails(catalog, genre, history)
+        MainCinemaUiState(
+            isLoading = loading,
+            selectedGenre = genre,
+            heroItems = filtered.take(5).ifEmpty { catalog.take(5) },
+            rails = rails,
+            allCatalog = (catalog + searchResults).distinctBy { it.id },
+            bookmarkedIds = bookmarks,
+            historyMap = history.associateBy { it.mediaId },
+            searchQuery = query,
+            mirrorStatuses = mirrors,
+            isBenchmarkingMirrors = bench,
+            statusMessage = statusMsg
+        )
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, MainCinemaUiState())
+
+    init { refreshCatalog() }
+
+    fun refreshCatalog() {
+        catalogueJob?.cancel()
+        catalogueJob = viewModelScope.launch {
+            _isLoading.value = true
+            try {
+                val prefs = prefsRepo.preferencesFlow.first()
+                val items = catalogRepo.loadCatalog(prefs.preferredTmdbMirror, prefs.preferredImageMirror)
+                kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                if (items.isNotEmpty()) _catalog.value = items
+                else _statusMessage.value = "Каталог недоступен. Проверьте подключение."
+            } finally { _isLoading.value = false }
+        }
+    }
+
+    fun selectTab(tab: AppDestination) {
+        _dispatchState.update {
+            it.copy(currentTab = tab, selectedMediaId = null, activeOverlay = OverlayLayer.NONE)
+        }
+    }
+
+    fun openDetail(mediaId: String) {
+        _dispatchState.update { it.copy(selectedMediaId = mediaId, activeOverlay = OverlayLayer.NONE) }
+        detailJob?.cancel()
+        seasonJob?.cancel()
+        val item = uiState.value.allCatalog.firstOrNull { it.id == mediaId } ?: return
+        detailJob = viewModelScope.launch {
+            val prefs = preferences.value
+            val detail = catalogRepo.details(item, prefs.preferredTmdbMirror, prefs.preferredImageMirror)
+            if (_dispatchState.value.selectedMediaId != mediaId) return@launch
+            _catalog.update { list -> list.map { if (it.id == mediaId) detail else it } }
+            _searchResults.update { list -> list.map { if (it.id == mediaId) detail else it } }
+        }
+    }
+
+    fun loadSeason(item: MediaItem, number: Int) {
+        if (_dispatchState.value.selectedMediaId != item.id || item.seasons.firstOrNull { it.seasonNumber == number }?.episodes?.isNotEmpty() == true) return
+        seasonJob?.cancel()
+        seasonJob = viewModelScope.launch {
+            val prefs = preferences.value
+            val episodes = catalogRepo.season(item, number, prefs.preferredTmdbMirror, prefs.preferredImageMirror)
+            kotlinx.coroutines.currentCoroutineContext().ensureActive()
+            if (_dispatchState.value.selectedMediaId != item.id) return@launch
+            fun update(list: List<MediaItem>) = list.map { entry -> if (entry.id == item.id) entry.copy(seasons = entry.seasons.map { if (it.seasonNumber == number) it.copy(episodes = episodes) else it }) else entry }
+            _catalog.update(::update)
+            _searchResults.update(::update)
+        }
+    }
+
+    fun closeDetail() {
+        seasonJob?.cancel()
+        detailJob?.cancel()
+        _dispatchState.update { it.copy(selectedMediaId = null) }
+    }
+
+    fun setOverlay(layer: OverlayLayer) {
+        _dispatchState.update { it.copy(activeOverlay = layer) }
+    }
+
+    fun handleBackPress(): Boolean {
+        return when (CinemaDispatch.resolveBack(_dispatchState.value)) {
+            CinemaDispatch.BackResolution.DismissOverlay -> {
+                _dispatchState.update { it.copy(activeOverlay = OverlayLayer.NONE) }
+                true
+            }
+            CinemaDispatch.BackResolution.ExitPlayer -> {
+                exitPlayer()
+                true
+            }
+            CinemaDispatch.BackResolution.CloseDetail -> {
+                closeDetail()
+                true
+            }
+            CinemaDispatch.BackResolution.ReturnHome -> {
+                _dispatchState.update { it.copy(currentTab = AppDestination.HOME) }
+                true
+            }
+            CinemaDispatch.BackResolution.ExitApp -> false
+        }
+    }
+
+    fun selectGenre(genre: GenreFilter) {
+        _selectedGenre.value = genre
+    }
+
+    fun updateSearchQuery(query: String) {
+        _searchQuery.value = query.take(150)
+        searchJob?.cancel()
+        _searchResults.value = emptyList()
+        if (query.trim().length < 2) return
+        searchJob = viewModelScope.launch {
+            kotlinx.coroutines.delay(300)
+            val prefs = preferences.value
+            val results = catalogRepo.search(query, prefs.preferredTmdbMirror, prefs.preferredImageMirror)
+            if (_searchQuery.value == query.take(150)) _searchResults.value = results
+        }
+    }
+
+    fun toggleBookmark(mediaId: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val isBookmarked = bookmarksFlow.value.contains(mediaId)
+            if (isBookmarked) {
+                db.libraryDao().removeBookmark(mediaId)
+            } else {
+                db.libraryDao().addBookmark(BookmarkEntity(mediaId, System.currentTimeMillis()))
+            }
+        }
+    }
+
+    fun playMediaItem(
+        item: MediaItem,
+        source: StreamSource? = null,
+        episode: Episode? = null
+    ) {
+        val chosenSource = source ?: com.example.data.CapsuleOnline.choose(item, maxHeight = if (preferences.value.preferredQuality == "1080p") 1080 else 2160)
+        val chosenUrl = com.example.data.CapsuleOnline.stream(item, chosenSource, episode)
+        if (chosenUrl.isNullOrBlank()) {
+            _statusMessage.value = "Capsule Online: авторизованный источник ещё не подключён"
+            return
+        }
+        val history = uiState.value.historyMap[item.id]
+        val subtitle = when {
+            episode != null -> "S%02d·E%02d  ${episode.title}".format(episode.seasonNumber, episode.episodeNumber)
+            else -> item.tagline.ifBlank { "${item.year} · ${item.qualityBadge}" }
+        }
+        val resumeMs = if (history != null && history.fraction < 0.94f && (episode == null || history.seasonNumber == episode.seasonNumber && history.episodeNumber == episode.episodeNumber)) {
+            history.positionMs
+        } else {
+            0L
+        }
+
+        _dispatchState.update {
+            it.copy(activePlayerMediaId = item.id, activeOverlay = OverlayLayer.NONE)
+        }
+        playerController.startPlayback(
+            mediaId = item.id,
+            title = item.title,
+            subtitle = subtitle,
+            streamUrl = chosenUrl,
+            voiceOver = chosenSource?.voiceOver ?: "Оригинал",
+            quality = chosenSource?.quality ?: item.qualityBadge,
+            seasonNumber = episode?.seasonNumber ?: 1,
+            episodeNumber = episode?.episodeNumber ?: 1,
+            resumePositionMs = resumeMs
+        )
+    }
+
+    fun playExternalStream(title: String, streamUrl: String, voice: String, quality: String) {
+        if (!streamUrl.startsWith("content://")) { _statusMessage.value = "Недопустимый локальный файл"; return }
+        val id = "ext_${streamUrl.hashCode()}"
+        _dispatchState.update {
+            it.copy(activePlayerMediaId = id, activeOverlay = OverlayLayer.NONE)
+        }
+        playerController.startPlayback(
+            mediaId = id,
+            title = title,
+            subtitle = "Локальный или внешний поток",
+            streamUrl = streamUrl,
+            voiceOver = voice,
+            quality = quality
+        )
+    }
+
+    fun exitPlayer() {
+        playerController.stopAndReleaseSurface()
+        _dispatchState.update { it.copy(activePlayerMediaId = null) }
+    }
+
+    fun clearWatchHistory() {
+        viewModelScope.launch(Dispatchers.IO) {
+            db.libraryDao().clearHistory()
+            _statusMessage.value = "История просмотров очищена"
+        }
+    }
+
+    fun benchmarkMirrors() {
+        viewModelScope.launch {
+            _isBenchmarkingMirrors.value = true
+            _mirrors.value = LampaNetworkClient.benchmarkMirrors()
+            _isBenchmarkingMirrors.value = false
+        }
+    }
+
+    fun setTvDisplayMode(mode: TvDisplayMode) = viewModelScope.launch { prefsRepo.setTvDisplayMode(mode) }
+    fun setReduceMotion(enabled: Boolean) = viewModelScope.launch { prefsRepo.setReduceMotion(enabled) }
+    fun setAllowLanHttp(enabled: Boolean) = viewModelScope.launch { prefsRepo.setAllowLanHttp(enabled) }
+    fun setTorServerUrl(url: String) = viewModelScope.launch { prefsRepo.setTorServerUrl(url) }
+    fun setPreferredTmdbMirror(mirror: String) = viewModelScope.launch {
+        prefsRepo.setPreferredTmdbMirror(mirror)
+        refreshCatalog()
+    }
+    fun setPreferredQuality(quality: String) = viewModelScope.launch { prefsRepo.setPreferredQuality(quality) }
+    fun setAutoPlayNext(enabled: Boolean) = viewModelScope.launch { prefsRepo.setAutoPlayNextEpisode(enabled) }
+
+    fun dismissStatusMessage() {
+        _statusMessage.value = null
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        playerController.releaseAll()
+    }
+}

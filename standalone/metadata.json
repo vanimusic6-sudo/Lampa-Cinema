@@ -1,0 +1,6 @@
+{
+  "name": "Lampa Cinema",
+  "description": "Lampa Cinema — переработанный клиент для Android TV и смартфонов в эстетике Netflix, Иви и Apple TV с оптимизированным ядром, плагинами и AI-поиском с Google Search.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
