@@ -138,7 +138,9 @@ fun CinemaContentRail(
     onItemClick: (MediaItem) -> Unit,
     onPlayClick: (MediaItem) -> Unit,
     modifier: Modifier = Modifier,
-    onNearEnd: (() -> Unit)? = null
+    onNearEnd: (() -> Unit)? = null,
+    isSpecial: (MediaItem) -> Boolean = { false },
+    specialContent: @Composable (MediaItem) -> Unit = {}
 ) {
     val tokens = LocalCinemaTokens.current
     val rowState=androidx.compose.foundation.lazy.rememberLazyListState()
@@ -177,7 +179,7 @@ fun CinemaContentRail(
             horizontalArrangement = Arrangement.spacedBy(tokens.cardSpacing)
         ) {
             items(rail.items, key = { "${rail.id}_${it.id}" }) { item ->
-                when (rail.style) {
+                if(isSpecial(item)) specialContent(item) else when (rail.style) {
                     RailStyle.TOP_TEN -> TopTenPosterCard(
                         item = item,
                         rank = item.isTopTenRank ?: 1,
