@@ -40,7 +40,6 @@ var randomUrl = vybor[randomIndex];
   // Personal-use embedded profile. No downloaded executable code and no
   // server-directed native request relay. Direct authorized provider flows
   // remain the original Capsule Online implementation.
-  var hostkey = skazBridgeOrigin;
   function ensureRchBridge(challenge, callback){
     callback(false);
   }
@@ -57,8 +56,13 @@ var randomUrl = vybor[randomIndex];
 
   // Protect account data from third-party URLs advertised by providers.
   function skazCredentialTarget(url){
-    return typeof url==='string'&&
-      /^https?:\/\/(?:[a-z0-9-]+\.)*skaz\.tv(?::(?:80|443))?(?:[/?#]|$)/i.test(url);
+    if(typeof url!=='string'||url.length>8192)return false;
+    try{
+      var parsed=new URL(skazHttpsUrl(url));
+      return parsed.protocol==='https:'&&!parsed.username&&!parsed.password&&
+        (!parsed.port||parsed.port==='443')&&
+        /^(?:skaz\.tv|www\.skaz\.tv|online(?:cf)?[3457]\.skaz\.tv)$/i.test(parsed.hostname);
+    }catch(error){return false;}
   }
   function skazAuthHeaders(url){
     var target=skazHttpsUrl(url);
@@ -954,10 +958,7 @@ var randomUrl = vybor[randomIndex];
     ['imdb_id','kinopoisk_id','tmdb_id'].forEach(function(k){
       if(movie[k])query.push(k+'='+encodeURIComponent(movie[k]));
     });
-    // Same RCH fallback as the working series requestParams.
-    var rch=(window.rch_nws&&window.rch_nws[hostkey])||
-      (window.rch&&window.rch[hostkey]);
-    query.push('rchtype='+encodeURIComponent(rch&&rch.type||''));
+    query.push('rchtype=');
     var email=Lampa.Storage.get('account_email','');
     if(email)query.push('cub_id='+Lampa.Utils.hash(email));
     return base+(base.indexOf('?')>=0?'&':'?')+query.join('&');
@@ -7695,21 +7696,11 @@ var randomUrl = vybor[randomIndex];
               Lampa.Loading.stop();
               return call(false,{});
             }
-			if(json.rch){
-				if(waiting_rch) {
-                    window.__capsulePlaybackRecovery={media:isEpisodeMedia(object.movie)?'series':'movie',source:actualSource,stage:'rch_retry_failed'};
-					waiting_rch = false;
-					Lampa.Loading.stop();
-					call(false, {});
-				}
-				else {
-					_this.rch(json,function(){
-						Lampa.Loading.stop();
-						
-						_this.resolveEpisodeFile(file, call, true);
-					});
-				}
-			}
+            if(json.rch){
+                window.__capsulePlaybackRecovery={media:isEpisodeMedia(object.movie)?'series':'movie',source:actualSource,stage:'rch_unavailable'};
+                Lampa.Loading.stop();
+                return call(false,{});
+            }
 			else{
 				Lampa.Loading.stop();
                 if(dubCheck)dubCheck.result=json.url?'server_stream':'no_stream';
