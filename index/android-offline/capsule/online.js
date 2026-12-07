@@ -31,11 +31,23 @@ var randomUrl = vybor[randomIndex];
   };
 
   
-  var unic_id = Lampa.Storage.get('lampac_unic_id', '');
-  if (!unic_id) {
-    unic_id = Lampa.Utils.uid(8).toLowerCase();
-    Lampa.Storage.set('lampac_unic_id', unic_id);
-  }
+  // Native Cinema owns device approval. Never overwrite the separate CUB account.
+  // This module keeps Skaz credentials only in memory; the Android Keystore
+  // protects the persisted approval. No credential is exported in snapshots.
+  var skazApproval={email:'',key:'',uid:''};
+  var skazApprovalRevision=0;
+  Object.defineProperty(window,'__capsuleSetSkazApproval',{
+    configurable:false,writable:false,value:function(value){
+      if(!value||typeof value!=='object'||typeof value.uid!=='string'||!/^[a-f0-9]{8}$/.test(value.uid))return false;
+      var email=value.email,key=value.key;
+      if(typeof email!=='string'||typeof key!=='string'||email.length>254||key.length>2048||/[\s\u0000-\u001f\u007f]/.test(email+key)||email&& !/^[^@]+@[^@]+$/.test(email)||!email&&key)return false;
+      if(email===skazApproval.email&&key===skazApproval.key&&value.uid===skazApproval.uid)return true;
+      skazApproval={email:email,key:key,uid:value.uid};
+      skazApprovalRevision++;
+      responseMemory=Object.create(null);responseMemoryOrder=[];
+      return true;
+    }
+  });
   
   // Personal-use embedded profile. No downloaded executable code and no
   // server-directed native request relay. Direct authorized provider flows
@@ -67,18 +79,18 @@ var randomUrl = vybor[randomIndex];
   function skazAuthHeaders(url){
     var target=skazHttpsUrl(url);
     if(!/^https:\/\//i.test(target)||!skazCredentialTarget(target))return {};
-    var key=Lampa.Storage.get('aesgcmkey','');
+    var key=skazApproval.key;
     return key?{'X-Kit-AesGcm':key}:{};
   }
   function account(url) {
     url=skazHttpsUrl(url);
     if(!/^https:\/\//i.test(url)||!skazCredentialTarget(url))return url;
     if (url.indexOf('account_email=') == -1) {
-      var email = Lampa.Storage.get('account_email');
+      var email = skazApproval.email;
       if (email) url = Lampa.Utils.addUrlComponent(url, 'account_email=' + encodeURIComponent(email));
     }
     if (url.indexOf('uid=') == -1) {
-      var uid = Lampa.Storage.get('lampac_unic_id', '');
+      var uid = skazApproval.uid;
       if (uid) url = Lampa.Utils.addUrlComponent(url, 'uid=' + encodeURIComponent(uid));
     }
     if (url.indexOf('token=') == -1) {
@@ -959,7 +971,7 @@ var randomUrl = vybor[randomIndex];
       if(movie[k])query.push(k+'='+encodeURIComponent(movie[k]));
     });
     query.push('rchtype=');
-    var email=Lampa.Storage.get('account_email','');
+    var email=skazApproval.email;
     if(email)query.push('cub_id='+Lampa.Utils.hash(email));
     return base+(base.indexOf('?')>=0?'&':'?')+query.join('&');
   }
@@ -4943,9 +4955,7 @@ var randomUrl = vybor[randomIndex];
     // The renderer and comparator must use the same account-scoped memo.
     function scopedSeriesMenuKey(url){
       var mediaIdentity=[object.movie.source||'',object.movie.id||'',object.movie.imdb_id||'',object.movie.kinopoisk_id||'',object.movie.title||object.movie.name||''].join('|');
-      var principal=mediaIdentity+'|'+String(Lampa.Storage.get('account_email','')||'')+'|'+
-        String(Lampa.Storage.get('lampac_unic_id','')||'')+'|'+
-        String(Lampa.Storage.get('aesgcmkey','')||'');
+      var principal=mediaIdentity+'|'+String(skazApprovalRevision);
       return String(url||'')+'#cso_session_'+String(Lampa.Utils.hash(principal));
     }
 
@@ -5575,7 +5585,7 @@ var randomUrl = vybor[randomIndex];
       query.push('clarification=' + (object.clarification ? 1 : 0));
       query.push('similar=' + (object.similar ? true : false));
       query.push('rchtype=');
-      if (Lampa.Storage.get('account_email', '')) query.push('cub_id=' + Lampa.Utils.hash(Lampa.Storage.get('account_email', '')));
+      if (skazApproval.email) query.push('cub_id=' + Lampa.Utils.hash(skazApproval.email));
       return url + (url.indexOf('?') >= 0 ? '&' : '?') + query.join('&');
     };
     // Two-stage series selector: fetch eligible provider roots concurrently,
