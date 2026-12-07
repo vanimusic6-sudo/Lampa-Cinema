@@ -136,6 +136,7 @@ class CinemaActivity : MainActivity() {
     private var mediaRetryAfter=0L
     private var pausedSince=0L
     private var backgroundPoll:kotlinx.coroutines.Job?=null
+    private val artworkBridgePermits=Semaphore(2)
 
     override fun installContent(root: FrameLayout, view: WebView) {
         web = view
@@ -173,7 +174,7 @@ class CinemaActivity : MainActivity() {
                         val elapsed = android.os.SystemClock.elapsedRealtime() - start
                         if ((screen.ready && screen.route!="pending" && elapsed > 500L) || screen.route=="error") starting = false
                         else if(starting&&elapsed>100000L){screen=Screen(route="error",notice="Не удалось завершить запуск кинотеки");starting=false}
-                        delay(if(starting||screen.route=="pending")150L else if(screen.route in setOf("player","offline_player")||screen.loading)240L else if(screen.route=="home"||screen.route=="catalog")400L else 400L)
+                        delay(if(starting||screen.route=="pending")150L else if(screen.route in setOf("player","offline_player")||screen.loading)240L else if(screen.route=="home"||screen.route=="catalog")500L else 650L)
                     }
                 }
                 val local = !starting && screen.route == "surface"
@@ -417,11 +418,11 @@ class CinemaActivity : MainActivity() {
         send("(function(){var l=window.Lampa;if(!window.appready||!l)return 'exit';var a=l.Activity.active(),c=l.Controller.enabled().name;if(a&&a.component==='main'&&c==='content')return 'exit';l.Controller.back();return 'handled';})()","back")
     }
 
-    private suspend fun proxyArtwork(url:String):ByteArray?=withContext(Dispatchers.Main){
+    private suspend fun proxyArtwork(url:String):ByteArray?=artworkBridgePermits.withPermit { withContext(Dispatchers.Main){
         val view=web?:return@withContext null
         if(!trustedOrigin())return@withContext null
         suspend fun evaluate(script:String):String?=suspendCancellableCoroutine{continuation->
-            if(view!==web||!trustedOrigin()){continuation.resume(null);return@suspendCancellableCoroutine}
+            if(bridgeBlocked||view!==web||!trustedOrigin()){continuation.resume(null);return@suspendCancellableCoroutine}
             view.evaluateJavascript(script){raw->if(continuation.isActive)continuation.resume(raw)}
         }
         withTimeoutOrNull(8500L){
@@ -430,15 +431,16 @@ class CinemaActivity : MainActivity() {
             repeat(26){
                 delay(260)
                 val frame=evaluate("window.CinemaNative && window.CinemaNative.artRead("+JSONObject.quote(id)+")")?:return@withTimeoutOrNull null
-                val data=runCatching{JSONObject(frame)}.getOrNull()?:return@withTimeoutOrNull null
+                if(frame.length>1_900_000)return@withTimeoutOrNull null
+                val data=withContext(Dispatchers.Default){runCatching{JSONObject(frame)}.getOrNull()}?:return@withTimeoutOrNull null
                 if(data.optBoolean("done")){
                     val encoded=data.optString("data")
-                    return@withTimeoutOrNull if(encoded.length in 1..1800000)runCatching{android.util.Base64.decode(encoded,android.util.Base64.DEFAULT)}.getOrNull()else null
+                    return@withTimeoutOrNull if(encoded.length in 1..1800000)withContext(Dispatchers.Default){runCatching{android.util.Base64.decode(encoded,android.util.Base64.DEFAULT)}.getOrNull()}else null
                 }
             }
             null
         }
-    }
+    }}
 
     private fun syncMedia(s:Screen){
         if(s.route!="player"||s.notice.isNotBlank()){releaseMedia();return}
