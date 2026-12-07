@@ -83,7 +83,6 @@ fun FloatingGlassBottomBar(
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .navigationBarsPadding()
             .padding(horizontal = 16.dp, vertical = 10.dp),
         contentAlignment = Alignment.Center
     ) {
@@ -105,13 +104,14 @@ fun FloatingGlassBottomBar(
                     val selected = tab.destination == currentTab
                     Column(
                         modifier = Modifier
+                            .weight(1f)
                             .clip(RoundedCornerShape(20.dp))
                             .background(
                                 if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.2f)
                                 else Color.Transparent
                             )
                             .clickable { onSelectTab(tab.destination) }
-                            .padding(horizontal = 12.dp, vertical = 7.dp)
+                            .padding(horizontal = 2.dp, vertical = 7.dp)
                             .testTag("nav_tab_${tab.destination.route}"),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(2.dp)
