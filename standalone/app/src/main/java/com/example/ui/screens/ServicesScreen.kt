@@ -76,13 +76,20 @@ import kotlinx.coroutines.withContext
             when(val current=state) {
                 SkazPairingState.Idle, SkazPairingState.Loading -> { CircularProgressIndicator();Text("Получаем код активации…") }
                 is SkazPairingState.Waiting -> {
-                    val qr = remember(current.link) { runCatching {
-                        val matrix = QRCodeWriter().encode(current.link, BarcodeFormat.QR_CODE, 480, 480)
-                        val pixels = IntArray(matrix.width*matrix.height) { i -> if(matrix[i%matrix.width,i/matrix.width]) android.graphics.Color.BLACK else android.graphics.Color.WHITE }
-                        Bitmap.createBitmap(pixels,matrix.width,matrix.height,Bitmap.Config.ARGB_8888).asImageBitmap()
-                    }.getOrNull() }
+                    val qr by produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, current.link) {
+                        value = null
+                        value = withContext(Dispatchers.Default) {
+                            runCatching {
+                                val matrix = QRCodeWriter().encode(current.link, BarcodeFormat.QR_CODE, 480, 480)
+                                val pixels = IntArray(matrix.width*matrix.height) { i ->
+                                    if(matrix[i%matrix.width,i/matrix.width]) android.graphics.Color.BLACK else android.graphics.Color.WHITE
+                                }
+                                Bitmap.createBitmap(pixels,matrix.width,matrix.height,Bitmap.Config.ARGB_8888).asImageBitmap()
+                            }.getOrNull()
+                        }
+                    }
                     Text("Отсканируйте QR и подтвердите вход в личном кабинете или Telegram.")
-                    qr?.let { Image(it,contentDescription="QR-код активации Skaz",modifier=Modifier.sizeIn(maxWidth=200.dp,maxHeight=200.dp).fillMaxWidth().aspectRatio(1f)) }
+                    qr?.let { Image(it,contentDescription="QR-код активации Skaz",modifier=Modifier.sizeIn(maxWidth=200.dp,maxHeight=200.dp).fillMaxWidth().aspectRatio(1f)) } ?: CircularProgressIndicator(modifier=Modifier.size(28.dp))
                     Text(current.code, style=MaterialTheme.typography.headlineMedium, letterSpacing=3.sp,maxLines=1)
                     Button(onClick={if(SkazPairingPolicy.allowedLink(current.link))open(current.link)},modifier=Modifier.fillMaxWidth()){Text("Открыть ссылку активации")}
                     Text(if(current.connectionLost) "Восстанавливаем связь…" else "Ожидаем подтверждения…", color=MaterialTheme.colorScheme.onSurfaceVariant)
