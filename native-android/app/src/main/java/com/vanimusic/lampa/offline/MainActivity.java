@@ -114,6 +114,7 @@ public class MainActivity extends ComponentActivity {
 
             @Override public void onPageStarted(WebView view, String url, Bitmap favicon) {
                 closePlayerPort();
+                onEnginePageStarted();
             }
 
             @Override public void onPageFinished(WebView view, String url) {
@@ -158,6 +159,7 @@ public class MainActivity extends ComponentActivity {
     }
 
     protected void onEngineRendererLost() { finish(); }
+    protected void onEnginePageStarted() {}
 
     protected void installContent(FrameLayout root, WebView view) {
         setContentView(root);
