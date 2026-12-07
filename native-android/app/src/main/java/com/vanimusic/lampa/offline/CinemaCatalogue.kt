@@ -113,7 +113,7 @@ import javax.net.ssl.HttpsURLConnection
 @Composable internal fun Catalogue(s:Screen,wide:Boolean,act:(String,Boolean)->Unit,nextPage:()->Unit,prefetch:(Int)->Unit,topInset:androidx.compose.ui.unit.Dp=0.dp,bottomInset:androidx.compose.ui.unit.Dp=22.dp,openMenu:()->Unit,reload:()->Unit,navigate:(String,String)->Unit){
     val gridState=rememberLazyGridState()
     val listState=rememberLazyListState()
-    val isGrid=s.route=="catalog"&&s.rows.size==1&&s.rows.first().cards.isNotEmpty()&&s.rows.first().cards.all{it.shape=="poster"}
+    val isGrid=s.route=="catalog"&&s.destination!="collection"&&s.rows.size==1&&s.rows.first().cards.isNotEmpty()&&s.rows.first().cards.all{it.shape=="poster"}
     val nearEnd by remember(isGrid,gridState,listState){derivedStateOf{if(isGrid){val l=gridState.layoutInfo;l.totalItemsCount>0&&(l.visibleItemsInfo.maxOfOrNull{it.index}?:-1)>=l.totalItemsCount-12}else{val l=listState.layoutInfo;l.totalItemsCount>0&&(l.visibleItemsInfo.maxOfOrNull{it.index}?:-1)>=l.totalItemsCount-4}}}
     val interactive=LocalCinemaInteractive.current
     val home=s.route=="home"
@@ -132,7 +132,22 @@ import javax.net.ssl.HttpsURLConnection
     LaunchedEffect(interactive,home,nearEnd,s.pageRevision,s.canLoadMore,s.loading,s.pageError){
         if(interactive&&!home&&nearEnd&&s.canLoadMore&&!s.loading&&!s.pageError)nextPage()
     }
-    if(isGrid){
+    if(collection){
+        // Preserve engine collection actions and scroll demand in the original
+        // Gemini collection shell. Use one lazy list, not a nested vertical list.
+        com.example.ui.screens.CollectionScreen(
+            state=listState,
+            headerContent={CollectionLinks(s.collectionSection,wide,navigate,false,s.downloadsAvailable)},
+            collectionContent={
+                if(s.actions.isNotEmpty())item(key="collection-actions"){ActionStrip(s.actions,act,wide)}
+                items(s.rows,key={it.id}){rail->GeminiRail(rail,wide,act,navigate)}
+                if(s.loading||s.pageError)item(key="collection-progress"){PageStatus(s,nextPage)}
+                if(s.rows.isEmpty()&&!s.loading)item(key="collection-empty"){
+                    Text(s.notice.ifBlank{"В этой коллекции пока ничего нет"},Modifier.padding(horizontal=18.dp,vertical=20.dp),color=Quiet)
+                }
+            }
+        )
+    } else if(isGrid){
         val rail=s.rows.first()
         LazyVerticalGrid(columns=if(wide)GridCells.Adaptive(154.dp) else GridCells.Fixed(3),state=gridState,modifier=Modifier.fillMaxSize(),contentPadding=PaddingValues(start=if(wide)26.dp else 16.dp,end=if(wide)26.dp else 16.dp,top=topInset+12.dp,bottom=bottomInset),horizontalArrangement=Arrangement.spacedBy(8.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
             if(collection)item(key="collection-links",span={GridItemSpan(maxLineSpan)}){CollectionLinks(s.collectionSection,wide,navigate,false,s.downloadsAvailable)}
