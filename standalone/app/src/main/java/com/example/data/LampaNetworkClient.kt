@@ -6,7 +6,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.withContext
 import okhttp3.ConnectionPool
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -38,51 +37,55 @@ object LampaNetworkClient {
         url: String,
         timeoutMs: Long = 8000L,
         allowLanHttp: Boolean = false
-    ): Result<NetworkFetchResult> = withContext(Dispatchers.IO) {
+    ): Result<NetworkFetchResult> {
         if (!CinemaHostPolicy.isValidPluginOrStreamUrl(url, allowLanHttp = allowLanHttp)) {
-            return@withContext Result.failure(SecurityException("Заблокирован небезопасный URL"))
+            return Result.failure(SecurityException("Заблокирован небезопасный URL"))
         }
-
-        val scopedClient = if (timeoutMs == 8000L) {
-            client
-        } else {
-            client.newBuilder()
-                .connectTimeout(timeoutMs, TimeUnit.MILLISECONDS)
-                .readTimeout(timeoutMs, TimeUnit.MILLISECONDS)
-                .build()
-        }
-
-        val request = Request.Builder()
-            .url(url)
-            .header("User-Agent", "LampaCinema/2.0 (Android; TV-Mobile)")
-            .header("Accept", "application/json, text/javascript, application/javascript, */*;q=0.8")
+        val timeout = timeoutMs.coerceIn(1000L, 20_000L)
+        val scopedClient = client.newBuilder()
+            .connectTimeout(timeout, TimeUnit.MILLISECONDS)
+            .readTimeout(timeout, TimeUnit.MILLISECONDS)
+            .callTimeout(timeout, TimeUnit.MILLISECONDS)
             .build()
-
+        val request = try {
+            Request.Builder().url(url)
+                .header("User-Agent", "LampaCinema/2.0 (Android; TV-Mobile)")
+                .header("Accept", "application/json, text/javascript, application/javascript, */*;q=0.8")
+                .build()
+        } catch (_: IllegalArgumentException) {
+            return Result.failure(IOException("Недопустимый сетевой адрес"))
+        }
         val startNs = System.nanoTime()
-        runCatching {
-            scopedClient.newCall(request).execute().use { response ->
-                val elapsedMs = ((System.nanoTime() - startNs) / 1_000_000L).coerceAtLeast(1L)
-                if (!response.isSuccessful) {
-                    throw IOException("HTTP ${response.code} (${response.message})")
+        return kotlinx.coroutines.suspendCancellableCoroutine { continuation ->
+            val call = scopedClient.newCall(request)
+            continuation.invokeOnCancellation { call.cancel() }
+            call.enqueue(object : okhttp3.Callback {
+                override fun onFailure(call: okhttp3.Call, e: IOException) {
+                    continuation.resumeWith(Result.success(Result.failure(IOException("Сетевой запрос не выполнен"))))
                 }
-                val body = response.body ?: throw IOException("Пустой ответ")
-                if (body.contentLength() > 2_000_000L) throw IOException("Ответ слишком большой")
-                val bytes = body.byteStream().use { input ->
-                    val out = java.io.ByteArrayOutputStream()
-                    val chunk = ByteArray(8192)
-                    while (true) {
-                        val n = input.read(chunk)
-                        if (n < 0) break
-                        if (out.size() + n > 2_000_000) throw IOException("Ответ слишком большой")
-                        out.write(chunk, 0, n)
+                override fun onResponse(call: okhttp3.Call, response: okhttp3.Response) {
+                    val result = try {
+                        response.use {
+                            if (!it.isSuccessful) throw IOException("HTTP ${it.code}")
+                            val body = it.body ?: throw IOException("Пустой ответ")
+                            if (body.contentLength() > MAX_BODY_BYTES) throw IOException("Ответ слишком большой")
+                            val source = body.source()
+                            if (source.request(MAX_BODY_BYTES + 1L)) throw IOException("Ответ слишком большой")
+                            val elapsed = ((System.nanoTime() - startNs) / 1_000_000L).coerceAtLeast(1L)
+                            Result.success(NetworkFetchResult(url, source.readUtf8(), elapsed))
+                        }
+                    } catch (e: IOException) {
+                        Result.failure(e)
+                    } catch (_: RuntimeException) {
+                        Result.failure(IOException("Некорректный ответ сервера"))
                     }
-                    out.toByteArray()
+                    continuation.resumeWith(Result.success(result))
                 }
-                val text = bytes.toString(Charsets.UTF_8)
-                NetworkFetchResult(url = url, body = text, latencyMs = elapsedMs)
-            }
+            })
         }
     }
+
+    private const val MAX_BODY_BYTES = 2_000_000L
 
     suspend fun fetchWithMirrorFailover(
         candidateUrls: List<String>,
