@@ -15,7 +15,7 @@ val webAssets = tasks.register<Sync>("stageWebAssets") {
     val web = rootProject.file("../build/offline")
     doFirst {
         check(web.resolve("index.html").isFile && web.resolve("app.min.js").isFile && web.resolve("cinema-native.js").isFile) { "Build Web assets from source first" }
-        check(listOf("trailer", "artwork", "wiki").all { web.resolve("capsule/$it.js").isFile }) { "Missing bundled Capsule modules" }
+        check(listOf("trailer", "artwork", "wiki", "online").all { web.resolve("capsule/$it.js").isFile }) { "Missing bundled Capsule modules" }
     }
     from(web)
     into(layout.buildDirectory.dir("generated/cinemaAssets/lampa"))
