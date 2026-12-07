@@ -113,7 +113,6 @@ fun GenreFilterStrip(
                         scaleY = scale
                     }
                     .onFocusChanged { focused = it.isFocused }
-                    .focusable()
                     .clickable { onSelect(genre) }
                     .testTag("genre_chip_${genre.name}")
             ) {
@@ -228,7 +227,6 @@ fun PosterRailCard(
                 scaleY = scale
             }
             .onFocusChanged { focused = it.isFocused }
-            .focusable()
             .clickable(onClick = onClick)
             .testTag("poster_card_${item.id}"),
         verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -321,7 +319,6 @@ private fun TopTenPosterCard(
                 scaleY = scale
             }
             .onFocusChanged { focused = it.isFocused }
-            .focusable()
             .clickable(onClick = onClick)
             .testTag("topten_card_${item.id}")
     ) {
@@ -405,7 +402,6 @@ private fun ContinueWatchingCard(
                 scaleY = scale
             }
             .onFocusChanged { focused = it.isFocused }
-            .focusable()
             .clickable(onClick = onClick)
             .testTag("continue_card_${item.id}"),
         verticalArrangement = Arrangement.spacedBy(6.dp)
@@ -507,7 +503,6 @@ private fun WideBackdropCard(
                 shape = RoundedCornerShape(20.dp)
             )
             .onFocusChanged { focused = it.isFocused }
-            .focusable()
             .clickable(onClick = onClick)
             .testTag("wide_card_${item.id}")
     ) {
