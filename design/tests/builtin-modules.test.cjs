@@ -74,3 +74,18 @@ test('all fixed local modules exist and do not use dynamic script execution',()=
         assert.doesNotMatch(code,/\b(?:eval|new Function)\s*\(|createElement\s*\(\s*['"]script['"]|\.putScript\s*\(|\.getScript\s*\(/);
     }
 });
+
+test('embedded online never forwards credentials outside approved HTTPS Skaz hosts or runs RCH relay',()=>{
+    const code=fs.readFileSync('index/android-offline/capsule/online.js','utf8');
+    const credential=code.slice(code.indexOf('  function skazCredentialTarget('),code.indexOf('  function skazAuthHeaders('));
+    const https=code.slice(code.indexOf('  function skazHttpsUrl('),code.indexOf('  // Catalog links are untrusted'));
+    const relay=code.slice(code.indexOf('  function ensureRchBridge('),code.indexOf('  function readRchChallenge('));
+    const context={URL};
+    vm.runInNewContext(credential+https+relay+'\nglobalThis.check=skazCredentialTarget;globalThis.rch=ensureRchBridge;',context);
+    for(const url of ['https://online3.skaz.tv/lite/events','http://onlinecf4.skaz.tv/path','https://skaz.tv/'])assert.equal(context.check(url),true,url);
+    for(const url of ['https://skaz.tv.attacker.example/','https://unapproved.skaz.tv/','https://online3.skaz.tv:80/','https://attacker@online3.skaz.tv/','https://online3.skaz.tv@attacker.example/','https://127.0.0.1/','http://skaz.tv/'])assert.equal(context.check(url),false,url);
+    let result;
+    context.rch({rch:true,nws:'wss://example.invalid/'},ok=>result=ok);
+    assert.equal(result,false);
+    assert.doesNotMatch(code,/\b(?:NativeWsClient|rchInvoke|rchRun)\b|client\.on\(["']RchClient["']/);
+});
