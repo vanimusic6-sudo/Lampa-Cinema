@@ -35,6 +35,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
@@ -181,6 +182,7 @@ class CinemaViewModel(application: Application) : AndroidViewModel(application) 
         @Suppress("UNCHECKED_CAST") val details=values[11] as List<MediaItem>
         @Suppress("UNCHECKED_CAST") val savedItems = values[13] as List<MediaItem>
         val filtered = catalogRepo.filterCatalog(catalog, genre)
+        val historyIds = history.mapTo(hashSetOf()) { it.mediaId }
         @Suppress("UNCHECKED_CAST") val discovered = values[14] as List<ContentRail>
         val rails = catalogRepo.buildRails(catalog, genre, history, savedItems) +
             if (genre == GenreFilter.ALL) discovered else emptyList()
@@ -192,7 +194,7 @@ class CinemaViewModel(application: Application) : AndroidViewModel(application) 
             selectedGenre = genre,
             heroItems = filtered.take(5),
             rails = rails,
-            allCatalog = (details + catalog + searchResults + related + discovered.flatMap { it.items } + savedItems.filter { it.id in bookmarks || history.any { h -> h.mediaId == it.id } }).distinctBy { it.id },
+            allCatalog = (details + catalog + searchResults + related + discovered.flatMap { it.items } + savedItems.filter { it.id in bookmarks || it.id in historyIds }).distinctBy { it.id },
             relatedItems=related,
             bookmarkedIds = bookmarks,
             historyMap = history.associateBy { it.mediaId },
@@ -203,7 +205,7 @@ class CinemaViewModel(application: Application) : AndroidViewModel(application) 
             isBenchmarkingMirrors = bench,
             statusMessage = statusMsg
         )
-    }.stateIn(viewModelScope, SharingStarted.Eagerly, MainCinemaUiState())
+    }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.Eagerly, MainCinemaUiState())
 
     init {
         viewModelScope.launch(Dispatchers.IO) {
@@ -235,7 +237,9 @@ class CinemaViewModel(application: Application) : AndroidViewModel(application) 
             _isLoading.value = true
             try {
                 val prefs = prefsRepo.preferencesFlow.first()
-                val items = catalogRepo.loadCatalog(prefs.preferredTmdbMirror, prefs.preferredImageMirror,prefs.tmdbApiKey) { partial -> _catalog.value=partial }
+                val items = withContext(Dispatchers.Default) {
+                    catalogRepo.loadCatalog(prefs.preferredTmdbMirror, prefs.preferredImageMirror,prefs.tmdbApiKey) { partial -> _catalog.value=partial }
+                }
                 kotlinx.coroutines.currentCoroutineContext().ensureActive()
                 if (items.isNotEmpty()) { _catalog.value = items; _statusMessage.value=null }
                 else _statusMessage.value = "Каталог недоступен. Проверьте подключение."
@@ -252,7 +256,8 @@ class CinemaViewModel(application: Application) : AndroidViewModel(application) 
         discoveryJob = viewModelScope.launch {
             try {
                 val prefs = prefsRepo.preferencesFlow.first()
-                val batch = catalogRepo.discoveryBatch(discoveryIndex, prefs.preferredImageMirror, prefs.tmdbApiKey)
+                val start = discoveryIndex
+                val batch = withContext(Dispatchers.Default) { catalogRepo.discoveryBatch(start, prefs.preferredImageMirror, prefs.tmdbApiKey) }
                 kotlinx.coroutines.currentCoroutineContext().ensureActive()
                 discoveryFailed.value = batch.nextIndex == discoveryIndex && !batch.exhausted
                 discoveryIndex = batch.nextIndex
@@ -272,7 +277,8 @@ class CinemaViewModel(application: Application) : AndroidViewModel(application) 
                 // Repeated pages are not proof that the entire catalogue is exhausted.
                 repeat(3) {
                     if (nextPage > 30) { endReached = true; return@launch }
-                    val items = catalogRepo.loadMore(nextPage,prefs.preferredImageMirror,prefs.tmdbApiKey)
+                    val page = nextPage
+                    val items = withContext(Dispatchers.Default) { catalogRepo.loadMore(page,prefs.preferredImageMirror,prefs.tmdbApiKey) }
                     kotlinx.coroutines.currentCoroutineContext().ensureActive()
                     // Empty data also represents temporary network failure; retry the same page later.
                     if (items.isEmpty()) return@launch
@@ -312,7 +318,7 @@ class CinemaViewModel(application: Application) : AndroidViewModel(application) 
             val prefs = preferences.value
             kotlinx.coroutines.coroutineScope{
                 launch{
-                    val detail=catalogRepo.details(item,prefs.preferredTmdbMirror,prefs.preferredImageMirror,prefs.tmdbApiKey)
+                    val detail=withContext(Dispatchers.Default) { catalogRepo.details(item,prefs.preferredTmdbMirror,prefs.preferredImageMirror,prefs.tmdbApiKey) }
                     if (_dispatchState.value.selectedMediaId == mediaId) {
                         // A concurrent season request may already have populated the episode list.
                         fun merge(old: MediaItem): MediaItem {
@@ -328,7 +334,7 @@ class CinemaViewModel(application: Application) : AndroidViewModel(application) 
                     }
                 }
                 launch{
-                    val related=catalogRepo.related(item,prefs.preferredImageMirror,prefs.tmdbApiKey)
+                    val related=withContext(Dispatchers.Default) { catalogRepo.related(item,prefs.preferredImageMirror,prefs.tmdbApiKey) }
                     if(_dispatchState.value.selectedMediaId==mediaId)_related.value=related
                 }
             }
@@ -340,7 +346,7 @@ class CinemaViewModel(application: Application) : AndroidViewModel(application) 
         seasonJob?.cancel()
         seasonJob = viewModelScope.launch {
             val prefs = preferences.value
-            val episodes = catalogRepo.season(item, number, prefs.preferredTmdbMirror, prefs.preferredImageMirror, prefs.tmdbApiKey)
+            val episodes = withContext(Dispatchers.Default) { catalogRepo.season(item, number, prefs.preferredTmdbMirror, prefs.preferredImageMirror, prefs.tmdbApiKey) }
             kotlinx.coroutines.currentCoroutineContext().ensureActive()
             if (_dispatchState.value.selectedMediaId != item.id) return@launch
             fun update(list: List<MediaItem>) = list.map { entry -> if (entry.id == item.id) entry.copy(seasons = entry.seasons.map { if (it.seasonNumber == number) it.copy(episodes = episodes) else it }) else entry }
@@ -401,7 +407,7 @@ class CinemaViewModel(application: Application) : AndroidViewModel(application) 
             try {
                 kotlinx.coroutines.delay(300)
                 val prefs = preferences.value
-                val results = catalogRepo.search(bounded, prefs.preferredTmdbMirror, prefs.preferredImageMirror, prefs.tmdbApiKey)
+                val results = withContext(Dispatchers.Default) { catalogRepo.search(bounded, prefs.preferredTmdbMirror, prefs.preferredImageMirror, prefs.tmdbApiKey) }
                 kotlinx.coroutines.currentCoroutineContext().ensureActive()
                 if (_searchQuery.value == bounded) _searchResults.value = results
             } catch (e: kotlinx.coroutines.CancellationException) { throw e }
@@ -472,7 +478,7 @@ class CinemaViewModel(application: Application) : AndroidViewModel(application) 
             try {
                 val prefs = preferences.value
                 val episodes = season.episodes.ifEmpty {
-                    catalogRepo.season(current, season.seasonNumber, prefs.preferredTmdbMirror, prefs.preferredImageMirror, prefs.tmdbApiKey)
+                    withContext(Dispatchers.Default) { catalogRepo.season(current, season.seasonNumber, prefs.preferredTmdbMirror, prefs.preferredImageMirror, prefs.tmdbApiKey) }
                 }.sortedBy { it.episodeNumber }
                 kotlinx.coroutines.currentCoroutineContext().ensureActive()
                 val selected = history?.takeIf { it.seasonNumber == season.seasonNumber }?.let { h ->
