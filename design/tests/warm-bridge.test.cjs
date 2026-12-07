@@ -323,3 +323,50 @@ test('Gemini UI routes and bounded bridge recovery remain installed',()=>{
  assert.ok(host.includes('if(ticket!=bridgeTicket||bridgeBlocked)return false'));
  assert.ok(host.includes('artworkBridgePermits=Semaphore(2)'));
 });
+
+test('play intent waits for selected detail metadata and invokes its own approved action exactly once',()=>{
+ const r=runtime({component:'main'});
+ const data={id:7,title:'Movie',original_title:'Movie'};
+ const film={...r.sibling,card_data:data,parentElement:r.root};
+ const detailRoot={...r.sibling,parentElement:r.body,querySelectorAll:()=>[]};
+ const play={...r.sibling,parentElement:detailRoot};
+ const next={component:'full',title:'Movie',activity:{render:()=>detailRoot}};
+ let current=r.current,plays=0,buttonReady=false;
+ detailRoot.querySelector=selector=>buttonReady&&selector.includes('[data-capsule-online="1"]')?play:null;
+ r.Lampa.Activity.active=()=>current;
+ r.root.querySelectorAll=selector=>selector==='.card.selector,.full-person,.full-episode'?[film]:[];
+ r.Lampa.Utils={trigger:(el,event)=>{
+  if(event!=='hover:enter')return;
+  if(el===film)current=next;
+  if(el===play)plays++;
+ }};
+ const frame=r.api.snapshot();
+ assert.equal(r.api.command('card_play',frame.rows[0].cards[0].id),true);
+ r.api.readFrame(true);
+ assert.equal(plays,0);
+ next.card=data;buttonReady=true;
+ r.api.readFrame(true);
+ r.api.readFrame(true);
+ assert.equal(plays,1);
+});
+test('catalogue scope validation avoids rebuilding all projected rows before an action',()=>{
+ const r=runtime({component:'main'});
+ let scans=0;
+ r.root.querySelectorAll=()=>{scans++;return []};
+ const frame=r.api.snapshot(),before=scans;
+ assert.equal(r.api.matchesScope(frame.route,frame.scope,0),true);
+ assert.equal(scans,before);
+ r.current.component='full';
+ assert.equal(r.api.matchesScope(frame.route,frame.scope,0),false);
+});
+test('horizontal catalogue geometry is stable and internal playback does not need external bridge',()=>{
+ const root='native-android/app/src/main/java/';
+ const rail=fs.readFileSync(root+'com/example/ui/components/AdaptiveNavigationChrome.kt','utf8');
+ const chrome=fs.readFileSync(root+'com/vanimusic/lampa/offline/CinemaNavigation.kt','utf8');
+ const adapter=fs.readFileSync(root+'com/vanimusic/lampa/offline/GeminiUi.kt','utf8');
+ const player=fs.readFileSync('src/interaction/player.js','utf8');
+ assert.doesNotMatch(rail,/\.width\(if\s*\(railFocused/);
+ assert.ok(chrome.includes('val swipe=Modifier'));
+ assert.ok(adapter.includes('isSpecial={item->'));
+ assert.ok(player.includes("const cinema = !!window.CinemaNative && need!=='iptv'"));
+});
