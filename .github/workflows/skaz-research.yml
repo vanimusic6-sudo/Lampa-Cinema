@@ -1,0 +1,31 @@
+name: Skaz official script inspection
+on:
+  push:
+    branches: [standalone/skaz-research]
+    paths: ['.github/workflows/skaz-research.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - name: Fetch official public script without executing it
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error --proto '=https' --proto-redir '=https' --max-time 25 --max-filesize 3000000 -o "$RUNNER_TEMP/onlines.js" https://skaz.tv/onlines.js
+          python3 - "$RUNNER_TEMP/onlines.js" <<'PY'
+          import sys, re, hashlib
+          from pathlib import Path
+          data=Path(sys.argv[1]).read_bytes()
+          print("Bytes:",len(data),"SHA256:",hashlib.sha256(data).hexdigest())
+          source=data.decode("utf-8",errors="replace")
+          # No execution, no credentials, no shell interpolation of remote content.
+          matches=list(re.finditer(r't\.me/|telegram|qrcode|qr_code|device_code|deviceCode|pairing|activation|account_email|привяз|авторизац|auth(?:orize|entication)|aesgcmkey',source,re.I))
+          print("Pairing-related matches:",len(matches))
+          for m in matches[:80]:
+              snippet=source[max(0,m.start()-150):m.end()+180]
+              print(repr(snippet))
+          PY
