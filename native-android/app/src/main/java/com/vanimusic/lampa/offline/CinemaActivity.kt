@@ -137,9 +137,35 @@ class CinemaActivity : MainActivity() {
     private var pausedSince=0L
     private var backgroundPoll:kotlinx.coroutines.Job?=null
     private val artworkBridgePermits=Semaphore(2)
+    internal val skazStore by lazy { com.example.data.SkazDeviceStore(applicationContext) }
+    internal var skazApplied by mutableStateOf(false)
+        private set
+    private var skazSession:JSONObject?=null
+    private var skazSessionVersion=0L
+    private var skazNeedsSync=true
+    private var skazReadJob:kotlinx.coroutines.Job?=null
+    internal fun refreshSkazApproval(){
+        skazReadJob?.cancel()
+        val revision=++skazSessionVersion
+        skazApplied=false
+        skazSession=null
+        skazNeedsSync=true
+        skazReadJob=lifecycleScope.launch{
+            val session=withContext(Dispatchers.IO){runCatching{
+                val approval=skazStore.approval()
+                JSONObject().put("uid",skazStore.deviceId()).put("email",approval?.email.orEmpty()).put("key",approval?.key.orEmpty())
+            }.getOrNull()}
+            if(revision==skazSessionVersion){skazSession=session;skazNeedsSync=true;forceFrame=true}
+        }
+    }
+    override fun onEnginePageStarted(){
+        skazNeedsSync=true
+        skazApplied=false
+    }
 
     override fun installContent(root: FrameLayout, view: WebView) {
         web = view
+        refreshSkazApproval()
         Artwork.disk = File(cacheDir,"cinema-art-v1")
         Artwork.clearSession()
         Artwork.proxy = { url -> proxyArtwork(url) }
@@ -156,7 +182,7 @@ class CinemaActivity : MainActivity() {
             com.example.ui.theme.LampaCinemaTheme(isTvLayout=isTv,reduceMotion=!screen.ui.animation||screen.ui.light) {
                 val density=androidx.compose.ui.platform.LocalDensity.current
                 val factor=when(screen.ui.size){"small"->.90f;"bigger"->1.12f;else->1f}
-                CompositionLocalProvider(LocalContentColor provides Ivory,LocalCinemaTv provides isTv,LocalUiPrefs provides screen.ui,androidx.compose.ui.platform.LocalDensity provides androidx.compose.ui.unit.Density(density.density*factor,density.fontScale)) {
+                CompositionLocalProvider(LocalSkazActivity provides this@CinemaActivity,LocalContentColor provides Ivory,LocalCinemaTv provides isTv,LocalUiPrefs provides screen.ui,androidx.compose.ui.platform.LocalDensity provides androidx.compose.ui.unit.Density(density.density*factor,density.fontScale)) {
                 var starting by remember { mutableStateOf(true) }
                 val screenStates=rememberSaveableStateHolder()
                 var lastCatalogue by remember{mutableStateOf<Screen?>(null)}
@@ -282,9 +308,28 @@ class CinemaActivity : MainActivity() {
         return true
     }
 
-    private fun poll() {
+    private fun poll(skipSkaz:Boolean=false) {
         val view=web?:return
         if(bridgeBlocked||!trustedOrigin()||inFlight||busy||pageInFlight)return
+        val session=skazSession
+        if(!skipSkaz&&skazNeedsSync&&session!=null&&screen.ready){
+            val version=skazSessionVersion
+            val stamp=generation
+            inFlight=true
+            val ticket=beginBridgeRequest()
+            // Quote the JSON as data, never interpolate executable text from a server.
+            val payload=JSONObject.quote(session.toString())
+            view.evaluateJavascript("(function(){try{return typeof window.__capsuleSetSkazApproval==='function' && window.__capsuleSetSkazApproval(JSON.parse("+payload+"))===true}catch(e){return false}})()"){result->
+                if(view!==web||stamp!=generation||isFinishing||!endBridgeRequest(ticket))return@evaluateJavascript
+                inFlight=false
+                if(version==skazSessionVersion&&result=="true"){
+                    skazNeedsSync=false
+                    skazApplied=session.optString("email").isNotBlank()
+                }
+                poll(true)
+            }
+            return
+        }
         inFlight=true
         val ticket=beginBridgeRequest()
         val stamp=generation
@@ -490,5 +535,5 @@ class CinemaActivity : MainActivity() {
         }
         super.onPause()
     }
-    override fun onDestroy() { bridgeWatchdog?.cancel();bridgeTicket++;backgroundPoll?.cancel();releaseMedia();generation++;dispatch.clear();web=null;Artwork.proxy=null;super.onDestroy() }
+    override fun onDestroy() { skazReadJob?.cancel();skazSession=null;skazSessionVersion++;bridgeWatchdog?.cancel();bridgeTicket++;backgroundPoll?.cancel();releaseMedia();generation++;dispatch.clear();web=null;Artwork.proxy=null;super.onDestroy() }
 }
