@@ -79,8 +79,10 @@ var randomUrl = vybor[randomIndex];
   function skazAuthHeaders(url){
     var target=skazHttpsUrl(url);
     if(!/^https:\/\//i.test(target)||!skazCredentialTarget(target))return {};
-    var key=skazApproval.key;
-    return key?{'X-Kit-AesGcm':key}:{};
+    // The official activation returns a separate skaz_account_key. It is NOT
+    // an AES-GCM transport key. Do not send it in X-Kit-AesGcm.
+    var transportKey=Lampa.Storage.get('aesgcmkey','');
+    return typeof transportKey==='string'&&transportKey&&transportKey.length<=2048&&!/[\r\n]/.test(transportKey)?{'X-Kit-AesGcm':transportKey}:{};
   }
   function account(url) {
     url=skazHttpsUrl(url);
