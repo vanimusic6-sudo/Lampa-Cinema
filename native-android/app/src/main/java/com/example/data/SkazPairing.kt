@@ -80,6 +80,7 @@ sealed interface SkazPairingState {
 
 class SkazPairing(private val store: SkazDeviceStore) {
     private class Rejected(val status: Int) : IOException("Activation request refused")
+    private class InvalidResponse : IOException("Invalid activation response")
     private val client = OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)
         .connectTimeout(10, TimeUnit.SECONDS).readTimeout(10, TimeUnit.SECONDS).callTimeout(12, TimeUnit.SECONDS).build()
     private suspend fun json(url: okhttp3.HttpUrl): JSONObject = suspendCancellableCoroutine { continuation ->
@@ -91,17 +92,35 @@ class SkazPairing(private val store: SkazDeviceStore) {
                 try {
                     val result = response.use {
                         if (!it.isSuccessful) throw Rejected(it.code)
-                        val source = it.body?.source() ?: throw IOException("Missing response")
-                        if (source.request(65537)) throw IOException("Oversized response")
-                        JSONObject(source.readUtf8())
+                        val source = it.body?.source() ?: throw InvalidResponse()
+                        if (source.request(65537)) throw InvalidResponse()
+                        val body=source.readUtf8().trim().removePrefix("\uFEFF")
+                        try { JSONObject(body) } catch(_:org.json.JSONException) {
+                            // The official client also accepts JSON delivered as a string.
+                            val wrapped=try{org.json.JSONTokener(body).nextValue() as? String}catch(_:org.json.JSONException){null}
+                            if(wrapped==null)throw InvalidResponse()
+                            try{JSONObject(wrapped)}catch(_:org.json.JSONException){throw InvalidResponse()}
+                        }
                     }
                     if (continuation.isActive) continuation.resume(result)
                 } catch (e: Exception) { if (continuation.isActive) continuation.resumeWithException(e) }
             }
         })
     }
+    // Fixed non-sensitive error classes only; do not expose URLs, tokens,
+    // account identifiers, response bodies or exception messages.
+    private fun failureKind(e:Exception):String=when(e){
+        is InvalidResponse->"JSON"
+        is java.net.UnknownHostException->"DNS"
+        is javax.net.ssl.SSLException->"TLS"
+        is java.net.SocketTimeoutException->"TIMEOUT"
+        is java.io.InterruptedIOException->"TIMEOUT"
+        is java.io.IOException->"NETWORK"
+        else->"LOCAL"
+    }
     suspend fun start(onState: (SkazPairingState) -> Unit) {
         onState(SkazPairingState.Loading)
+        var stage="DEVICE"
         try {
             val uid = withContext(Dispatchers.IO) { store.deviceId() }
             val deadline = SystemClock.elapsedRealtime() + SkazPairingPolicy.MAX_SESSION_MS
@@ -109,6 +128,7 @@ class SkazPairing(private val store: SkazDeviceStore) {
             repeat(2) {
                 if (SystemClock.elapsedRealtime() >= deadline) return@repeat
                 onState(SkazPairingState.Loading)
+                stage="START"
                 val initial = json(SkazPairingPolicy.START_URL.toHttpUrl().newBuilder()
                     .addQueryParameter("unic", uid).addQueryParameter("name", "Lampa Cinema")
                     .addQueryParameter("r", System.currentTimeMillis().toString()).build())
@@ -116,26 +136,30 @@ class SkazPairing(private val store: SkazDeviceStore) {
                     onState(SkazPairingState.Error(when(initial.optString("error")) {
                         "too_often" -> "Слишком много попыток. Попробуйте позже."
                         "bad_unic" -> "Не удалось определить устройство."
-                        else -> "Сервис не выдал код активации."
+                        else -> "Сервис не выдал код активации [START: отказ]."
                     })); return
                 }
                 val token = initial.optString("token"); val code = initial.optString("code"); val link = initial.optString("url")
                 if (!SkazPairingPolicy.validToken(token) || !SkazPairingPolicy.validCode(code) || !SkazPairingPolicy.allowedLink(link)) {
-                    onState(SkazPairingState.Error("Сервер вернул неподдерживаемый код активации.")); return
+                    val field=when{!SkazPairingPolicy.validToken(token)->"token";!SkazPairingPolicy.validCode(code)->"code";else->"url"}
+                    onState(SkazPairingState.Error("Сервер вернул неподдерживаемые данные [START: $field].")); return
                 }
                 onState(SkazPairingState.Waiting(link, code))
+                stage="POLL"
                 var failures = 0
-                while (SystemClock.elapsedRealtime() < deadline) {
+                val expires=initial.optLong("expires_in",600L).coerceIn(1L,600L)
+                val codeDeadline=minOf(deadline,SystemClock.elapsedRealtime()+expires*1000L)
+                while (SystemClock.elapsedRealtime() < codeDeadline) {
                     delay(SkazPairingPolicy.POLL_MS)
                     val result = try {
                         json(SkazPairingPolicy.POLL_URL.toHttpUrl().newBuilder().addQueryParameter("token", token)
                             .addQueryParameter("r", System.currentTimeMillis().toString()).build())
                     } catch(e: CancellationException) { throw e } catch(e: Rejected) {
-                        if (e.status in 400..499) { onState(SkazPairingState.Error(if(e.status==429) "Слишком много запросов. Попробуйте позже." else "Сервер отказал в проверке активации. Получите новый код.")); return }
+                        if (e.status in 400..499) { onState(SkazPairingState.Error(if(e.status==429) "Слишком много запросов. Попробуйте позже. [POLL: 429]" else "Сервер отказал в проверке активации. Получите новый код. [POLL: HTTP ${e.status}]")); return }
                         if (++failures >= 5) { onState(SkazPairingState.Error("Сервер временно недоступен.")); return }
                         onState(SkazPairingState.Waiting(link, code, true)); continue
                     } catch(e: Exception) {
-                        if (++failures >= 5) { onState(SkazPairingState.Error("Связь с сервером потеряна. Повторите подключение.")); return }
+                        if (++failures >= 5) { onState(SkazPairingState.Error("Связь с сервером потеряна. [POLL: ${failureKind(e)}]")); return }
                         onState(SkazPairingState.Waiting(link, code, true)); continue
                     }
                     if (failures > 0) { failures = 0; onState(SkazPairingState.Waiting(link, code)) }
@@ -145,6 +169,7 @@ class SkazPairing(private val store: SkazDeviceStore) {
                             if (!SkazPairingPolicy.validEmail(email) || !SkazPairingPolicy.validKey(accountKey)) {
                                 onState(SkazPairingState.Error("Подтверждение не содержит корректных данных аккаунта.")); return
                             }
+                            stage="SAVE"
                             withContext(Dispatchers.IO) { currentCoroutineContext().ensureActive(); store.save(email, accountKey) }
                             onState(SkazPairingState.Approved); return
                         }
@@ -156,9 +181,9 @@ class SkazPairing(private val store: SkazDeviceStore) {
             }
             onState(SkazPairingState.Error("Время активации истекло. Получите новый код."))
         } catch(e: CancellationException) { throw e } catch(e: Rejected) {
-            onState(SkazPairingState.Error(if(e.status==429) "Слишком много запросов. Попробуйте позже." else "Сервис не выдал код активации."))
+            onState(SkazPairingState.Error(if(e.status==429) "Слишком много запросов. Попробуйте позже. [$stage: 429]" else "Сервис отклонил запрос. [$stage: HTTP ${e.status}]"))
         } catch(e: Exception) {
-            onState(SkazPairingState.Error("Не удалось подключить устройство. Повторите попытку."))
+            onState(SkazPairingState.Error("Не удалось подключить устройство. [$stage: ${failureKind(e)}]"))
         }
     }
 }
