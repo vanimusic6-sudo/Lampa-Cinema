@@ -2,7 +2,7 @@ name: Lampa Cinema DEV
 on:
   workflow_dispatch:
   push:
-    branches: [main, refactor/three-pass]
+    branches: [main, refactor/three-pass, hybrid/gemini-lampa]
     paths-ignore:
       - '**/*.md'
       - 'design/examples/screenshots/**'
@@ -13,7 +13,7 @@ permissions:
   contents: read
 jobs:
   build:
-    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/refactor/three-pass'
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/refactor/three-pass' || github.ref == 'refs/heads/hybrid/gemini-lampa'
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
@@ -60,12 +60,17 @@ jobs:
           java -cp "$RUNNER_TEMP/cinema-dispatch-tests" com.vanimusic.lampa.offline.CinemaLayoutTest
           java -cp "$RUNNER_TEMP/cinema-dispatch-tests" com.vanimusic.lampa.offline.CinemaHostPolicyTest
           if command -v kotlinc >/dev/null 2>&1; then bash design/tests/presentation-check.sh; else echo "Standalone Kotlin policy tests require kotlinc; Android compilation still runs"; fi
-          node --test design/tests/feature-production.test.mjs design/tests/warm-bridge.test.cjs design/tests/cinema-feed.test.mjs design/tests/core-lifecycle.test.cjs design/tests/persistence.test.cjs design/tests/external-player.test.cjs
+          node --test design/tests/feature-production.test.mjs design/tests/warm-bridge.test.cjs design/tests/cinema-feed.test.mjs design/tests/core-lifecycle.test.cjs design/tests/persistence.test.cjs design/tests/external-player.test.cjs design/tests/builtin-modules.test.cjs
           npm install --ignore-scripts --no-audit --no-fund
           npm run build:offline
           node --check index/android-offline/cinema-native.js
           test -s build/offline/cinema-native.js
           test -s build/offline/cinema.css
+          for module in trailer artwork wiki; do
+            test -s "build/offline/capsule/$module.js"
+            cmp "index/android-offline/capsule/$module.js" "build/offline/capsule/$module.js"
+          done
+          grep -q 'window.capsule_builtin_only = true' build/offline/index.html
           grep -q 'cinema.css' build/offline/index.html
           grep -q 'cinema-feature-card' build/offline/app.min.js
       - name: Compile Android and sign with permanent DEV certificate
@@ -86,8 +91,8 @@ jobs:
           gradle -p native-android :app:compileReleaseKotlin :app:compileReleaseJavaWithJavac :app:testReleaseUnitTest --no-daemon
           gradle -p native-android :app:assembleRelease --no-daemon
           mkdir -p build/android-offline
-          cp native-android/app/build/outputs/apk/release/app-release.apk build/android-offline/Lampa-Cinema-0.9.7-DEV.apk
-          report="$("$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose --print-certs build/android-offline/Lampa-Cinema-0.9.7-DEV.apk)"
+          cp native-android/app/build/outputs/apk/release/app-release.apk build/android-offline/Lampa-Cinema-Hybrid-0.10.0-DEV.apk
+          report="$("$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose --print-certs build/android-offline/Lampa-Cinema-Hybrid-0.10.0-DEV.apk)"
           printf '%s\n' "$report"
           actual="$(printf '%s\n' "$report" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p')"
           test "$actual" = '6682816221abc795f4d07decf01afa6036ef5574d7229a667e33e7ae1be54bec'
