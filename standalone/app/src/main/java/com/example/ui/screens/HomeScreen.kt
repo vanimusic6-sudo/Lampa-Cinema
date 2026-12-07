@@ -38,6 +38,7 @@ fun HomeScreen(
     onRefresh: () -> Unit,
     heroEnabled:Boolean=true,
     onLoadMore:()->Unit={},
+    onLoadMoreDiscovery:()->Unit={},
     modifier: Modifier = Modifier
 ) {
     val tokens = LocalCinemaTokens.current
@@ -64,7 +65,19 @@ fun HomeScreen(
         return
     }
 
+    val listState = androidx.compose.foundation.lazy.rememberLazyListState()
+    val latestLoadMore = androidx.compose.runtime.rememberUpdatedState(onLoadMoreDiscovery)
+    androidx.compose.runtime.LaunchedEffect(listState, uiState.selectedGenre, uiState.rails.size, uiState.isLoadingDiscovery, uiState.discoveryExhausted) {
+        if (uiState.selectedGenre != GenreFilter.ALL || uiState.discoveryExhausted || uiState.isLoadingDiscovery || uiState.rails.isEmpty()) return@LaunchedEffect
+        androidx.compose.runtime.snapshotFlow {
+            val layout = listState.layoutInfo
+            val last = layout.visibleItemsInfo.lastOrNull()?.index ?: -1
+            last >= 0 && last >= layout.totalItemsCount - 3
+        }.collect { nearEnd -> if (nearEnd) latestLoadMore.value() }
+    }
+
     LazyColumn(
+        state = listState,
         modifier = modifier
             .fillMaxSize()
             .background(ObsidianVoid),
@@ -97,6 +110,14 @@ fun HomeScreen(
                 onPlayClick = onPlayItem,
                 onNearEnd = if(rail.style==com.example.model.RailStyle.TOP_TEN||rail.style==com.example.model.RailStyle.CONTINUE_WATCHING)null else onLoadMore
             )
+        }
+
+        if (uiState.isLoadingDiscovery && uiState.selectedGenre == GenreFilter.ALL) {
+            item(key="discovery_loading") {
+                Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment=Alignment.Center) {
+                    CircularProgressIndicator(modifier=Modifier.height(24.dp),strokeWidth=2.dp)
+                }
+            }
         }
 
         if (uiState.rails.isEmpty()) {
