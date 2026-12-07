@@ -143,6 +143,8 @@ class CinemaActivity : MainActivity() {
     private var skazSession:JSONObject?=null
     private var skazSessionVersion=0L
     private var skazNeedsSync=true
+    private var skazPageVersion=0L
+    private var skazNextSyncAt=0L
     private var skazReadJob:kotlinx.coroutines.Job?=null
     internal fun refreshSkazApproval(){
         skazReadJob?.cancel()
@@ -150,6 +152,7 @@ class CinemaActivity : MainActivity() {
         skazApplied=false
         skazSession=null
         skazNeedsSync=true
+        skazNextSyncAt=0L
         skazReadJob=lifecycleScope.launch{
             val session=withContext(Dispatchers.IO){runCatching{
                 val approval=skazStore.approval()
@@ -159,6 +162,8 @@ class CinemaActivity : MainActivity() {
         }
     }
     override fun onEnginePageStarted(){
+        skazPageVersion++
+        skazNextSyncAt=0L
         skazNeedsSync=true
         skazApplied=false
     }
@@ -312,8 +317,9 @@ class CinemaActivity : MainActivity() {
         val view=web?:return
         if(bridgeBlocked||!trustedOrigin()||inFlight||busy||pageInFlight)return
         val session=skazSession
-        if(!skipSkaz&&skazNeedsSync&&session!=null&&screen.ready){
+        if(!skipSkaz&&skazNeedsSync&&session!=null&&screen.ready&&android.os.SystemClock.elapsedRealtime()>=skazNextSyncAt){
             val version=skazSessionVersion
+            val pageVersion=skazPageVersion
             val stamp=generation
             inFlight=true
             val ticket=beginBridgeRequest()
@@ -322,10 +328,10 @@ class CinemaActivity : MainActivity() {
             view.evaluateJavascript("(function(){try{return typeof window.__capsuleSetSkazApproval==='function' && window.__capsuleSetSkazApproval(JSON.parse("+payload+"))===true}catch(e){return false}})()"){result->
                 if(view!==web||stamp!=generation||isFinishing||!endBridgeRequest(ticket))return@evaluateJavascript
                 inFlight=false
-                if(version==skazSessionVersion&&result=="true"){
+                if(version==skazSessionVersion&&pageVersion==skazPageVersion&&result=="true"){
                     skazNeedsSync=false
                     skazApplied=session.optString("email").isNotBlank()
-                }
+                }else skazNextSyncAt=android.os.SystemClock.elapsedRealtime()+2500L
                 poll(true)
             }
             return
