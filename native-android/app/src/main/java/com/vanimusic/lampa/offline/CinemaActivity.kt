@@ -140,6 +140,8 @@ class CinemaActivity : MainActivity() {
     internal val skazStore by lazy { com.example.data.SkazDeviceStore(applicationContext) }
     internal var skazApplied by mutableStateOf(false)
         private set
+    internal var skazSyncStatus by mutableStateOf("")
+        private set
     private var skazSession:JSONObject?=null
     private var skazSessionVersion=0L
     private var skazNeedsSync=true
@@ -150,6 +152,7 @@ class CinemaActivity : MainActivity() {
         skazReadJob?.cancel()
         val revision=++skazSessionVersion
         skazApplied=false
+        skazSyncStatus=""
         skazSession=null
         skazNeedsSync=true
         skazNextSyncAt=0L
@@ -158,7 +161,7 @@ class CinemaActivity : MainActivity() {
                 val approval=skazStore.approval()
                 JSONObject().put("uid",skazStore.deviceId()).put("email",approval?.email.orEmpty()).put("key",approval?.key.orEmpty())
             }.getOrNull()}
-            if(revision==skazSessionVersion){skazSession=session;skazNeedsSync=true;forceFrame=true}
+            if(revision==skazSessionVersion){skazSession=session;skazNeedsSync=true;forceFrame=true;if(session==null)skazSyncStatus="[SYNC: LOCAL] Не удалось прочитать привязку"}
         }
     }
     override fun onEnginePageStarted(){
@@ -317,7 +320,7 @@ class CinemaActivity : MainActivity() {
         val view=web?:return
         if(bridgeBlocked||!trustedOrigin()||inFlight||busy||pageInFlight)return
         val session=skazSession
-        if(!skipSkaz&&skazNeedsSync&&session!=null&&screen.ready&&android.os.SystemClock.elapsedRealtime()>=skazNextSyncAt){
+        if(!skipSkaz&&skazNeedsSync&&session!=null&&android.os.SystemClock.elapsedRealtime()>=skazNextSyncAt){
             val version=skazSessionVersion
             val pageVersion=skazPageVersion
             val stamp=generation
@@ -331,7 +334,11 @@ class CinemaActivity : MainActivity() {
                 if(version==skazSessionVersion&&pageVersion==skazPageVersion&&result=="true"){
                     skazNeedsSync=false
                     skazApplied=session.optString("email").isNotBlank()
-                }else skazNextSyncAt=android.os.SystemClock.elapsedRealtime()+2500L
+                    skazSyncStatus=""
+                }else {
+                    skazNextSyncAt=android.os.SystemClock.elapsedRealtime()+2500L
+                    if(version==skazSessionVersion&&pageVersion==skazPageVersion&&session.optString("email").isNotBlank())skazSyncStatus="[SYNC: MODULE] Online не подтвердил получение аккаунта"
+                }
                 poll(true)
             }
             return
