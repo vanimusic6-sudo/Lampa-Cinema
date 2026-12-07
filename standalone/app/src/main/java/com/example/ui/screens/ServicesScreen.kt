@@ -65,7 +65,7 @@ import kotlinx.coroutines.withContext
         Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement=Arrangement.spacedBy(12.dp)) {
             Text("Capsule Online", style=MaterialTheme.typography.titleLarge)
             Text(if(approved) "Устройство активировано" else "Аккаунт Skaz", style=MaterialTheme.typography.titleMedium)
-            Text(if(approved) "Подтверждение сохранено. Это не гарантирует действующую подписку или доступность потока." else "Подтвердите подключение с телефона через QR или официальный Telegram-бот.", color=MaterialTheme.colorScheme.onSurfaceVariant, style=MaterialTheme.typography.bodyMedium)
+            Text(if(approved) "Устройство привязано. При просмотре проверяется доступ к источникам; некоторые способы выдачи потока пока не поддерживаются." else "Подтвердите подключение с телефона через QR или официальный Telegram-бот.", color=MaterialTheme.colorScheme.onSurfaceVariant, style=MaterialTheme.typography.bodyMedium)
             Button(onClick={state=SkazPairingState.Loading;requestId++;dialog=true}, modifier=Modifier.fillMaxWidth()) { Text(if(approved) "Привязать заново" else "Привязать аккаунт Skaz") }
             OutlinedButton(onClick={open(SkazAccount.DEVICE_BOT_URL)}, modifier=Modifier.fillMaxWidth()) { Text("Управление устройствами") }
             if(approved) TextButton(onClick={scope.launch { if(withContext(Dispatchers.IO){runCatching{store.forget()}.isSuccess}) approved=false }}) { Text("Отвязать локально") }

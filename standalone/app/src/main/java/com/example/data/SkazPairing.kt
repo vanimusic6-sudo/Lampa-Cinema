@@ -31,6 +31,7 @@ import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
 /** Keep approval credentials encrypted at rest; never write a poll token to storage. */
+internal class SkazApproval(val email:String,val key:String,val uid:String)
 class SkazDeviceStore(context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences("skaz_device_v1", Context.MODE_PRIVATE)
     private val alias = "cinema.skaz.device.v1"
@@ -54,15 +55,17 @@ class SkazDeviceStore(context: Context) {
         val bytes = cipher.doFinal(JSONObject().put("email", email).put("key", accountKey).toString().toByteArray(Charsets.UTF_8))
         check(prefs.edit().putString("session", Base64.encodeToString(cipher.iv + bytes, Base64.NO_WRAP)).commit())
     }
-    @Synchronized fun hasApproval(): Boolean = runCatching {
-        val data = Base64.decode(prefs.getString("session", null) ?: return false, Base64.NO_WRAP)
+    @Synchronized internal fun approval(): SkazApproval? = runCatching {
+        val data = Base64.decode(prefs.getString("session", null) ?: return null, Base64.NO_WRAP)
         require(data.size > 28)
         val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-        val secret = ks.getKey(alias, null) as? SecretKey ?: return false
+        val secret = ks.getKey(alias, null) as? SecretKey ?: return null
         val cipher = Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.DECRYPT_MODE, secret, GCMParameterSpec(128, data.copyOfRange(0, 12))) }
         val obj = JSONObject(String(cipher.doFinal(data.copyOfRange(12, data.size)), Charsets.UTF_8))
-        SkazPairingPolicy.validEmail(obj.optString("email")) && SkazPairingPolicy.validKey(obj.optString("key"))
-    }.getOrDefault(false)
+        val email=obj.optString("email");val key=obj.optString("key")
+        if(SkazPairingPolicy.validEmail(email)&&SkazPairingPolicy.validKey(key))SkazApproval(email,key,deviceId()) else null
+    }.getOrNull()
+    @Synchronized fun hasApproval():Boolean=approval()!=null
     /** Local disconnect only. The official cabinet can revoke the server-side device. */
     @Synchronized fun forget() { check(prefs.edit().remove("session").commit()) }
 }

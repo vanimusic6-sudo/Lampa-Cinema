@@ -62,6 +62,8 @@ class CinemaViewModel(application: Application) : AndroidViewModel(application) 
     private val db = CinemaDatabase.getInstance(application)
     private val prefsRepo = UserPreferencesRepository(application)
     private val catalogRepo = CatalogRepository(application)
+    private val skazOnline=com.example.data.SkazOnlineClient(com.example.data.SkazDeviceStore(application))
+    private var onlineJob:kotlinx.coroutines.Job?=null
 
 
     val playerController = CinemaPlayerController(application) { mediaId, posMs, durMs, season, ep ->
@@ -201,12 +203,14 @@ class CinemaViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
     fun selectTab(tab: AppDestination) {
+        onlineJob?.cancel()
         _dispatchState.update {
             it.copy(currentTab = tab, selectedMediaId = null, activeOverlay = OverlayLayer.NONE)
         }
     }
 
     fun openDetail(mediaId: String) {
+        onlineJob?.cancel()
         _dispatchState.update { it.copy(selectedMediaId = mediaId, activeOverlay = OverlayLayer.NONE) }
         detailJob?.cancel()
         seasonJob?.cancel()
@@ -235,6 +239,7 @@ class CinemaViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun closeDetail() {
+        onlineJob?.cancel()
         seasonJob?.cancel()
         detailJob?.cancel()
         _dispatchState.update { it.copy(selectedMediaId = null) }
@@ -302,9 +307,23 @@ class CinemaViewModel(application: Application) : AndroidViewModel(application) 
         val chosenSource = source ?: com.example.data.CapsuleOnline.choose(item, maxHeight = if (preferences.value.preferredQuality == "1080p") 1080 else 2160)
         val chosenUrl = com.example.data.CapsuleOnline.stream(item, chosenSource, episode)
         if (chosenUrl.isNullOrBlank()) {
-            _statusMessage.value = "Capsule Online: авторизованный источник ещё не подключён"
+            onlineJob?.cancel()
+            onlineJob=viewModelScope.launch{
+                _statusMessage.value="Capsule Online: проверяем источники…"
+                val result=skazOnline.find(item,episode)
+                kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                val selected=com.example.data.CapsuleOnline.choose(item.copy(sources=result.sources),maxHeight=if(preferences.value.preferredQuality=="1080p")1080 else 2160)
+                if(selected==null){_statusMessage.value=result.message;return@launch}
+                _statusMessage.value=null
+                startVerifiedPlayback(item,selected,episode,selected.url)
+            }
             return
         }
+        onlineJob?.cancel()
+        startVerifiedPlayback(item,chosenSource,episode,chosenUrl)
+    }
+
+    private fun startVerifiedPlayback(item:MediaItem,chosenSource:StreamSource?,episode:Episode?,chosenUrl:String){
         val history = uiState.value.historyMap[item.id]
         val subtitle = when {
             episode != null -> "S%02d·E%02d  ${episode.title}".format(episode.seasonNumber, episode.episodeNumber)
