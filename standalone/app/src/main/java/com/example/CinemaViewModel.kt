@@ -446,7 +446,7 @@ class CinemaViewModel(application: Application) : AndroidViewModel(application) 
                 val result=skazOnline.find(item,episode)
                 kotlinx.coroutines.currentCoroutineContext().ensureActive()
                 val selected=com.example.data.CapsuleOnline.choose(item.copy(sources=result.sources),maxHeight=if(preferences.value.preferredQuality=="1080p")1080 else 2160)
-                if(selected==null){_statusMessage.value=result.message;return@launch}
+                if(selected==null){_statusMessage.value=if(result.sources.isEmpty())result.message else "Найдены потоки, но нет подходящего качества или озвучки. Проверьте настройки.";return@launch}
                 _statusMessage.value=null
                 startVerifiedPlayback(item,selected,episode,selected.url)
             }
