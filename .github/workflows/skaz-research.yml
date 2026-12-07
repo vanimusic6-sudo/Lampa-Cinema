@@ -15,28 +15,22 @@ jobs:
         run: |
           python3 - <<'PY'
           import urllib.request, urllib.error, urllib.parse, json, secrets, concurrent.futures
-          targets = {
-              "CUB now playing":"https://tmdb.cub.red/?sort=now_playing&email=",
-              "CUB movies":"https://tmdb.cub.red/top/hundred/movie?email=",
-              "CUB TV":"https://tmdb.cub.red/top/hundred/tv?email=",
-              "CUB search":"https://tmdb.cub.red/search/movie?query=Avatar&email=",
-              "TMDB proxy no key":"https://apitmdb.cub.red/3/trending/all/week?language=ru-RU",
-              "Skaz anonymous device test":"https://skaz.tv/lampa/start.php?"+urllib.parse.urlencode({"unic":secrets.token_hex(4),"name":"Lampa Cinema CI test"})
-          }
-          def probe(item):
-              label,url=item
+          def read(url):
+              req=urllib.request.Request(url,headers={"Accept":"application/json","User-Agent":"LampaCinema/2.0 (Android)"})
+              with urllib.request.urlopen(req,timeout=12) as r:
+                  return json.loads(r.read(2_000_000))
+          for kind in ["movie","tv"]:
               try:
-                  req=urllib.request.Request(url,headers={"Accept":"application/json","User-Agent":"LampaCinema/2.0 (Android)"})
-                  with urllib.request.urlopen(req,timeout=18) as r:
-                      data=json.loads(r.read(2_000_000))
-                      if not isinstance(data,dict): return label, "not object"
-                      if label.startswith("Skaz"):
-                          link=urllib.parse.urlsplit(str(data.get("url","")))
-                          return label, {"http":r.status,"ok":data.get("ok"),"error":data.get("error"),"keys":list(data),"link_scheme":link.scheme,"link_host":link.hostname,"token_len":len(str(data.get("token",""))),"code_len":len(str(data.get("code",""))),"code_alphanumeric":str(data.get("code","")).replace("-","").replace(" ","").isalnum()}
-                      rows=data.get("results",[])
-                      return label, {"http":r.status,"keys":list(data),"rows":len(rows),"first_keys":list(rows[0]) if rows and isinstance(rows[0],dict) else [],"types":list({str(x.get("media_type","")) for x in rows if isinstance(x,dict)})}
-              except urllib.error.HTTPError as e: return label,{"http":e.code}
-              except Exception as e: return label,type(e).__name__
-          with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
-              for result in pool.map(probe,targets.items()): print(result)
+                  rows=read("https://tmdb.cub.red/top/hundred/"+kind+"?email=")["results"]
+                  first=rows[0]
+                  print(kind,"shape",{k:(type(first.get(k)).__name__,bool(first.get(k))) for k in ["name","original_name","title","original_title","release_date","first_air_date","seasons"]})
+                  if isinstance(first.get("seasons"),list): print("seasons element shape",type(first["seasons"][0]).__name__ if first["seasons"] else "empty")
+                  id=int(first["id"])
+                  for route in [f"3/{kind}/{id}?language=ru-RU&append_to_response=videos&email=",f"{kind}/{id}?email="]+([f"3/tv/{id}/season/1?language=ru-RU&email="] if kind=="tv" else []):
+                      try:
+                          data=read("https://tmdb.cub.red/"+route)
+                          print("detail route",route.split("?")[0],"keys",list(data)[:35],"status",data.get("status_code"))
+                      except urllib.error.HTTPError as e: print("detail route",route.split("?")[0],"HTTP",e.code)
+                      except Exception as e: print("detail route",route.split("?")[0],type(e).__name__)
+              except Exception as e: print(kind,type(e).__name__)
           PY
