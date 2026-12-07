@@ -171,7 +171,7 @@ import javax.net.ssl.HttpsURLConnection
         "dialog"->DialogPage(s,wide,act)
         "search"->SearchPage(s,wide,act,cmd)
         "detail"->Box(Modifier.fillMaxSize()){
-            CompositionLocalProvider(LocalCinemaInteractive provides (interactive&&s.onlineMode!="film")){DetailPage(s,wide,act,{cmd("back","")})}
+            CompositionLocalProvider(LocalCinemaInteractive provides (interactive&&s.onlineMode!="film")){GeminiDetail(s,wide,act,cmd)}
             if(s.onlineMode=="film"&&s.loading)FilmResolveOverlay(s,cmd)
         }
         "pending"->PendingPage(s,cmd)
