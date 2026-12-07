@@ -625,7 +625,23 @@ function matchesScope(route,scope,revision){
  if(typeof route!=='string'||typeof scope!=='string'||!Number.isSafeInteger(revision))return false;
  var now=snapshot();return now.ready===true&&now.route===route&&now.scope===scope&&(now.offlineRevision||0)===revision;
 }
+var pendingCardPlay=null;
+function advanceCardPlay(c){
+ var pending=pendingCardPlay;if(!pending)return false;
+ if(Date.now()>pending.expires||!c.a){pendingCardPlay=null;return false;}
+ if(c.a===pending.from)return false;
+ if(c.a.component!=='full'||!c.a.card||String(c.a.card.id)!==pending.id||
+    (!!c.a.card.original_name)!==pending.series){pendingCardPlay=null;return false;}
+ if(pending.target&&pending.target!==c.a){pendingCardPlay=null;return false;}
+ pending.target=c.a;
+ if(normal.indexOf(c.ctl)<0||!c.root)return false;
+ var button=q(c.root,'.capsule-online--button.selector,[data-capsule-online="1"]');
+ if(!button||!available(button))return false;
+ pendingCardPlay=null;
+ Lampa.Utils.trigger(button,'hover:enter');dirty=true;return true;
+}
 function activate(id,longPress){
+ pendingCardPlay=null;
  catalogVisibility=new WeakMap();
  var t=targets.get(String(id)),c=state();
  if(t&&t.kind==='offlineData'){
@@ -652,6 +668,18 @@ function activate(id,longPress){
 function command(name,value){
  if(!window.Lampa)return false;
  var c=state();
+ if(name!=='nextpage')pendingCardPlay=null;
+ if(name==='card_play'){
+  if(!window.appready||!c.a||normal.indexOf(c.ctl)<0||!/^[0-9]{1,14}$/.test(String(value)))return false;
+  catalogVisibility=new WeakMap();
+  var t=targets.get(String(value));
+  if(!t||t.kind!=='catalogue'||t.a!==c.a||!catalogueAvailable(t.el)||!nativeCard(t.el))return false;
+  var data=t.el.card_data||t.el.cinema_card_data;
+  if(!data||data.comeing||data.profile_path||data.episode_number||!Number.isSafeInteger(Number(data.id))||Number(data.id)<=0||!(data.original_title||data.original_name))return false;
+  var intent={from:c.a,id:String(data.id),series:!!data.original_name,expires:Date.now()+15000,target:null};
+  if(!activate(value,false))return false;
+  pendingCardPlay=intent;return true;
+ }
  if(name==='inputSubmit'||name==='inputCancel'||name==='inputLinks'){
   if(!Lampa.Input||!Lampa.Input.nativeState||!Lampa.Input.nativeState()||c.ctl==='select')return false;
   if(name==='inputSubmit')return typeof value==='string'&&value.length<=4096&&Lampa.Input.nativeSubmit(value);
@@ -761,7 +789,7 @@ function command(name,value){
  return false;
 }
 function readFrame(force){
- var now=Date.now(),c=state(),p=paging(c),pg=p&&p.cinemaPage();
+ var now=Date.now(),c=state();if(advanceCardPlay(c))c=state();var p=paging(c),pg=p&&p.cinemaPage();
  var signature=pg?[pg.revision,pg.more,pg.loading,pg.error].join(':'):'';
  if(!observer&&typeof MutationObserver==='function'&&document.body){
   observer=new MutationObserver(function(){dirty=true;});
