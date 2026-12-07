@@ -82,6 +82,27 @@ class ExampleRobolectricTest {
   }
 
   @Test
+  fun `discovery contains independent real genre and year requests beyond ten rows`() {
+    val repo = CatalogRepository()
+    val feeds = (0 until 60).map { requireNotNull(repo.discoveryFeed(it)) }
+    assertEquals(60, feeds.map { it.id }.distinct().size)
+    assertEquals(60, feeds.map { it.cubPath }.distinct().size)
+    assertEquals(60, feeds.map { it.tmdbPath }.distinct().size)
+    assertTrue(feeds.any { it.cubPath.contains("airdate=") })
+    assertTrue(feeds.any { it.cubPath.contains("genre=") })
+    assertTrue(feeds.all { it.type in setOf("movie","tv") })
+    assertTrue(repo.discoveryFeed(-1) == null)
+    assertTrue(repo.discoveryFeed(1000) == null)
+  }
+
+  @Test
+  fun `invalid TMDB credentials fail before a network request`() = kotlinx.coroutines.runBlocking {
+    val repo = CatalogRepository()
+    assertTrue(repo.checkTmdb("").contains("не задан"))
+    assertTrue(repo.checkTmdb("not-a-key").contains("неверный формат"))
+  }
+
+  @Test
   fun `read string from context`() {
     val context = ApplicationProvider.getApplicationContext<Context>()
     val appName = context.getString(R.string.app_name)
