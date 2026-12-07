@@ -51,6 +51,8 @@ class CinemaPlayerController(
     private var hasAudioFocus = false
     private var currentStreamUrl: String = ""
     private var pendingSeekMs: Long = 0L
+    private var playWhenReady = false
+    private var prepared = false
 
     private val mediaSession = MediaSession(appContext, "LampaCinemaSession").apply {
         setCallback(object : MediaSession.Callback() {
@@ -92,7 +94,8 @@ class CinemaPlayerController(
         override fun run() {
             val vv = videoView
             val state = _uiState.value
-            if (vv != null && state.status is PlaybackStatus.Playing) {
+            if (vv != null && prepared && playWhenReady &&
+                (state.status is PlaybackStatus.Playing || state.status is PlaybackStatus.Buffering)) {
                 val pos = runCatching { vv.currentPosition.toLong() }.getOrDefault(state.positionMs)
                 val dur = runCatching { vv.duration.toLong() }.getOrDefault(state.durationMs).coerceAtLeast(state.durationMs)
                 val buf = runCatching { vv.bufferPercentage }.getOrDefault(state.bufferedPercent)
@@ -102,7 +105,9 @@ class CinemaPlayerController(
                 if (state.mediaId.isNotBlank() && dur > 0L) {
                     onProgressPersist(state.mediaId, pos, dur, state.seasonNumber, state.episodeNumber)
                 }
-                updateMediaSessionState(PlaybackState.STATE_PLAYING, pos)
+                updateMediaSessionState(
+                    if (state.status is PlaybackStatus.Buffering) PlaybackState.STATE_BUFFERING else PlaybackState.STATE_PLAYING, pos
+                )
                 mainHandler.postDelayed(this, 500L)
             }
         }
@@ -119,6 +124,10 @@ class CinemaPlayerController(
         episodeNumber: Int = 1,
         resumePositionMs: Long = 0L
     ) {
+        persistCurrentProgress()
+        stopTicker()
+        playWhenReady = true
+        prepared = false
         currentStreamUrl = streamUrl
         pendingSeekMs = resumePositionMs.coerceAtLeast(0L)
         _uiState.update {
@@ -133,6 +142,9 @@ class CinemaPlayerController(
                 episodeNumber = episodeNumber,
                 status = PlaybackStatus.Buffering,
                 positionMs = pendingSeekMs,
+                durationMs = 0L,
+                bufferedPercent = 0,
+                seekPreviewMs = null,
                 controlsVisible = true
             )
         }
@@ -141,22 +153,31 @@ class CinemaPlayerController(
 
     fun attachVideoView(view: VideoView) {
         if (videoView === view) return
+        val oldView = videoView
+        if (oldView != null) {
+            pendingSeekMs = if (prepared) runCatching { oldView.currentPosition.toLong() }.getOrDefault(_uiState.value.positionMs) else pendingSeekMs
+            persistCurrentProgress()
+            stopTicker()
+        }
         videoView = view
+        runCatching { oldView?.stopPlayback() }
         view.setOnPreparedListener { mp ->
+            if (videoView !== view || currentStreamUrl.isBlank()) return@setOnPreparedListener
+            prepared = true
             mediaPlayer = mp
             val dur = runCatching { mp.duration.toLong() }.getOrDefault(0L).coerceAtLeast(0L)
-            applySpeedToMediaPlayer(_uiState.value.playbackSpeed)
             val vol = _uiState.value.volumeLevel
             runCatching { mp.setVolume(vol, vol) }
 
             if (pendingSeekMs > 0L && (dur == 0L || pendingSeekMs < dur)) {
-                runCatching { view.seekTo(pendingSeekMs.toInt()) }
-                pendingSeekMs = 0L
+                runCatching { view.seekTo(pendingSeekMs.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()) }
             }
+            pendingSeekMs = 0L
 
-            if (requestFocus()) {
+            if (playWhenReady && requestFocus()) {
                 registerNoisyReceiver()
                 view.start()
+                applySpeedToMediaPlayer(_uiState.value.playbackSpeed)
                 _uiState.update {
                     it.copy(
                         durationMs = dur,
@@ -167,28 +188,34 @@ class CinemaPlayerController(
                 mediaSession.isActive = true
                 updateMediaSessionState(PlaybackState.STATE_PLAYING, view.currentPosition.toLong())
             } else {
+                playWhenReady = false
                 _uiState.update { it.copy(durationMs = dur, status = PlaybackStatus.Paused) }
             }
         }
 
         view.setOnCompletionListener {
+            if (videoView !== view) return@setOnCompletionListener
+            playWhenReady = false
             stopTicker()
             val dur = _uiState.value.durationMs
             _uiState.update { it.copy(status = PlaybackStatus.Completed, positionMs = dur) }
+            persistCurrentProgress(dur)
+            abandonFocus()
+            unregisterNoisyReceiver()
             updateMediaSessionState(PlaybackState.STATE_STOPPED, dur)
         }
 
         view.setOnInfoListener { _, what, _ ->
+            if (videoView !== view || !prepared || !playWhenReady) return@setOnInfoListener false
             when (what) {
                 MediaPlayer.MEDIA_INFO_BUFFERING_START -> {
                     _uiState.update { it.copy(status = PlaybackStatus.Buffering) }
+                    startTicker()
                     true
                 }
                 MediaPlayer.MEDIA_INFO_BUFFERING_END -> {
-                    val isPlaying = runCatching { view.isPlaying }.getOrDefault(false)
-                    _uiState.update {
-                        it.copy(status = if (isPlaying) PlaybackStatus.Playing else PlaybackStatus.Paused)
-                    }
+                    _uiState.update { it.copy(status = PlaybackStatus.Playing) }
+                    startTicker()
                     true
                 }
                 else -> false
@@ -196,7 +223,13 @@ class CinemaPlayerController(
         }
 
         view.setOnErrorListener { _, what, extra ->
+            if (videoView !== view) return@setOnErrorListener true
+            playWhenReady = false
+            prepared = false
+            mediaPlayer = null
             stopTicker()
+            abandonFocus()
+            unregisterNoisyReceiver()
             _uiState.update {
                 it.copy(
                     status = PlaybackStatus.Error(
@@ -216,11 +249,16 @@ class CinemaPlayerController(
 
     private fun loadUriIntoVideoView(url: String) {
         val vv = videoView ?: return
+        prepared = false
+        mediaPlayer = null
         runCatching {
             vv.stopPlayback()
             vv.setVideoURI(Uri.parse(url))
             vv.requestFocus()
         }.onFailure { err ->
+            playWhenReady = false
+            abandonFocus()
+            unregisterNoisyReceiver()
             _uiState.update {
                 it.copy(status = PlaybackStatus.Error(err.message ?: "Не удалось открыть поток"))
             }
@@ -228,19 +266,20 @@ class CinemaPlayerController(
     }
 
     fun togglePlayPause() {
-        val status = _uiState.value.status
-        if (status is PlaybackStatus.Playing) pause() else resume()
+        if (playWhenReady) pause() else resume()
     }
 
     fun pause() {
+        playWhenReady = false
+        if (currentStreamUrl.isBlank() || _uiState.value.status is PlaybackStatus.Error || _uiState.value.status is PlaybackStatus.Completed) return
         val vv = videoView
         runCatching {
-            if (vv != null && vv.isPlaying) {
+            if (vv != null && prepared) {
                 vv.pause()
             }
         }
         stopTicker()
-        val pos = runCatching { vv?.currentPosition?.toLong() }.getOrNull() ?: _uiState.value.positionMs
+        val pos = (if (prepared) runCatching { vv?.currentPosition?.toLong() }.getOrNull() else null) ?: _uiState.value.positionMs
         val state = _uiState.value
         if (state.mediaId.isNotBlank() && state.durationMs > 0L) {
             onProgressPersist(state.mediaId, pos, state.durationMs, state.seasonNumber, state.episodeNumber)
@@ -255,18 +294,38 @@ class CinemaPlayerController(
             retryStream()
             return
         }
+        if (currentStreamUrl.isBlank()) return
+        playWhenReady = true
+        if (!prepared) {
+            _uiState.update { it.copy(status = PlaybackStatus.Buffering) }
+            return
+        }
         if (requestFocus()) {
             registerNoisyReceiver()
-            runCatching { vv.start() }
+            runCatching {
+                vv.start()
+                applySpeedToMediaPlayer(_uiState.value.playbackSpeed)
+            }.onFailure {
+                playWhenReady = false
+                abandonFocus()
+                unregisterNoisyReceiver()
+                _uiState.update { it.copy(status = PlaybackStatus.Error("Не удалось продолжить воспроизведение")) }
+                return
+            }
             _uiState.update { it.copy(status = PlaybackStatus.Playing) }
             startTicker()
-            updateMediaSessionState(PlaybackState.STATE_PLAYING, vv.currentPosition.toLong())
+            mediaSession.isActive = true
+            updateMediaSessionState(PlaybackState.STATE_PLAYING, _uiState.value.positionMs)
+        } else {
+            playWhenReady = false
         }
     }
 
     fun retryStream() {
         if (currentStreamUrl.isBlank()) return
         pendingSeekMs = _uiState.value.positionMs
+        playWhenReady = true
+        stopTicker()
         _uiState.update { it.copy(status = PlaybackStatus.Buffering) }
         loadUriIntoVideoView(currentStreamUrl)
     }
@@ -274,7 +333,8 @@ class CinemaPlayerController(
     fun seekTo(targetMs: Long) {
         val dur = _uiState.value.durationMs
         val clamped = CinemaPlaybackState.clampPositionMs(targetMs, dur)
-        runCatching { videoView?.seekTo(clamped.toInt()) }
+        if (prepared) runCatching { videoView?.seekTo(clamped.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()) }
+        else pendingSeekMs = clamped
         _uiState.update { it.copy(positionMs = clamped, seekPreviewMs = null) }
     }
 
@@ -285,7 +345,7 @@ class CinemaPlayerController(
 
     fun cyclePlaybackSpeed() {
         val next = CinemaPlaybackState.nextSpeed(_uiState.value.playbackSpeed)
-        applySpeedToMediaPlayer(next)
+        if (prepared && playWhenReady && _uiState.value.status is PlaybackStatus.Playing) applySpeedToMediaPlayer(next)
         _uiState.update { it.copy(playbackSpeed = next) }
     }
 
@@ -314,19 +374,30 @@ class CinemaPlayerController(
         _uiState.update { it.copy(isInPipMode = inPip, controlsVisible = if (inPip) false else it.controlsVisible) }
     }
 
+    private fun persistCurrentProgress(positionOverride: Long? = null) {
+        val state = _uiState.value
+        val pos = positionOverride ?: (if (prepared) runCatching { videoView?.currentPosition?.toLong() }.getOrNull() else null)
+            ?: state.positionMs
+        if (state.mediaId.isNotBlank() && state.durationMs > 0L) {
+            onProgressPersist(state.mediaId, pos.coerceIn(0L, state.durationMs), state.durationMs, state.seasonNumber, state.episodeNumber)
+        }
+    }
+
     fun stopAndReleaseSurface() {
         stopTicker()
-        val state = _uiState.value
-        val pos = runCatching { videoView?.currentPosition?.toLong() }.getOrNull() ?: state.positionMs
-        if (state.mediaId.isNotBlank() && state.durationMs > 0L) {
-            onProgressPersist(state.mediaId, pos, state.durationMs, state.seasonNumber, state.episodeNumber)
-        }
-        runCatching { videoView?.stopPlayback() }
+        persistCurrentProgress()
+        playWhenReady = false
+        prepared = false
+        currentStreamUrl = ""
+        pendingSeekMs = 0L
+        val oldView = videoView
         videoView = null
+        runCatching { oldView?.stopPlayback() }
         mediaPlayer = null
         abandonFocus()
         unregisterNoisyReceiver()
         mediaSession.isActive = false
+        _uiState.update { it.copy(status = PlaybackStatus.Idle, streamUrl = "", mediaId = "", positionMs = 0L, durationMs = 0L, bufferedPercent = 0, seekPreviewMs = null) }
     }
 
     fun releaseAll() {
@@ -356,6 +427,7 @@ class CinemaPlayerController(
 
     private fun requestFocus(): Boolean {
         if (hasAudioFocus) return true
+        if (audioFocusRequest != null) abandonFocus()
         val result = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val attrs = AudioAttributes.Builder()
                 .setUsage(AudioAttributes.USAGE_MEDIA)
@@ -376,17 +448,19 @@ class CinemaPlayerController(
             )
         }
         hasAudioFocus = result == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+        if (!hasAudioFocus) abandonFocus()
         return hasAudioFocus
     }
 
     private fun abandonFocus() {
-        if (!hasAudioFocus) return
+        if (!hasAudioFocus && audioFocusRequest == null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) return
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             audioFocusRequest?.let { audioManager.abandonAudioFocusRequest(it) }
         } else {
             @Suppress("DEPRECATION")
             audioManager.abandonAudioFocus(audioFocusChangeListener)
         }
+        audioFocusRequest = null
         hasAudioFocus = false
     }
 
