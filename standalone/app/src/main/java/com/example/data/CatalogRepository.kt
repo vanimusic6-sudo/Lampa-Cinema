@@ -29,9 +29,9 @@ class CatalogRepository(context: Context?=null) {
     private data class Feed(val path:String,val type:String?=null)
     private val feeds=listOf(Feed("?sort=now_playing&email="),Feed("?sort=latest&email="),Feed("top/hundred/movie?email=","movie"),Feed("top/hundred/tv?email=","tv"))
     private fun metadataUrls(path:String,key:String):List<String>{
-        val urls=mutableListOf("$cub/3/$path"+(if(path.contains('?'))"&email=" else "?email="))
-        if(key.isNotBlank())urls.add("$direct/3/$path"+(if(path.contains('?'))"&" else "?")+"api_key="+encode(key))
-        return urls
+        // CUB catalogue is public, but its /3 metadata routes returned 401/404
+        // during the live CI probe. Do not repeat unauthorized requests.
+        return if(key.isBlank())emptyList() else listOf("$direct/3/$path"+(if(path.contains('?'))"&" else "?")+"api_key="+encode(key))
     }
     suspend fun loadCatalog(preferredTmdbMirror:String,preferredImageMirror:String,apiKey:String="",onPartial:(List<MediaItem>)->Unit={}):List<MediaItem> = coroutineScope {
         fun saved(feed:Feed)=parseTmdbTrending(cache?.getString(feed.path,"").orEmpty(),preferredImageMirror,feed.type)
@@ -217,11 +217,11 @@ class CatalogRepository(context: Context?=null) {
                     val id = obj.optInt("id", 0)
                     if (id <= 0) continue
                     val mediaTypeStr = obj.clean("media_type").ifBlank{typeHint ?: if(obj.clean("first_air_date").isNotBlank() || obj.clean("original_name").isNotBlank()) "tv" else "movie"}
-                    if (mediaTypeStr !in setOf("movie", "tv") || obj.optBoolean("adult")) continue
+                    if (mediaTypeStr !in setOf("movie", "tv") || obj.optBoolean("adult") || obj.optInt("adult",0)==1) continue
                     val title = obj.clean("title").ifBlank { obj.clean("name") }.trim()
                     if (title.isBlank()) continue
                     val original = obj.clean("original_title").ifBlank { obj.clean("original_name") }
-                    val overview = obj.optString("overview")
+                    val overview = obj.clean("overview")
                     val date = obj.clean("release_date").ifBlank { obj.clean("first_air_date") }
                     val year = date.take(4).toIntOrNull() ?: 0
                     val vote = obj.optDouble("vote_average", 0.0).takeIf { it.isFinite() && it in 0.0..10.0 } ?: 0.0
@@ -247,12 +247,27 @@ class CatalogRepository(context: Context?=null) {
                             posterUrl = metadataArt(posterPath, imageMirror),
                             backdropUrl = metadataArt(backdropPath.ifBlank { posterPath }, imageMirror),
                             accentColorHex = 0xFFE7B98E,
-                            seasons = if(isTv) obj.optJSONArray("seasons")?.let { a -> (0 until minOf(a.length(),60)).mapNotNull { index -> val row=a.optJSONObject(index); val number=row?.optInt("season_number",-1)?:a.optInt(index,-1); if(number<0)null else Season(number,row?.clean("name")?.ifBlank{"Сезон $number"}?:"Сезон $number",emptyList()) }.distinctBy{it.seasonNumber}.sortedBy{it.seasonNumber} }.orEmpty() else emptyList()
+                            seasons = if(isTv) parseSeasons(obj) else emptyList()
                         )
                     )
                 }
             }
         }.getOrDefault(emptyList())
+    }
+
+    private fun parseSeasons(obj:JSONObject):List<Season>{
+        // CUB returns a map keyed by season number; TMDB returns an array.
+        val map=obj.optJSONObject("seasons")
+        if(map!=null){
+            return map.keys().asSequence().mapNotNull{it.toIntOrNull()?.takeIf{n->n in 0..500}}.distinct().sorted().take(60)
+                .map{Season(it,"Сезон $it",emptyList())}.toList()
+        }
+        val a=obj.optJSONArray("seasons")?:return emptyList()
+        return (0 until minOf(a.length(),60)).mapNotNull{index->
+            val row=a.optJSONObject(index)
+            val n=row?.optInt("season_number",-1)?:a.optInt(index,-1)
+            if(n !in 0..500)null else Season(n,row?.clean("name")?.ifBlank{"Сезон $n"}?:"Сезон $n",emptyList())
+        }.distinctBy{it.seasonNumber}.sortedBy{it.seasonNumber}
     }
 
     private fun JSONObject.clean(key:String):String=optString(key).takeUnless{it=="null"}.orEmpty()

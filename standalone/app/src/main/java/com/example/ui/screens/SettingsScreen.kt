@@ -143,7 +143,7 @@ fun SettingsScreen(
         item(key = "settings_player") {
             SettingsCard(title = "Плеер и воспроизведение") {
                 Text(
-                    text = "Предпочтительное качество потока",
+                    text = "Предпочтительное качество (для подключённых источников)",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

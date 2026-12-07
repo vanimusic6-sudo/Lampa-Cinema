@@ -317,6 +317,10 @@ fun DetailScreen(
                         }
                     }
 
+                    if(activeSeason.episodes.isEmpty()) {
+                        Text("Данные серий пока недоступны. Для расширенных данных TMDB проверьте ключ в настройках.", modifier=Modifier.padding(horizontal=tokens.screenHorizontalPadding),style=MaterialTheme.typography.bodyMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                        OutlinedButton(onClick={onLoadSeason(activeSeason.seasonNumber)},modifier=Modifier.padding(horizontal=tokens.screenHorizontalPadding)){Text("Обновить серии")}
+                    }
                     LazyRow(
                         contentPadding = PaddingValues(horizontal = tokens.screenHorizontalPadding),
                         horizontalArrangement = Arrangement.spacedBy(12.dp)

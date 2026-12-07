@@ -1,6 +1,9 @@
 package com.example
 
 import android.content.Context
+import com.example.data.CatalogRepository
+import com.example.model.MediaType
+import org.junit.Assert.assertTrue
 import androidx.test.core.app.ApplicationProvider
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -11,6 +14,18 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36])
 class ExampleRobolectricTest {
+
+  @Test
+  fun `CUB catalogue accepts missing media_type and season map`() {
+    val repo=CatalogRepository()
+    val raw="""{"results":[{"id":12,"title":"Film","release_date":"2025-01-01","adult":false,"poster_path":"/abc.jpg"},{"id":13,"name":"Series","first_air_date":"2025-01-01","seasons":{"1":8,"2":10},"adult":false},{"id":14,"title":"Blocked","adult":1},{"id":15,"title":null,"name":null}]}"""
+    val items=repo.parseTmdbTrending(raw,"https://image.tmdb.org")
+    assertEquals(listOf("tmdb_movie_12","tmdb_tv_13"),items.map{it.id})
+    assertEquals(MediaType.SERIES,items[1].mediaType)
+    assertEquals(listOf(1,2),items[1].seasons.map{it.seasonNumber})
+    assertTrue(items[1].seasons.all{it.episodes.isEmpty()})
+    assertTrue(items[0].posterUrl.endsWith("/abc.jpg"))
+  }
 
   @Test
   fun `read string from context`() {
