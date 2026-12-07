@@ -42,7 +42,7 @@ class CatalogRepository(context: Context?=null) {
     suspend fun checkTmdb(key: String): String {
         if (key.isBlank()) return "TMDB: не задан API-ключ или Read Access Token"
         val result = fetchTmdb("configuration", key)
-        return if (result.isSuccess) "TMDB: подключение подтверждено"
+        return if (result.isSuccess && runCatching { JSONObject(result.getOrThrow().body).optJSONObject("images") != null }.getOrDefault(false)) "TMDB: подключение подтверждено"
         else "TMDB: " + (result.exceptionOrNull()?.message?.removePrefix("TMDB: ") ?: "нет подключения")
     }
 
@@ -156,14 +156,14 @@ class CatalogRepository(context: Context?=null) {
             LampaNetworkClient.fetchText(url,timeoutMs=6500L).getOrNull()?.let{parseTmdbTrending(it.body,imageMirror,type)}.orEmpty()
         }}.awaitAll().flatten().filter{it.id!=item.id&&it.genres.any{g->g in item.genres}}.distinctBy{it.id}.take(40)
     }
-    private data class DiscoveryFeed(val id: String, val title: String, val cubPath: String, val tmdbPath: String, val type: String)
+    internal data class DiscoveryFeed(val id: String, val title: String, val cubPath: String, val tmdbPath: String, val type: String)
     private val discoveryGenres = listOf(
         28 to "Боевики", 35 to "Комедии", 18 to "Драмы", 53 to "Триллеры",
         12 to "Приключения", 16 to "Анимация", 80 to "Криминал", 99 to "Документальные",
         14 to "Фэнтези", 36 to "Исторические", 27 to "Ужасы", 10402 to "Музыкальные",
         9648 to "Детективы", 10749 to "Мелодрамы", 878 to "Фантастика", 10751 to "Семейные"
     )
-    private fun discoveryFeed(index: Int): DiscoveryFeed? {
+    internal fun discoveryFeed(index: Int): DiscoveryFeed? {
         if (index < 0) return null
         val type = if (index % 2 == 0) "movie" else "tv"
         val label = if (type == "movie") "Фильмы" else "Сериалы"
