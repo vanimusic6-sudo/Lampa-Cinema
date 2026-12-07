@@ -52,6 +52,7 @@ data class MainCinemaUiState(
     val historyMap: Map<String, PlaybackProgress> = emptyMap(),
     val searchQuery: String = "",
     val searchResults:List<MediaItem> = emptyList(),
+    val relatedItems:List<MediaItem> = emptyList(),
     val mirrorStatuses: List<MirrorStatus> = emptyList(),
     val isBenchmarkingMirrors: Boolean = false,
     val statusMessage: String? = null
@@ -125,6 +126,8 @@ class CinemaViewModel(application: Application) : AndroidViewModel(application) 
     private var nextPage=2
     private var endReached=false
     private val _searchResults = MutableStateFlow<List<MediaItem>>(emptyList())
+    private val _related=MutableStateFlow<List<MediaItem>>(emptyList())
+    private val _detailCache=MutableStateFlow<List<MediaItem>>(emptyList())
 
     val uiState: StateFlow<MainCinemaUiState> = combine(
         _isLoading,
@@ -136,7 +139,9 @@ class CinemaViewModel(application: Application) : AndroidViewModel(application) 
         _searchResults,
         _mirrors,
         _isBenchmarkingMirrors,
-        _statusMessage
+        _statusMessage,
+        _related,
+        _detailCache
     ) { values ->
         val loading = values[0] as Boolean
         val genre = values[1] as GenreFilter
@@ -153,6 +158,8 @@ class CinemaViewModel(application: Application) : AndroidViewModel(application) 
         val mirrors = values[7] as List<MirrorStatus>
         val bench = values[8] as Boolean
         val statusMsg = values[9] as String?
+        @Suppress("UNCHECKED_CAST") val related=values[10] as List<MediaItem>
+        @Suppress("UNCHECKED_CAST") val details=values[11] as List<MediaItem>
         val filtered = catalogRepo.filterCatalog(catalog, genre)
         val rails = catalogRepo.buildRails(catalog, genre, history)
         MainCinemaUiState(
@@ -160,7 +167,8 @@ class CinemaViewModel(application: Application) : AndroidViewModel(application) 
             selectedGenre = genre,
             heroItems = filtered.take(5),
             rails = rails,
-            allCatalog = (catalog + searchResults).distinctBy { it.id },
+            allCatalog = (details + catalog + searchResults + related).distinctBy { it.id },
+            relatedItems=related,
             bookmarkedIds = bookmarks,
             historyMap = history.associateBy { it.mediaId },
             searchQuery = query,
@@ -211,16 +219,28 @@ class CinemaViewModel(application: Application) : AndroidViewModel(application) 
 
     fun openDetail(mediaId: String) {
         onlineJob?.cancel()
+        val item = uiState.value.allCatalog.firstOrNull { it.id == mediaId } ?: return
+        _detailCache.update{(listOf(item)+it.filter{old->old.id!=mediaId}).take(100)}
         _dispatchState.update { it.copy(selectedMediaId = mediaId, activeOverlay = OverlayLayer.NONE) }
         detailJob?.cancel()
         seasonJob?.cancel()
-        val item = uiState.value.allCatalog.firstOrNull { it.id == mediaId } ?: return
+        _related.value=emptyList()
         detailJob = viewModelScope.launch {
             val prefs = preferences.value
-            val detail = catalogRepo.details(item, prefs.preferredTmdbMirror, prefs.preferredImageMirror, prefs.tmdbApiKey)
-            if (_dispatchState.value.selectedMediaId != mediaId) return@launch
-            _catalog.update { list -> list.map { if (it.id == mediaId) detail else it } }
-            _searchResults.update { list -> list.map { if (it.id == mediaId) detail else it } }
+            kotlinx.coroutines.coroutineScope{
+                launch{
+                    val detail=catalogRepo.details(item,prefs.preferredTmdbMirror,prefs.preferredImageMirror,prefs.tmdbApiKey)
+                    if (_dispatchState.value.selectedMediaId == mediaId) {
+                        _detailCache.update{list->list.map{if(it.id==mediaId)detail else it}}
+                        _catalog.update { list -> list.map { if (it.id == mediaId) detail else it } }
+                        _searchResults.update { list -> list.map { if (it.id == mediaId) detail else it } }
+                    }
+                }
+                launch{
+                    val related=catalogRepo.related(item,prefs.preferredImageMirror,prefs.tmdbApiKey)
+                    if(_dispatchState.value.selectedMediaId==mediaId)_related.value=related
+                }
+            }
         }
     }
 
@@ -235,6 +255,7 @@ class CinemaViewModel(application: Application) : AndroidViewModel(application) 
             fun update(list: List<MediaItem>) = list.map { entry -> if (entry.id == item.id) entry.copy(seasons = entry.seasons.map { if (it.seasonNumber == number) it.copy(episodes = episodes) else it }) else entry }
             _catalog.update(::update)
             _searchResults.update(::update)
+            _detailCache.update(::update)
         }
     }
 

@@ -124,7 +124,7 @@ fun CollectionScreen(
                         ) {
                             Icon(Icons.Rounded.VideoLibrary, contentDescription = null)
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("Открыть")
+                            Text("Открыть",maxLines=1)
                         }
                     }
                 }
@@ -170,6 +170,7 @@ fun CollectionScreen(
                 ) {
                     Text(
                         text = "История просмотров (${historyItems.size})",
+                        modifier=Modifier.weight(1f),
                         style = MaterialTheme.typography.titleLarge,
                         color = SilkWhite
                     )

@@ -125,6 +125,25 @@ class CatalogRepository(context: Context?=null) {
         return emptyList()
     }
 
+    suspend fun related(item:MediaItem,imageMirror:String,key:String):List<MediaItem> = coroutineScope{
+        val id=item.id.substringAfterLast('_').toIntOrNull()?.takeIf{it>0}?:return@coroutineScope emptyList()
+        val type=if(item.mediaType==MediaType.MOVIE)"movie" else "tv"
+        if(key.isNotBlank()){
+            val jobs=listOf("recommendations","similar").map{method->async{
+                val url="$direct/3/$type/$id/$method?language=ru-RU&api_key="+encode(key)
+                LampaNetworkClient.fetchText(url,timeoutMs=6500L).getOrNull()?.let{parseTmdbTrending(it.body,imageMirror,type)}.orEmpty()
+            }}
+            val result=jobs.awaitAll().flatten().filter{it.id!=item.id}.distinctBy{it.id}
+            if(result.isNotEmpty())return@coroutineScope result
+        }
+        // CUB's public genre filter, as used by the original catalogue.
+        val genres=mapOf("Боевик" to 28,"Приключения" to 12,"Анимация" to 16,"Комедия" to 35,"Криминал" to 80,"Документальный" to 99,"Драма" to 18,"Семейный" to 10751,"Фэнтези" to 14,"История" to 36,"Ужасы" to 27,"Музыка" to 10402,"Детектив" to 9648,"Мелодрама" to 10749,"Фантастика" to 878,"Триллер" to 53,"Фантастика и фэнтези" to 10765)
+        val ids=item.genres.mapNotNull{genres[it]}.distinct().take(2)
+        ids.map{genre->async{
+            val url="$cub/?cat=$type&sort=top&genre=$genre&email="
+            LampaNetworkClient.fetchText(url,timeoutMs=6500L).getOrNull()?.let{parseTmdbTrending(it.body,imageMirror,type)}.orEmpty()
+        }}.awaitAll().flatten().filter{it.id!=item.id&&it.genres.any{g->g in item.genres}}.distinctBy{it.id}.take(40)
+    }
     fun buildRails(
         catalog: List<MediaItem>,
         filter: GenreFilter,
@@ -198,11 +217,17 @@ class CatalogRepository(context: Context?=null) {
                     ContentRail(
                         id = "scifi_anime",
                         title = "Фантастика и анимация",
-                        subtitle = "Визуальные миры и мистика",
+                        subtitle = "",
                         style = RailStyle.POSTER,
                         items = animeAndSciFi
                     )
                 )
+            }
+            if(filter==GenreFilter.ALL){
+                listOf("Комедия","Боевик","Драма","Детектив","Триллер","Семейный","Приключения","Ужасы","Анимация").forEachIndexed{index,genre->
+                    val items=filtered.filter{genre in it.genres}
+                    if(items.size>=5)add(ContentRail("genre_$index",genre,style=RailStyle.POSTER,items=items))
+                }
             }
         }
     }

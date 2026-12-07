@@ -168,9 +168,9 @@ private fun LampaCinemaRoot(
             selectedItem != null -> {
                 var showTrailers by remember(selectedItem.id){mutableStateOf(false)}
                 if(showTrailers)com.example.ui.components.CapsuleTrailerDialog(selectedItem){showTrailers=false}
-                val similar = uiState.allCatalog.filter {
-                    it.id != selectedItem.id && it.genres.any { g -> selectedItem.genres.contains(g) }
-                }.ifEmpty { uiState.allCatalog.filter { it.id != selectedItem.id }.take(6) }
+                val similar = uiState.relatedItems.filter{it.id!=selectedItem.id}.ifEmpty{
+                    uiState.allCatalog.filter{it.id!=selectedItem.id&&it.mediaType==selectedItem.mediaType&&it.genres.any{g->g in selectedItem.genres}}.take(15)
+                }
 
                 DetailScreen(
                     item = selectedItem,

@@ -466,7 +466,7 @@ fun DetailScreen(
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Text(
-                        text = "Похожее в каталоге",
+                        text = "Рекомендации и похожее",
                         style = MaterialTheme.typography.titleLarge,
                         color = SilkWhite,
                         modifier = Modifier.padding(horizontal = tokens.screenHorizontalPadding)
