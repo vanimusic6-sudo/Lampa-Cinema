@@ -90,21 +90,57 @@ internal class SkazOnlineClient(private val store:SkazDeviceStore){
         return if(item.mediaType==MediaType.MOVIE)season==0&&ep==0&&!row.optBoolean("serial")&&row.optInt("serial")==0
         else episode!=null&&season==episode.seasonNumber&&ep==episode.episodeNumber
     }
-    suspend fun find(item:MediaItem,episode:Episode?):Outcome=coroutineScope{
-        val approval=withContext(Dispatchers.IO){store.approval()}?:return@coroutineScope Outcome(message="Привяжите устройство Skaz в сервисах")
-        val id=item.id.substringAfterLast('_').toIntOrNull()?.takeIf{it>0}?:return@coroutineScope Outcome(message="Нет идентификатора фильма")
-        if(item.mediaType!=MediaType.MOVIE&&episode==null)return@coroutineScope Outcome(message="Выберите сезон и серию")
+    // The server may return an asynchronous catalogue handle rather than finished rows.
+    private suspend fun discover(url: HttpUrl, approval: SkazApproval): String {
+        val initial = request(url, approval)
+        val info = obj(initial) ?: return initial
+        if (!(info.optBoolean("life") || info.optInt("life") == 1)) return initial
+        val handle = info.optString("memkey")
+        if (handle.length !in 1..512 || handle.any { it.isISOControl() || it.isWhitespace() }) return initial
+        var latest = initial
+        var seen = 0
+        val deadline = android.os.SystemClock.elapsedRealtime() + 23_000L
+        while (true) {
+            currentCoroutineContext().ensureActive()
+            val remaining = deadline - android.os.SystemClock.elapsedRealtime()
+            if (remaining <= 0) return latest
+            val poll = url.newBuilder().encodedPath("/lifeevents").query(null)
+                .addQueryParameter("memkey", handle).addQueryParameter("seen", seen.toString()).build()
+            val raw = try {
+                withTimeoutOrNull(remaining) { request(poll, approval) } ?: return latest
+            } catch (e: CancellationException) { throw e }
+            catch (e: Refusal) {
+                if (e.code == 401 || e.code == 403 || e.code == 429) throw e
+                return latest
+            } catch (_: IOException) { return latest }
+            val snapshot = obj(raw) ?: return raw
+            if (snapshot.optBoolean("accsdb") || snapshot.optInt("accsdb") == 1 ||
+                snapshot.optBoolean("rch") || snapshot.optInt("rch") == 1) return raw
+            val count = snapshot.optJSONArray("online")?.length()
+            if (count != null && count >= seen) {
+                latest = raw
+                seen = count
+            }
+            if (snapshot.optBoolean("ready") || snapshot.optInt("ready") == 1) return latest
+            delay(250)
+        }
+    }
+
+    suspend fun find(item:MediaItem,episode:Episode?):Outcome=withContext(Dispatchers.Default){
+        val approval=withContext(Dispatchers.IO){store.approval()}?:return@withContext Outcome(message="Привяжите устройство Skaz в сервисах")
+        val id=item.id.substringAfterLast('_').toIntOrNull()?.takeIf{it>0}?:return@withContext Outcome(message="Нет идентификатора фильма")
+        if(item.mediaType!=MediaType.MOVIE&&episode==null)return@withContext Outcome(message="Выберите сезон и серию")
         val base="https://online3.skaz.tv/".toHttpUrlOrNull()!!
-        val url=base.newBuilder().addPathSegments("lite/events").addQueryParameter("life","false").addQueryParameter("id",id.toString())
+        val url=base.newBuilder().addPathSegments("lite/events").addQueryParameter("life","true").addQueryParameter("id",id.toString())
             .addQueryParameter("tmdb_id",id.toString()).addQueryParameter("source","tmdb").addQueryParameter("title",item.title)
             .addQueryParameter("original_title",item.originalTitle).addQueryParameter("year",item.year.toString())
             .addQueryParameter("serial",if(item.mediaType==MediaType.MOVIE)"0" else "1").addQueryParameter("similar","false").addQueryParameter("clarification","0").build()
-        val raw=try{request(url,approval)}catch(e:CancellationException){throw e}catch(e:Refusal){return@coroutineScope Outcome(message=if(e.code in listOf(401,403))"Skaz отклонил авторизацию. Проверьте подписку." else "Skaz: HTTP ${e.code}")}catch(e:Exception){return@coroutineScope Outcome(message="Не удалось получить каталог Skaz")}
+        val raw=try{discover(url,approval)}catch(e:CancellationException){throw e}catch(e:Refusal){return@withContext Outcome(message=if(e.code in listOf(401,403))"Skaz отклонил авторизацию. Проверьте подписку." else "Skaz: HTTP ${e.code}")}catch(e:Exception){return@withContext Outcome(message="Не удалось получить каталог Skaz")}
         val info=obj(raw)
-        if(info?.optBoolean("rch")==true||info?.optInt("rch")==1)return@coroutineScope Outcome(message="Источник требует неподдерживаемый RCH-режим")
-        if(info?.optBoolean("accsdb")==true||info?.optInt("accsdb")==1)return@coroutineScope Outcome(message="Skaz требует повторной авторизации или подписки")
+        if(info?.optBoolean("rch")==true||info?.optInt("rch")==1)return@withContext Outcome(message="Источник требует неподдерживаемый RCH-режим")
+        if(info?.optBoolean("accsdb")==true||info?.optInt("accsdb")==1)return@withContext Outcome(message="Skaz требует повторной авторизации или подписки")
         val order=if(item.mediaType==MediaType.MOVIE)listOf("alloha","hdrezka","mirkinoz","filmix") else listOf("alloha","hdrezka","vibix","filmix")
-        val providers=rows(raw).mapNotNull{row->val f=family(row);val u=safe(base,row.optString("url"));if(f in order&&u!=null)f!! to u else null}.distinctBy{it.first}.sortedBy{order.indexOf(it.first)}.take(4)
+        val providers=rows(raw).filter { row -> !row.has("show") || row.optBoolean("show", true) }.mapNotNull{row->val f=family(row);val u=safe(base,row.optString("url"));if(f in order&&u!=null)f!! to u else null}.distinctBy{it.first}.sortedBy{order.indexOf(it.first)}.take(4)
         data class ProviderResult(val streams: List<StreamSource>, val state: String)
         val results=providers.map{(family,providerUrl)->async{
             val rawResult=try{request(providerUrl,approval)}catch(e:CancellationException){throw e}
@@ -133,7 +169,7 @@ internal class SkazOnlineClient(private val store:SkazDeviceStore){
         val found=results.flatMap{it.streams}
         val message=when{
             found.isNotEmpty()->"Найдены разрешённые потоки"
-            providers.isEmpty()->"Skaz не вернул доступные источники"
+            providers.isEmpty()->"Skaz не вернул доступные источники после проверки каталога"
             results.any{it.state=="auth"}->"Skaz: источник требует действующей авторизации или подписки"
             results.any{it.state=="unsupported"}->"Skaz вернул способ воспроизведения, который нативный клиент пока не поддерживает"
             results.all{it.state in setOf("network","http")}->"Skaz: источники недоступны по сети"
