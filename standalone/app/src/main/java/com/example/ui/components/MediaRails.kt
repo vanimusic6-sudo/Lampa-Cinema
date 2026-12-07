@@ -163,10 +163,14 @@ fun CinemaContentRail(
         }
 
         val state=androidx.compose.foundation.lazy.rememberLazyListState()
-        androidx.compose.runtime.LaunchedEffect(state,rail.items.size,onNearEnd){
-            if(onNearEnd!=null&&rail.items.size>=8){
-                androidx.compose.runtime.snapshotFlow { state.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1 }.collect { last ->
-                    if(last>=rail.items.lastIndex-3)onNearEnd()
+        val requestMore = androidx.compose.runtime.rememberUpdatedState(onNearEnd)
+        androidx.compose.runtime.LaunchedEffect(state, rail.id, rail.items.size) {
+            if (requestMore.value != null && rail.items.size >= 8) {
+                androidx.compose.runtime.snapshotFlow {
+                    val last = state.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
+                    state.isScrollInProgress && last >= rail.items.lastIndex - 3
+                }.collect { nearEnd ->
+                    if (nearEnd) requestMore.value?.invoke()
                 }
             }
         }
