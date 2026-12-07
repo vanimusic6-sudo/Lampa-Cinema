@@ -68,7 +68,8 @@ import com.example.ui.theme.SilkWhite
 fun GenreFilterStrip(
     selected: GenreFilter,
     onSelect: (GenreFilter) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    availableGenres: List<GenreFilter> = GenreFilter.entries
 ) {
     val tokens = LocalCinemaTokens.current
     LazyRow(
@@ -76,7 +77,7 @@ fun GenreFilterStrip(
         contentPadding = PaddingValues(horizontal = tokens.screenHorizontalPadding, vertical = 6.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        items(GenreFilter.entries, key = { it.name }) { genre ->
+        items(availableGenres, key = { it.name }) { genre ->
             val isSelected = genre == selected
             var focused by remember { mutableStateOf(false) }
             val bgColor by animateColorAsState(
@@ -441,7 +442,7 @@ private fun ContinueWatchingCard(
                 Box(
                     modifier = Modifier
                         .fillMaxHeight()
-                        .fillMaxWidth(fraction.coerceIn(0.05f, 1f))
+                        .fillMaxWidth(fraction.coerceIn(0f, 1f))
                         .background(MaterialTheme.colorScheme.primary)
                 )
             }
@@ -455,7 +456,7 @@ private fun ContinueWatchingCard(
         )
         if (progress != null) {
             Text(
-                text = "${CinemaPlaybackState.formatDurationMs(progress.positionMs)} / ${CinemaPlaybackState.formatDurationMs(progress.durationMs)}",
+                text = progress.engineLabel.ifBlank { if (progress.durationMs > 0) "${CinemaPlaybackState.formatDurationMs(progress.positionMs)} / ${CinemaPlaybackState.formatDurationMs(progress.durationMs)}" else "${(progress.fraction*100).toInt()}%" },
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
