@@ -31,16 +31,31 @@ internal class SkazOnlineClient(private val store:SkazDeviceStore){
         val u=base.resolve(value)?:return null
         return u.takeIf{it.isHttps&&it.host in hosts&&it.port==443&&it.username.isEmpty()&&it.password.isEmpty()&&it.fragment==null}
     }
-    private suspend fun request(url:HttpUrl,approval:SkazApproval):String=withContext(Dispatchers.IO){
+    private suspend fun request(url:HttpUrl,approval:SkazApproval):String {
         require(safe(url,url.toString())!=null)
         val u=url.newBuilder().setQueryParameter("account_email",approval.email).setQueryParameter("uid",approval.uid).build()
         val req=Request.Builder().url(u).header("Accept","application/json, text/html").header("Cache-Control","no-store")
         if(approval.key.isNotBlank())req.header("X-Kit-AesGcm",approval.key)
-        http.newCall(req.build()).execute().use{response->
-            if(!response.isSuccessful)throw Refusal(response.code)
-            val source=response.body?.source()?:throw IOException("Empty response")
-            if(source.request(2_000_001L))throw IOException("Response too large")
-            source.readUtf8()
+        return suspendCancellableCoroutine { continuation ->
+            val call = http.newCall(req.build())
+            continuation.invokeOnCancellation { call.cancel() }
+            call.enqueue(object : okhttp3.Callback {
+                override fun onFailure(call: okhttp3.Call, e: IOException) {
+                    continuation.resumeWith(Result.failure(IOException("Сетевая ошибка Skaz")))
+                }
+                override fun onResponse(call: okhttp3.Call, response: okhttp3.Response) {
+                    val result = try {
+                        response.use {
+                            if(!it.isSuccessful)throw Refusal(it.code)
+                            val source=it.body?.source()?:throw IOException("Empty response")
+                            if(source.request(2_000_001L))throw IOException("Response too large")
+                            Result.success(source.readUtf8())
+                        }
+                    } catch(e: IOException) { Result.failure(e) }
+                    catch(_: RuntimeException) { Result.failure(IOException("Некорректный ответ Skaz")) }
+                    continuation.resumeWith(result)
+                }
+            })
         }
     }
     private fun obj(raw:String):JSONObject?=runCatching{JSONObject(raw)}.getOrNull()
@@ -90,15 +105,40 @@ internal class SkazOnlineClient(private val store:SkazDeviceStore){
         if(info?.optBoolean("accsdb")==true||info?.optInt("accsdb")==1)return@coroutineScope Outcome(message="Skaz требует повторной авторизации или подписки")
         val order=if(item.mediaType==MediaType.MOVIE)listOf("alloha","hdrezka","mirkinoz","filmix") else listOf("alloha","hdrezka","vibix","filmix")
         val providers=rows(raw).mapNotNull{row->val f=family(row);val u=safe(base,row.optString("url"));if(f in order&&u!=null)f!! to u else null}.distinctBy{it.first}.sortedBy{order.indexOf(it.first)}.take(4)
-        val found=providers.map{(family,providerUrl)->async{
-            val result=try{request(providerUrl,approval)}catch(e:CancellationException){throw e}catch(e:Exception){return@async emptyList<StreamSource>()}
-            rows(result).filter{identity(it,item,episode)&&it.optString("method")=="play"}.mapIndexedNotNull{i,row->
+        data class ProviderResult(val streams: List<StreamSource>, val state: String)
+        val results=providers.map{(family,providerUrl)->async{
+            val rawResult=try{request(providerUrl,approval)}catch(e:CancellationException){throw e}
+            catch(e:Refusal){return@async ProviderResult(emptyList(),if(e.code in listOf(401,403))"auth" else "http")}
+            catch(_:Exception){return@async ProviderResult(emptyList(),"network")}
+            val response=obj(rawResult)
+            if(response?.optBoolean("accsdb")==true||response?.optInt("accsdb")==1)
+                return@async ProviderResult(emptyList(),"auth")
+            if(response?.optBoolean("rch")==true||response?.optInt("rch")==1)
+                return@async ProviderResult(emptyList(),"unsupported")
+            val entries=rows(rawResult)
+            val matched=entries.filter{identity(it,item,episode)&&it.optString("method")=="play"}
+            val streams=matched.mapIndexedNotNull{i,row->
                 val stream=row.optString("url")
                 val voice=row.optString("voice_name",row.optString("translate_voice",row.optString("text")))
                 if(row.optJSONObject("headers")?.length()?.let{it>0}==true||!CapsuleOnline.isHttpsStream(stream)||voice.isBlank())null
                 else StreamSource("$family-$i",family,voice,row.optString("quality"),stream,family,stream.contains(".m3u8",true))
             }
-        }}.awaitAll().flatten()
-        Outcome(found,if(found.isNotEmpty())"Найдены разрешённые потоки" else if(providers.isEmpty())"Skaz не вернул доступные источники" else "Каталог Skaz доступен; прямой подтверждённый поток не получен")
+            ProviderResult(streams,when{
+                streams.isNotEmpty()->"ok"
+                entries.any{it.optString("method") in setOf("call","link","folder")}->"unsupported"
+                matched.isNotEmpty()->"unsupported"
+                else->"empty"
+            })
+        }}.awaitAll()
+        val found=results.flatMap{it.streams}
+        val message=when{
+            found.isNotEmpty()->"Найдены разрешённые потоки"
+            providers.isEmpty()->"Skaz не вернул доступные источники"
+            results.any{it.state=="auth"}->"Skaz: источник требует действующей авторизации или подписки"
+            results.any{it.state=="unsupported"}->"Skaz вернул способ воспроизведения, который нативный клиент пока не поддерживает"
+            results.all{it.state in setOf("network","http")}->"Skaz: источники недоступны по сети"
+            else->"Skaz не вернул подтверждённый прямой поток для выбранного фильма или серии"
+        }
+        Outcome(found,message)
     }
 }
