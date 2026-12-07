@@ -24,7 +24,8 @@ jobs:
                   rows=read("https://tmdb.cub.red/top/hundred/"+kind+"?email=")["results"]
                   first=rows[0]
                   print(kind,"shape",{k:(type(first.get(k)).__name__,bool(first.get(k))) for k in ["name","original_name","title","original_title","release_date","first_air_date","seasons"]})
-                  if isinstance(first.get("seasons"),list): print("seasons element shape",type(first["seasons"][0]).__name__ if first["seasons"] else "empty")
+                  if isinstance(first.get("seasons"),dict):
+                      print("season map",[(str(k)[:20],type(v).__name__,list(v)[:12] if isinstance(v,dict) else len(v) if isinstance(v,list) else "scalar") for k,v in list(first["seasons"].items())[:4]])
                   id=int(first["id"])
                   for route in [f"3/{kind}/{id}?language=ru-RU&append_to_response=videos&email=",f"{kind}/{id}?email="]+([f"3/tv/{id}/season/1?language=ru-RU&email="] if kind=="tv" else []):
                       try:
