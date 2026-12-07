@@ -23,9 +23,8 @@ jobs:
           print("Bytes:",len(data),"SHA256:",hashlib.sha256(data).hexdigest())
           source=data.decode("utf-8",errors="replace")
           # No execution, no credentials, no shell interpolation of remote content.
-          matches=list(re.finditer(r't\.me/|telegram|qrcode|qr_code|device_code|deviceCode|pairing|activation|account_email|привяз|авторизац|auth(?:orize|entication)|aesgcmkey',source,re.I))
-          print("Pairing-related matches:",len(matches))
-          for m in matches[:80]:
-              snippet=source[max(0,m.start()-150):m.end()+180]
-              print(repr(snippet))
+          for key,limit in [('SkazUI.activate =',13000),('SkazUI.maybeActivate =',1800),('var Defined',2000),('SkazUI.loggedIn =',900)]:
+              pos=source.find(key)
+              print("SECTION",key,pos)
+              if pos>=0: print(source[pos:pos+limit].replace("\\x1b",""))
           PY
