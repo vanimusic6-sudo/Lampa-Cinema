@@ -95,3 +95,20 @@ internal fun geminiNavigate(tab:AppDestination,cmd:(String,String)->Unit){
         }
     )
 }
+
+@Composable internal fun GeminiServices(s:Screen,wide:Boolean,act:(String,Boolean)->Unit){
+    val services=remember(s.actions){s.actions.filter{a->
+        val key=(a.kind+" "+a.title).lowercase()
+        listOf("capsule","skaz","amedia","аккаунт","account").any{key.contains(it)}
+    }.distinctBy{it.id}}
+    com.example.ui.screens.ServicesScreen {
+        if(services.isEmpty())item(key="services-empty"){
+            androidx.compose.material3.Text("Настройки встроенных сервисов недоступны",color=androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        services.forEach{entry->
+            item(key="service_"+entry.id){
+                com.example.ui.screens.SettingsCard(entry.title){SettingsGroupTile(entry,wide,act)}
+            }
+        }
+    }
+}
