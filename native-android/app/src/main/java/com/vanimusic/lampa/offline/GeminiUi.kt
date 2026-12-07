@@ -28,18 +28,18 @@ internal fun Film.geminiItem(rank:Int?=null, media:String=""):MediaItem = MediaI
 }
 
 @Composable internal fun GeminiRail(rail:Rail,wide:Boolean,act:(String,Boolean)->Unit,cmd:(String,String)->Unit,onNearEnd:(()->Unit)?=null){
-    // Specialized original Lampa tiles (people, episodes, services) retain their
-    // own action semantics rather than being converted into movie cards.
-    if(rail.cards.isEmpty()||rail.cards.any{it.disabled||it.shape!="poster"}){
-        RailView(rail,wide,act);return
-    }
+    // Keep the same lazy-row identity while a page adds specialized tiles.
+    // Only individual unsupported items need their compatibility renderer.
+    val originals=remember(rail.cards){rail.cards.associateBy{it.id}}
     val items=remember(rail){rail.cards.map{it.geminiItem(media=rail.media)}}
     val progress=remember(rail){rail.cards.mapNotNull{f->resumeFraction(f.progress)?.let{
         f.id to PlaybackProgress(f.id,0,0,engineFraction=it,engineLabel=f.resumeLabel)
     }}.toMap()}
     val style=if(rail.media=="continue")RailStyle.CONTINUE_WATCHING else RailStyle.POSTER
     CinemaContentRail(ContentRail(rail.id,rail.title,style=style,items=items),progress,
-        onItemClick={act(it.id,false)},onPlayClick={cmd("card_play",it.id)},onNearEnd=onNearEnd)
+        onItemClick={act(it.id,false)},onPlayClick={cmd("card_play",it.id)},onNearEnd=onNearEnd,
+        isSpecial={item->originals[item.id]?.let{it.disabled||it.shape!="poster"}==true},
+        specialContent={item->originals[item.id]?.let{FilmTile(it,wide,act)}})
     if(rail.actions.isNotEmpty())ActionStrip(rail.actions,act,wide)
 }
 
