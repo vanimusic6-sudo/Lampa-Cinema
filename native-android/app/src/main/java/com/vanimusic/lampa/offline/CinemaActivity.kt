@@ -377,7 +377,7 @@ class CinemaActivity : MainActivity() {
     }
 
     private fun command(name: String, value: String = "") {
-        if (name !in setOf("home","menu","search","settings","collection","plugins","genre","card_bookmark","card_play","query","back","playpause","skipback","skipforward","seek","playeroptions","nextpage","inputSubmit","inputCancel","inputLinks","reload","refresh","menuclose","menu_settings","cancel_online","close_player","offline_previous","offline_next","offline_fit","offline_speed","offline_auto","player_episode","player_previous","player_next","player_speed","player_fit","player_volume","player_auto","player_retry","media_play","media_pause") || value.length > (if(name=="inputSubmit")4096 else 256)) return
+        if (name !in setOf("home","menu","search","settings","services","collection","plugins","genre","card_bookmark","card_play","query","back","playpause","skipback","skipforward","seek","playeroptions","nextpage","inputSubmit","inputCancel","inputLinks","reload","refresh","menuclose","menu_settings","cancel_online","close_player","offline_previous","offline_next","offline_fit","offline_speed","offline_auto","player_episode","player_previous","player_next","player_speed","player_fit","player_volume","player_auto","player_retry","media_play","media_pause") || value.length > (if(name=="inputSubmit")4096 else 256)) return
         if(name=="reload"){
             if(bridgeBlocked){recreate();return}
             if(trustedOrigin()){
