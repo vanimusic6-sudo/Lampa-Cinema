@@ -110,17 +110,24 @@ object LampaNetworkClient {
     }
 
     suspend fun benchmarkMirrors(): List<MirrorStatus> = coroutineScope {
-        val targets = listOf("https://tmdb.cub.red/?sort=now_playing&email=" to "Каталог CUB", "https://skaz.tv/onlines.js" to "Сервис Skaz")
-        targets.map { (host, label) ->
-            async(Dispatchers.IO) {
-                val startNs = System.nanoTime()
-                val ok = runCatching {
-                    val req = Request.Builder().url(host).get().build()
-                    client.newCall(req).execute().use { it.isSuccessful }
-                }.getOrDefault(false)
-                val latency = if (ok) ((System.nanoTime() - startNs) / 1_000_000L).coerceAtLeast(1L) else -1L
-                MirrorStatus(host = host, label = label, latencyMs = latency, isHealthy = ok)
-            }
-        }.awaitAll()
+        val catalogue = async(Dispatchers.Default) {
+            val result = CubPublicClient.catalogue("?sort=now_playing").getOrNull()
+            val hasCards = result?.let { response ->
+                runCatching { (org.json.JSONObject(response.body).optJSONArray("results")?.length() ?: 0) > 0 }.getOrDefault(false)
+            } ?: false
+            MirrorStatus(
+                host = result?.let { runCatching { java.net.URI(it.url).host }.getOrNull() }.orEmpty(),
+                label = "CUB · реальный каталог",
+                latencyMs = if (hasCards) result?.latencyMs ?: -1L else -1L,
+                isHealthy = hasCards
+            )
+        }
+        val skaz = async(Dispatchers.IO) {
+            // Public script reachability is not evidence of an authorized device or playable stream.
+            val result = fetchText("https://skaz.tv/onlines.js", timeoutMs=6500L).getOrNull()
+            MirrorStatus("https://skaz.tv", "Skaz · доступность сервера", result?.latencyMs ?: -1L, result != null)
+        }
+        listOf(catalogue.await(), skaz.await())
     }
+
 }
