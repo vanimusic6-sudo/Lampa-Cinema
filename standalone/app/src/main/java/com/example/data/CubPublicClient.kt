@@ -5,13 +5,16 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.selects.select
+import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 import java.io.IOException
 
 /** Public routes from the original Lampa manifest. No personal account credentials are forwarded. */
 internal object CubPublicClient {
-    private val mirrors = listOf("cub.best", "cub.black", "durex.monster", "cubnotrip.top", "cub.red")
+    private val mirrors = listOf("cub.red", "cub.best", "cub.black", "durex.monster", "cubnotrip.top")
     @Volatile private var active = mirrors.first()
+    private val slots = kotlinx.coroutines.sync.Semaphore(4)
 
     suspend fun catalogue(path: String, timeoutMs: Long = 6500L): Result<NetworkFetchResult> {
         val route = path.removePrefix("/")
@@ -30,7 +33,9 @@ internal object CubPublicClient {
 
     private suspend fun fetch(timeoutMs: Long, url: (String) -> String, valid: (JSONObject) -> Boolean): Result<NetworkFetchResult> = coroutineScope {
         suspend fun attempt(host: String): Pair<String, NetworkFetchResult>? {
-            val response = LampaNetworkClient.fetchText(url(host), timeoutMs=timeoutMs.coerceIn(2000L, 4000L)).getOrNull() ?: return null
+            val response = withTimeoutOrNull(timeoutMs.coerceIn(2000L, 8000L)) {
+                slots.withPermit { LampaNetworkClient.fetchText(url(host), timeoutMs=timeoutMs.coerceIn(2000L, 4000L)).getOrNull() }
+            } ?: return null
             currentCoroutineContext().ensureActive()
             return if (runCatching { valid(JSONObject(response.body)) }.getOrDefault(false)) host to response else null
         }
