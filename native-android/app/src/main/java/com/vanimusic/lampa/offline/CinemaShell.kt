@@ -133,7 +133,7 @@ import javax.net.ssl.HttpsURLConnection
         val layout=CinemaLayout.from(maxWidth.value,maxHeight.value,tv)
         val overlay=!layout.wide&&s.route in setOf("home","catalog")
         val backgroundFilm=remember(s.rows){s.rows.asSequence().flatMap{it.cards.asSequence()}.firstOrNull{it.backdrop.isNotBlank()||it.poster.isNotBlank()}}
-        if(s.ui.background&&!s.ui.black&&!s.ui.light&&s.route in setOf("home","catalog","search")){
+        if(s.ui.background&&!s.ui.black&&!s.ui.light&&s.route=="catalog"){
             val url=backgroundFilm?.let{if(s.ui.backgroundType=="poster")it.poster.ifBlank{it.backdrop} else it.backdrop.ifBlank{it.poster}}.orEmpty()
             if(url.isNotBlank()){
                 Art(url,Modifier.matchParentSize().then(if(s.ui.backgroundType=="poster")Modifier else Modifier.blur(if(s.ui.backgroundType=="complex")32.dp else 18.dp)))
@@ -146,7 +146,7 @@ import javax.net.ssl.HttpsURLConnection
             }
             Box(Modifier.weight(1f).fillMaxHeight()){
                 Column(Modifier.fillMaxSize()){
-                    if(s.route !in setOf("detail","pending","online"))Header(s,layout.wide,cmd,act)
+                    if(s.route !in setOf("detail","pending","online","search"))Header(s,layout.wide,cmd,act)
                     Box(Modifier.weight(1f).fillMaxWidth()){
                         CinemaPageContent(s,layout,interactive,act,cmd,overlay)
                     }
