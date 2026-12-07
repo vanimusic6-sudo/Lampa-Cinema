@@ -147,10 +147,11 @@ class CatalogRepository(context: Context?=null) {
     fun buildRails(
         catalog: List<MediaItem>,
         filter: GenreFilter,
-        history: List<PlaybackProgress>
+        history: List<PlaybackProgress>,
+        libraryItems: List<MediaItem> = emptyList()
     ): List<ContentRail> {
         val filtered = filterCatalog(catalog, filter)
-        val catalogById = catalog.associateBy { it.id }
+        val catalogById = (libraryItems + catalog).associateBy { it.id }
 
         val continueItems = history.filter { it.positionMs > 0L && it.fraction < .95f }.mapNotNull { prog ->
             catalogById[prog.mediaId]
