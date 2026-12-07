@@ -165,7 +165,8 @@ import javax.net.ssl.HttpsURLConnection
 @Composable private fun CinemaPageContent(s:Screen,layout:CinemaLayout,interactive:Boolean,act:(String,Boolean)->Unit,cmd:(String,String)->Unit,overlay:Boolean){
     val wide=layout.wide
     when(s.route){
-        "settings","menu","choice"->OptionsPage(s,wide,act,cmd)
+        "settings"->if(s.destination=="services"&&s.settingsRoot)GeminiServices(s,wide,act) else OptionsPage(s,wide,act,cmd)
+        "menu","choice"->OptionsPage(s,wide,act,cmd)
         "extensions"->ExtensionsPage(s,wide,act)
         "online"->CapsuleOnlinePage(s,wide,act){cmd("back","")}
         "dialog"->DialogPage(s,wide,act)
