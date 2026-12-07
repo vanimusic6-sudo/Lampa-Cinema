@@ -118,6 +118,32 @@ class ExampleRobolectricTest {
   }
 
   @Test
+  fun `native trailers use advertised media not provider pages or local network`() {
+    val metadata = org.json.JSONObject("""{"videos":[{"url":"https://ok.ru/video/123","name":"ultra"},{"url":"https://cdn.mycdn.me/video.mp4","name":"hd"},{"url":"https://cdn.mycdn.me/1080.mp4","name":"full"},{"url":"https://cdn.mycdn.me/2160.mp4","name":"ultra"},{"url":"https://127.0.0.1/video.mp4","name":"full"}]}""")
+    val stream = requireNotNull(com.example.data.NativeTrailerResolver.parseOkMetadata(metadata))
+    assertEquals("https://cdn.mycdn.me/1080.mp4",stream.url)
+    assertEquals(1080,stream.height)
+    assertTrue(!com.example.data.NativeTrailerResolver.validMedia("https://mycdn.me.evil.example/video.mp4","OK.ru"))
+    assertTrue(!com.example.data.NativeTrailerResolver.validMedia("https://ok.ru/video/123","OK.ru"))
+    metadata.put("blocked",true)
+    assertTrue(com.example.data.NativeTrailerResolver.parseOkMetadata(metadata) == null)
+  }
+
+  @Test
+  fun `playback contract separates trailers and local files from film history`() {
+    val request = com.example.model.PlaybackRequest("trailer_1","Trailer","Film",
+      "https://cdn.mycdn.me/movie.mp4","OK.ru","1080p",com.example.model.PlaybackOrigin.TRAILER)
+    assertTrue(request.isValid())
+    assertTrue(!request.persistProgress)
+    assertTrue(!request.copy(url="https://www.youtube.com/watch?v=abcdefghijk").isValid())
+    assertTrue(!request.copy(url="https://ok.ru/video/123").isValid())
+    assertTrue(!request.copy(url="http://localhost/video.mp4").isValid())
+    assertTrue(request.copy(origin=com.example.model.PlaybackOrigin.FILM).persistProgress)
+    assertTrue(request.copy(origin=com.example.model.PlaybackOrigin.LOCAL_FILE,url="content://documents/video/1").isValid())
+    assertTrue(!request.copy(origin=com.example.model.PlaybackOrigin.LOCAL_FILE,url="https://cdn.mycdn.me/movie.mp4").isValid())
+  }
+
+  @Test
   fun `read string from context`() {
     val context = ApplicationProvider.getApplicationContext<Context>()
     val appName = context.getString(R.string.app_name)
