@@ -145,7 +145,6 @@ fun CinemaContentRail(
     val rowState=androidx.compose.foundation.lazy.rememberLazyListState()
     val currentEnd by androidx.compose.runtime.rememberUpdatedState(onNearEnd)
     androidx.compose.runtime.LaunchedEffect(rowState,rail.id,rail.items.size){
-        if(currentEnd==null)return@LaunchedEffect
         androidx.compose.runtime.snapshotFlow {
             val layout=rowState.layoutInfo
             val last=layout.visibleItemsInfo.lastOrNull()?.index?:-1
