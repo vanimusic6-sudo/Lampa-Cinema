@@ -142,15 +142,15 @@ fun CinemaSideNavRail(
     modifier: Modifier = Modifier
 ) {
     val tokens = LocalCinemaTokens.current
-    var railFocused by remember { mutableStateOf(false) }
+    // Keep the catalogue viewport invariant when a D-pad or touch changes focus.
+    val railFocused = false
 
     Surface(
         color = ObsidianVoid.copy(alpha = 0.92f),
         border = BorderStroke(1.dp, tokens.glassBorder),
         modifier = modifier
             .fillMaxHeight()
-            .width(if (railFocused) 208.dp else 84.dp)
-            .onFocusChanged { railFocused = it.hasFocus }
+            .width(84.dp)
     ) {
         Column(
             modifier = Modifier
@@ -223,7 +223,6 @@ fun CinemaSideNavRail(
                             scaleY = scale
                         }
                         .onFocusChanged { itemFocused = it.isFocused }
-                        .focusable()
                         .clickable { onSelectTab(tab.destination) }
                         .testTag("rail_tab_${tab.destination.route}")
                 ) {
