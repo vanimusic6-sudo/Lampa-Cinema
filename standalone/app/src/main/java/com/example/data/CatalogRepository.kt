@@ -23,32 +23,8 @@ import org.json.JSONObject
 class CatalogRepository(context: Context?=null) {
     private val cache=context?.applicationContext?.getSharedPreferences("cinema_catalog_v2",Context.MODE_PRIVATE)
     private var cachedLiveItems:List<MediaItem> = emptyList()
-    // Public catalogue mirrors from the original Lampa manifest; no account credentials are sent.
-    private val cubMirrors = listOf("cub.best", "cub.black", "durex.monster", "cubnotrip.top", "cub.red")
-    @Volatile private var activeCub = cubMirrors.first()
-    private suspend fun fetchCub(path: String, timeoutMs: Long = 6500L): Result<NetworkFetchResult> {
-        val route = path.removePrefix("/")
-        val query = route + (if ('?' in route) "&" else "?") + "email="
-        val hosts = (listOf(activeCub) + cubMirrors).distinct()
-        var failure: Throwable = java.io.IOException("Каталог CUB недоступен")
-        val deadline = android.os.SystemClock.elapsedRealtime() + timeoutMs.coerceIn(4000L, 12000L)
-        for (host in hosts) {
-            currentCoroutineContext().ensureActive()
-            val remaining = deadline - android.os.SystemClock.elapsedRealtime()
-            if (remaining < 1000L) break
-            val result = LampaNetworkClient.fetchText("https://tmdb.$host/$query", timeoutMs=remaining.coerceAtMost(2500L))
-            val response = result.getOrNull()
-            if (response != null && runCatching {
-                val json = JSONObject(response.body)
-                json.optJSONArray("results") != null && json.optBoolean("success", true)
-            }.getOrDefault(false)) {
-                activeCub = host
-                return result
-            }
-            failure = result.exceptionOrNull() ?: java.io.IOException("Некорректный ответ CUB")
-        }
-        return Result.failure(failure)
-    }
+    private suspend fun fetchCub(path: String, timeoutMs: Long = 6500L): Result<NetworkFetchResult> =
+        CubPublicClient.catalogue(path, timeoutMs)
     private val direct="https://api.themoviedb.org"
     private fun encode(value:String)=java.net.URLEncoder.encode(value,"UTF-8")
     private data class Feed(val path:String,val type:String?=null)
