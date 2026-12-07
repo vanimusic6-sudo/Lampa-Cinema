@@ -53,6 +53,16 @@ class CinemaPlayerController(
     private var pendingSeekMs: Long = 0L
     private var playWhenReady = false
     private var prepared = false
+    private val preparationTimeout = Runnable {
+        if (!prepared && currentStreamUrl.isNotBlank() && videoView != null) {
+            failPlayback("Не удалось подготовить видео. Проверьте сеть или выберите другой источник.")
+        }
+    }
+    private val bufferingTimeout = Runnable {
+        if (prepared && playWhenReady && _uiState.value.status is PlaybackStatus.Buffering) {
+            failPlayback("Поток перестал поступать. Повторите воспроизведение.")
+        }
+    }
 
     private val mediaSession = MediaSession(appContext, "LampaCinemaSession").apply {
         setCallback(object : MediaSession.Callback() {
@@ -131,6 +141,7 @@ class CinemaPlayerController(
         persistProgress: Boolean = true
     ) {
         persistCurrentProgress()
+        clearPlaybackTimeouts()
         persistProgressForSession = persistProgress
         lastProgressWriteMs = 0L
         stopTicker()
@@ -171,6 +182,7 @@ class CinemaPlayerController(
         runCatching { oldView?.stopPlayback() }
         view.setOnPreparedListener { mp ->
             if (videoView !== view || currentStreamUrl.isBlank()) return@setOnPreparedListener
+            mainHandler.removeCallbacks(preparationTimeout)
             prepared = true
             mediaPlayer = mp
             val dur = runCatching { mp.duration.toLong() }.getOrDefault(0L).coerceAtLeast(0L)
@@ -184,8 +196,13 @@ class CinemaPlayerController(
 
             if (playWhenReady && requestFocus()) {
                 registerNoisyReceiver()
-                view.start()
-                applySpeedToMediaPlayer(_uiState.value.playbackSpeed)
+                try {
+                    view.start()
+                    applySpeedToMediaPlayer(_uiState.value.playbackSpeed)
+                } catch (_: Exception) {
+                    failPlayback("Не удалось запустить видео")
+                    return@setOnPreparedListener
+                }
                 _uiState.update {
                     it.copy(
                         durationMs = dur,
@@ -204,6 +221,7 @@ class CinemaPlayerController(
         view.setOnCompletionListener {
             if (videoView !== view) return@setOnCompletionListener
             playWhenReady = false
+            clearPlaybackTimeouts()
             stopTicker()
             val dur = _uiState.value.durationMs
             _uiState.update { it.copy(status = PlaybackStatus.Completed, positionMs = dur) }
@@ -218,10 +236,13 @@ class CinemaPlayerController(
             when (what) {
                 MediaPlayer.MEDIA_INFO_BUFFERING_START -> {
                     _uiState.update { it.copy(status = PlaybackStatus.Buffering) }
+                    mainHandler.removeCallbacks(bufferingTimeout)
+                    mainHandler.postDelayed(bufferingTimeout, 30_000L)
                     startTicker()
                     true
                 }
                 MediaPlayer.MEDIA_INFO_BUFFERING_END -> {
+                    mainHandler.removeCallbacks(bufferingTimeout)
                     _uiState.update { it.copy(status = PlaybackStatus.Playing) }
                     startTicker()
                     true
@@ -232,21 +253,7 @@ class CinemaPlayerController(
 
         view.setOnErrorListener { _, what, extra ->
             if (videoView !== view) return@setOnErrorListener true
-            playWhenReady = false
-            prepared = false
-            mediaPlayer = null
-            stopTicker()
-            abandonFocus()
-            unregisterNoisyReceiver()
-            _uiState.update {
-                it.copy(
-                    status = PlaybackStatus.Error(
-                        message = "Ошибка потока ($what/$extra). Попробуйте другой источник или проверьте сеть.",
-                        isRecoverable = true
-                    ),
-                    controlsVisible = true
-                )
-            }
+            failPlayback("Ошибка потока ($what/$extra). Попробуйте другой источник или проверьте сеть.", stopSurface = false)
             true
         }
 
@@ -257,20 +264,36 @@ class CinemaPlayerController(
 
     private fun loadUriIntoVideoView(url: String) {
         val vv = videoView ?: return
+        clearPlaybackTimeouts()
         prepared = false
         mediaPlayer = null
         runCatching {
             vv.stopPlayback()
             vv.setVideoURI(Uri.parse(url))
             vv.requestFocus()
-        }.onFailure { err ->
-            playWhenReady = false
-            abandonFocus()
-            unregisterNoisyReceiver()
-            _uiState.update {
-                it.copy(status = PlaybackStatus.Error(err.message ?: "Не удалось открыть поток"))
-            }
+            mainHandler.postDelayed(preparationTimeout, 25_000L)
+        }.onFailure {
+            failPlayback("Не удалось открыть поток")
         }
+    }
+
+    private fun clearPlaybackTimeouts() {
+        mainHandler.removeCallbacks(preparationTimeout)
+        mainHandler.removeCallbacks(bufferingTimeout)
+    }
+
+    private fun failPlayback(message: String, stopSurface: Boolean = true) {
+        clearPlaybackTimeouts()
+        persistCurrentProgress()
+        playWhenReady = false
+        prepared = false
+        mediaPlayer = null
+        stopTicker()
+        if (stopSurface) runCatching { videoView?.stopPlayback() }
+        abandonFocus()
+        unregisterNoisyReceiver()
+        _uiState.update { it.copy(status = PlaybackStatus.Error(message, isRecoverable = true), controlsVisible = true) }
+        updateMediaSessionState(PlaybackState.STATE_ERROR, _uiState.value.positionMs)
     }
 
     fun togglePlayPause() {
@@ -279,6 +302,7 @@ class CinemaPlayerController(
 
     fun pause() {
         playWhenReady = false
+        mainHandler.removeCallbacks(bufferingTimeout)
         if (currentStreamUrl.isBlank() || _uiState.value.status is PlaybackStatus.Error || _uiState.value.status is PlaybackStatus.Completed) return
         val vv = videoView
         runCatching {
@@ -392,6 +416,7 @@ class CinemaPlayerController(
     }
 
     fun stopAndReleaseSurface() {
+        clearPlaybackTimeouts()
         stopTicker()
         persistCurrentProgress()
         playWhenReady = false
