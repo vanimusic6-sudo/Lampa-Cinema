@@ -480,7 +480,7 @@ class CinemaViewModel(application: Application) : AndroidViewModel(application) 
                 } ?: episodes.firstOrNull()
                 if (selected == null) {
                     if (_dispatchState.value.selectedMediaId != item.id) openDetail(item.id)
-                    _statusMessage.value = "Не удалось загрузить серии. Проверьте доступ к TMDB в настройках."
+                    _statusMessage.value = "CUB не вернул номера серий. Обновите карточку или выберите другой сезон."
                     return@launch
                 }
                 val enriched = current.copy(seasons = current.seasons.map {
