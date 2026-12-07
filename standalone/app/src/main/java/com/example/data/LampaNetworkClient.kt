@@ -37,7 +37,8 @@ object LampaNetworkClient {
         url: String,
         timeoutMs: Long = 8000L,
         allowLanHttp: Boolean = false,
-        tmdbBearer: String? = null
+        tmdbBearer: String? = null,
+        publicOkLocation: String? = null
     ): Result<NetworkFetchResult> {
         if (!CinemaHostPolicy.isValidPluginOrStreamUrl(url, allowLanHttp = allowLanHttp)) {
             return Result.failure(SecurityException("Заблокирован небезопасный URL"))
@@ -53,6 +54,13 @@ object LampaNetworkClient {
                 .header("User-Agent", "LampaCinema/2.0 (Android; TV-Mobile)")
                 .header("Accept", "application/json, text/javascript, application/javascript, */*;q=0.8")
                 .apply {
+                    if (publicOkLocation != null) {
+                        val target = java.net.URI(url)
+                        require(tmdbBearer == null && target.scheme == "https" &&
+                            target.host in setOf("ok.ru", "www.ok.ru") &&
+                            target.port in setOf(-1,443) && publicOkLocation.length <= 2048)
+                        post(okhttp3.FormBody.Builder().add("st.location", publicOkLocation).build())
+                    }
                     if (tmdbBearer != null) {
                         val target = java.net.URI(url)
                         require(target.scheme == "https" && target.host == "api.themoviedb.org" && target.port in setOf(-1,443))
