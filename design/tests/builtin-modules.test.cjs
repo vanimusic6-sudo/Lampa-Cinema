@@ -46,11 +46,11 @@ test('builtins ignore user/cloud/cache plugins and initialize once',async()=>{
     let ready=0;
     const p=r.api.load(()=>ready++);
     const q=r.api.load(()=>ready++);
-    assert.deepEqual(r.scripts.map(s=>s.src),['./capsule/trailer.js','./capsule/artwork.js','./capsule/wiki.js']);
+    assert.deepEqual(r.scripts.map(s=>s.src),['./capsule/trailer.js','./capsule/artwork.js','./capsule/wiki.js','./capsule/online.js']);
     r.scripts.forEach(s=>s.onload());
     await Promise.all([p,q]);
     assert.equal(ready,2);
-    assert.equal(r.api.loaded().length,3);
+    assert.equal(r.api.loaded().length,4);
     assert.equal(r.timers.size,0);
 });
 test('failed local asset settles without retrying from network',async()=>{
@@ -61,14 +61,14 @@ test('failed local asset settles without retrying from network',async()=>{
     for(const fn of [...r.timers.values()])fn();
     await p;
     assert.equal(r.api.loaded().length,1);
-    assert.equal(r.api.errors().length,2);
-    assert.equal(r.scripts.length,3);
-    assert.ok(r.scripts[1].removed&&r.scripts[2].removed);
+    assert.equal(r.api.errors().length,3);
+    assert.equal(r.scripts.length,4);
+    assert.ok(r.scripts[1].removed&&r.scripts[2].removed&&r.scripts[3].removed);
     await r.api.load(()=>{});
-    assert.equal(r.scripts.length,3);
+    assert.equal(r.scripts.length,4);
 });
 test('all fixed local modules exist and do not use dynamic script execution',()=>{
-    for(const name of ['trailer','artwork','wiki']){
+    for(const name of ['trailer','artwork','wiki','online']){
         const code=fs.readFileSync('index/android-offline/capsule/'+name+'.js','utf8');
         assert.doesNotThrow(()=>new vm.Script(code));
         assert.doesNotMatch(code,/\b(?:eval|new Function)\s*\(|createElement\s*\(\s*['"]script['"]|\.putScript\s*\(|\.getScript\s*\(/);
