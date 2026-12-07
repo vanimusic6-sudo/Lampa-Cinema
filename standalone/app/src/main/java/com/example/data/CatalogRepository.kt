@@ -146,7 +146,8 @@ class CatalogRepository(context: Context?=null) {
                 Episode("${item.id}_${number}_$episodeNumber", number, episodeNumber, ep.optString("name").ifBlank { "Серия $episodeNumber" }, ep.optString("overview"), ep.optInt("runtime", 0).coerceAtLeast(0), metadataArt(ep.optString("still_path"), imageMirror), "")
             }.distinctBy { it.id }.sortedBy { it.episodeNumber }
         }
-        return item.seasons.firstOrNull { it.seasonNumber == number }?.episodes.orEmpty()
+        val season = item.seasons.firstOrNull { it.seasonNumber == number } ?: return emptyList()
+        return season.episodes.ifEmpty { numberedEpisodes(item.id, number, season.episodeCount) }
     }
 
     suspend fun related(item:MediaItem,imageMirror:String,key:String):List<MediaItem> = coroutineScope{
@@ -372,14 +373,14 @@ class CatalogRepository(context: Context?=null) {
                         is JSONObject -> value.optInt("episode_count", 0)
                         else -> null
                     } ?: 0
-                    Season(number,"Сезон $number", numberedEpisodes(mediaId, number, count))
+                    Season(number,"Сезон $number", emptyList(), count.takeIf { it in 1..500 } ?: 0)
                 }.toList()
         }
         val a=obj.optJSONArray("seasons")?:return emptyList()
         return (0 until minOf(a.length(),60)).mapNotNull{index->
             val row=a.optJSONObject(index)
             val n=row?.optInt("season_number",-1)?:a.optInt(index,-1)
-            if(n !in 0..500)null else Season(n,row?.clean("name")?.ifBlank{"Сезон $n"}?:"Сезон $n",numberedEpisodes(mediaId,n,row?.optInt("episode_count",0) ?: 0))
+            if(n !in 0..500)null else Season(n,row?.clean("name")?.ifBlank{"Сезон $n"}?:"Сезон $n",emptyList(),row?.optInt("episode_count",0)?.takeIf { it in 1..500 } ?: 0)
         }.distinctBy{it.seasonNumber}.sortedBy{it.seasonNumber}
     }
 
