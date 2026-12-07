@@ -119,7 +119,7 @@ import javax.net.ssl.HttpsURLConnection
     val home=s.route=="home"
     val collection=s.destination=="collection"
     val prefs=LocalUiPrefs.current
-    val heroes=remember(s.rows,home){if(home)homeHeroFilms(s.rows) else emptyList()}
+    val heroes=remember(s.rows,home){if(home)homeHeroFilms(s.rows).filter{it.canBookmark} else emptyList()}
     val headerItems=homeHeaderCount(home,!home&&s.actions.isNotEmpty()&&s.rows.isNotEmpty())
     // Keep four rows beyond the visible rows. Quantize demand to pairs of rows
     // so a moving viewport does not issue a command for every pixel or frame.
@@ -265,7 +265,7 @@ import javax.net.ssl.HttpsURLConnection
 
 @Composable private fun HeroPlaceholder(wide:Boolean){
     BoxWithConstraints(Modifier.fillMaxWidth()){
-        val height=if(wide)(maxWidth*.48f).coerceIn(300.dp,440.dp) else (maxWidth*1.25f).coerceIn(360.dp,490.dp)
+        val height=if(com.example.ui.theme.LocalCinemaTokens.current.isTvLayout)440.dp else 490.dp
         Box(Modifier.fillMaxWidth().height(height).background(Brush.verticalGradient(listOf(Panel,Ink))),contentAlignment=Alignment.BottomStart){
             Column(Modifier.fillMaxWidth().padding(horizontal=if(wide)40.dp else 18.dp,vertical=24.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
                 Box(Modifier.width(64.dp).height(24.dp).background(Raised,RoundedCornerShape(8.dp)))
