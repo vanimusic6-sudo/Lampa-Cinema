@@ -149,13 +149,13 @@ import javax.net.ssl.HttpsURLConnection
         if(home)item(key="home-header"){
             Column(verticalArrangement=Arrangement.spacedBy(18.dp)){
                 if(!prefs.light){
-                    if(heroes.isNotEmpty())HeroDeck(heroes,wide,act,navigate)
+                    if(heroes.isNotEmpty())GeminiHero(heroes,act,navigate)
                     else if(!s.offline&&(s.loading||s.canLoadMore||!s.ready))HeroPlaceholder(wide)
                 }
-                HomeGenreStrip(wide,navigate)
+                GeminiGenreStrip(navigate)
             }
         }
-        items(s.rows,key={it.id}){rail->RailView(rail,wide,act)}
+        items(s.rows,key={it.id}){rail->GeminiRail(rail,wide,act,navigate)}
         if((s.loading||s.pageError)&&s.rows.isNotEmpty())item(key="more-content"){PageStatus(s,nextPage)}
         if(s.rows.isEmpty()&&s.loading&&(!home||prefs.light))item(key="initial-load"){
             LoadingSkeleton(wide)
