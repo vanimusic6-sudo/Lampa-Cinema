@@ -2,6 +2,15 @@
 package com.vanimusic.lampa.offline
 
 import android.app.Activity
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.util.LruCache
+import java.net.URL
+import javax.net.ssl.HttpsURLConnection
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import android.app.UiModeManager
 import android.content.res.Configuration
 import android.os.Handler
@@ -11,6 +20,13 @@ import android.view.View
 import android.webkit.WebView
 import android.widget.FrameLayout
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -35,8 +51,8 @@ import java.util.Locale
 
 /** A presentation-only overlay; all actions are delegated to the existing UI controller. */
 class CleanMenus(private val activity: Activity, root: FrameLayout, private val browser: WebView) {
-    private data class Entry(val title:String, val detail:String, val value:String, val style:String, val checked:Boolean, val section:Boolean)
-    private data class Model(val version:Long, val kind:String, val title:String, val rows:List<Entry>)
+    private data class Entry(val title:String, val detail:String, val value:String, val style:String, val checked:Boolean, val section:Boolean,val image:String)
+    private data class Model(val version:Long, val kind:String, val title:String, val rows:List<Entry>,val screen:Long)
     private val handler=Handler(Looper.getMainLooper())
     private val isTv=activity.getSystemService(UiModeManager::class.java)?.currentModeType == Configuration.UI_MODE_TYPE_TELEVISION
     private val script=activity.assets.open("clean-ui.js").bufferedReader().use { it.readText() }
@@ -53,7 +69,7 @@ class CleanMenus(private val activity: Activity, root: FrameLayout, private val 
     private var ready=false
     private var destroyed=false
     private var epoch=0
-    private var bypassVersion:Long?=null
+    private var bypassScreen:Long?=null
     private var pending=false
     private val originalAccessibility=browser.importantForAccessibility
     private val russian=Locale.getDefault().language=="ru"
@@ -68,9 +84,9 @@ class CleanMenus(private val activity: Activity, root: FrameLayout, private val 
                 reading=false
                 val envelope=decode(raw)
                 val next=parse(envelope?.optJSONObject("menu"))
-                if(next==null){bypassVersion=null;clear()}
-                else if(bypassVersion==next.version)clear()
-                else { bypassVersion=null; model.value=next; show() }
+                if(next==null){bypassScreen=null;clear()}
+                else if(bypassScreen==next.screen)clear()
+                else { bypassScreen=null; model.value=next; show() }
                 updateNav(if(next==null) parseNav(envelope?.optJSONObject("nav")) else null)
                 handler.postDelayed(this, if(next==null) 350L else 180L)
             }
@@ -79,7 +95,7 @@ class CleanMenus(private val activity: Activity, root: FrameLayout, private val 
     init {
         view.visibility=View.GONE
         view.setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnDetachedFromWindow)
-        view.setContent { model.value?.let { Screen(it) } }
+        view.setContent { model.value?.let { if(it.kind=="browse"||it.kind=="detail") Content(it) else Screen(it) } }
         navView.visibility=View.GONE
         navView.setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnDetachedFromWindow)
         navView.setContent { navModel.value?.let { Navigation(it) } }
@@ -102,7 +118,7 @@ class CleanMenus(private val activity: Activity, root: FrameLayout, private val 
     }
     fun start(){running=true;if(ready)schedule() else if(isLocal() && browser.progress==100)pageReady()}
     fun stop(){running=false;epoch++;handler.removeCallbacks(poll);pending=false;reading=false;clear();updateNav(null)}
-    fun reset(){epoch++;ready=false;pending=false;reading=false;bypassVersion=null;handler.removeCallbacks(poll);clear();updateNav(null)}
+    fun reset(){epoch++;ready=false;pending=false;reading=false;bypassScreen=null;handler.removeCallbacks(poll);clear();updateNav(null)}
     fun destroy(){stop();destroyed=true;view.disposeComposition();navView.disposeComposition();(view.parent as? FrameLayout)?.removeView(view);(navView.parent as? FrameLayout)?.removeView(navView)}
     private fun schedule(){handler.removeCallbacks(poll);if(running&&ready&&!destroyed)handler.post(poll)}
     private fun show(){
@@ -124,7 +140,7 @@ class CleanMenus(private val activity: Activity, root: FrameLayout, private val 
         if(o==null)null else {
             val a=o.getJSONArray("rows")
             if(a.length() !in 1..160)null else Model(o.getLong("version"),o.getString("kind"),o.getString("title"),
-                List(a.length()){i->val x=a.getJSONObject(i);Entry(x.optString("title"),x.optString("detail"),x.optString("value"),x.optString("style"),x.optBoolean("checked"),x.optBoolean("section"))})
+                List(a.length()){i->val x=a.getJSONObject(i);Entry(x.optString("title"),x.optString("detail"),x.optString("value"),x.optString("style"),x.optBoolean("checked"),x.optBoolean("section"),x.optString("image"))},o.optLong("screen"))
         }
     }catch(_:Exception){null}
     private fun parseNav(o:JSONObject?):Nav? = try {
@@ -175,11 +191,131 @@ class CleanMenus(private val activity: Activity, root: FrameLayout, private val 
     }
     private fun act(m:Model,index:Int,operation:String){
         if(pending||!running||!ready||!isLocal()||model.value?.version!=m.version)return
-        if(operation!="enter"&&operation!="back")return
+        if(operation !in setOf("enter","back","menu","search","long"))return
         pending=true
         val generation=epoch
         browser.evaluateJavascript("window.__lampaCleanUI && window.__lampaCleanUI.action(${m.version},$index,'$operation')") {
             if(generation==epoch&&!destroyed){pending=false;schedule()}
+        }
+    }
+    private val artworkCache=object:LruCache<String,Bitmap>(12*1024*1024){
+        override fun sizeOf(key:String,value:Bitmap):Int=value.allocationByteCount
+    }
+    private val artworkSlots=Semaphore(3)
+    private suspend fun loadArtwork(raw:String):Bitmap? {
+        if(raw.isBlank()||raw.length>256)return null
+        artworkCache.get(raw)?.let{return it}
+        return withContext(Dispatchers.IO){
+            artworkSlots.withPermit {
+                artworkCache.get(raw)?.let{return@withPermit it}
+                val url=try{URL(raw)}catch(_:Exception){return@withPermit null}
+                if(url.protocol!="https"||url.host!="image.tmdb.org"||url.port!=-1||url.userInfo!=null||
+                    url.query!=null||url.ref!=null||!Regex("/t/p/(w[0-9]{2,4}|original)/[A-Za-z0-9_-]+\\.(jpg|jpeg|png|webp)",RegexOption.IGNORE_CASE).matches(url.path))return@withPermit null
+                val connection=try{url.openConnection() as HttpsURLConnection}catch(_:Exception){return@withPermit null}
+                try{
+                    connection.instanceFollowRedirects=false
+                    connection.connectTimeout=3500;connection.readTimeout=4000
+                    connection.useCaches=true
+                    connection.setRequestProperty("Accept","image/*")
+                    if(connection.responseCode!=200||connection.contentType?.startsWith("image/")!=true)return@withPermit null
+                    val max=2*1024*1024
+                    if(connection.contentLength>max)return@withPermit null
+                    val bytes=connection.inputStream.use{stream->
+                        val out=java.io.ByteArrayOutputStream()
+                        val buffer=ByteArray(8192)
+                        while(true){val count=stream.read(buffer);if(count<0)break;if(out.size()+count>max)return@withPermit null;out.write(buffer,0,count)}
+                        out.toByteArray()
+                    }
+                    val bounds=BitmapFactory.Options().apply{inJustDecodeBounds=true}
+                    BitmapFactory.decodeByteArray(bytes,0,bytes.size,bounds)
+                    if(bounds.outWidth !in 1..8192||bounds.outHeight !in 1..8192)return@withPermit null
+                    var sample=1
+                    while(maxOf(bounds.outWidth,bounds.outHeight)/sample>720)sample*=2
+                    BitmapFactory.decodeByteArray(bytes,0,bytes.size,BitmapFactory.Options().apply{inSampleSize=sample})?.also{artworkCache.put(raw,it)}
+                }catch(_:java.io.IOException){null}catch(_:IllegalArgumentException){null}finally{connection.disconnect()}
+            }
+        }
+    }
+    @Composable private fun Poster(entry:Entry,modifier:Modifier){
+        val bitmap by produceState<Bitmap?>(initialValue=null,entry.image){value=null;value=loadArtwork(entry.image)}
+        Box(modifier.clip(RoundedCornerShape(10.dp)).background(Color(0xff242729)),contentAlignment=Alignment.Center){
+            bitmap?.let{Image(it.asImageBitmap(),contentDescription=null,modifier=Modifier.fillMaxSize(),contentScale=ContentScale.Crop)}
+                ?:Text(entry.title.take(1).uppercase(),color=Color(0xff8d9696),fontSize=28.sp,fontWeight=FontWeight.Light)
+        }
+    }
+    private fun rails(rows:List<Entry>):List<Pair<Int,List<Int>>> {
+        val result=mutableListOf<Pair<Int,List<Int>>>()
+        var head=-1;var children=mutableListOf<Int>()
+        rows.forEachIndexed{i,e->
+            if(e.section){if(head>=0&&children.isNotEmpty())result.add(head to children.toList());head=i;children=mutableListOf()}
+            else if(e.style=="poster")children.add(i)
+        }
+        if(head>=0&&children.isNotEmpty())result.add(head to children.toList())
+        return result
+    }
+    @Composable private fun Content(m:Model){
+        val bg=Color(0xff101214);val ink=Color(0xfff4f5f5);val muted=Color(0xffa5adb0);val accent=Color(0xffb0dacb)
+        MaterialTheme(colorScheme=darkColorScheme(background=bg,surface=Color(0xff1c2022),onSurface=ink,onBackground=ink,primary=accent)){
+            Column(Modifier.fillMaxSize().background(bg)){
+                Row(Modifier.fillMaxWidth().heightIn(min=58.dp).padding(horizontal=14.dp),verticalAlignment=Alignment.CenterVertically){
+                    TextButton(onClick={act(m,-1,if(m.kind=="browse")"menu" else "back")}){Text(if(m.kind=="browse")"☰" else "‹",fontSize=24.sp,color=ink)}
+                    Text(if(m.kind=="browse")"Lampa" else m.title,Modifier.weight(1f),fontSize=22.sp,fontWeight=FontWeight.Bold,color=ink,maxLines=1,overflow=TextOverflow.Ellipsis)
+                    if(m.kind=="browse")TextButton(onClick={act(m,-1,"search")}){Text(if(russian)"Поиск" else "Search",color=accent)}
+                    TextButton(onClick={bypassScreen=m.screen;clear()}){Text(if(russian)"Классика" else "Classic",fontSize=11.sp,color=muted)}
+                }
+                key(m.screen){
+                    if(m.kind=="browse"){
+                        val groups=remember(m.rows){rails(m.rows)}
+                        LazyColumn(Modifier.weight(1f),contentPadding=PaddingValues(bottom=24.dp),verticalArrangement=Arrangement.spacedBy(21.dp)){
+                            item{Text(m.title,Modifier.padding(start=20.dp,top=14.dp,end=20.dp),color=ink,fontSize=26.sp,fontWeight=FontWeight.SemiBold,maxLines=2,overflow=TextOverflow.Ellipsis)}
+                            items(groups){group->
+                                val head=m.rows[group.first]
+                                Column(verticalArrangement=Arrangement.spacedBy(10.dp)){
+                                    Row(Modifier.fillMaxWidth().padding(horizontal=20.dp),verticalAlignment=Alignment.CenterVertically){
+                                        Text(head.title,Modifier.weight(1f),fontSize=19.sp,fontWeight=FontWeight.SemiBold,color=ink)
+                                        if(head.style=="rail-more")TextButton(onClick={act(m,group.first,"enter")}){Text(if(russian)"Все ›" else "All ›",color=accent)}
+                                    }
+                                    LazyRow(contentPadding=PaddingValues(horizontal=20.dp),horizontalArrangement=Arrangement.spacedBy(12.dp)){
+                                        items(group.second){i->
+                                            val row=m.rows[i]
+                                            Column(Modifier.width(132.dp).clickable{act(m,i,"enter")},verticalArrangement=Arrangement.spacedBy(4.dp)){
+                                                Poster(row,Modifier.fillMaxWidth().aspectRatio(2f/3f))
+                                                Text(row.title,fontSize=14.sp,fontWeight=FontWeight.Medium,color=ink,maxLines=2,overflow=TextOverflow.Ellipsis)
+                                                if(row.detail.isNotBlank())Text(row.detail,color=muted,fontSize=12.sp,maxLines=1)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            val next=m.rows.indexOfFirst{it.style=="load-more"}
+                            if(next>=0)item{OutlinedButton(onClick={act(m,next,"enter")},modifier=Modifier.padding(horizontal=20.dp).fillMaxWidth()){Text(if(russian)"Загрузить ещё" else "Load more")}}
+                        }
+                    }else{
+                        val hero=m.rows.firstOrNull()
+                        LazyColumn(Modifier.weight(1f),contentPadding=PaddingValues(20.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
+                            if(hero!=null)item{
+                                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(16.dp),verticalAlignment=Alignment.CenterVertically){
+                                    Poster(hero,Modifier.width(114.dp).aspectRatio(2f/3f))
+                                    Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(8.dp)){
+                                        Text(hero.title,fontSize=25.sp,fontWeight=FontWeight.Bold,color=ink)
+                                        if(hero.detail.isNotBlank())Text(hero.detail,fontSize=13.sp,color=muted)
+                                        if(hero.value.isNotBlank())Text(hero.value,fontSize=13.sp,color=accent)
+                                    }
+                                }
+                            }
+                            itemsIndexed(m.rows){i,row->
+                                when(row.style){
+                                    "primary"->Button(onClick={act(m,i,"enter")},modifier=Modifier.fillMaxWidth().heightIn(min=48.dp),shape=RoundedCornerShape(12.dp)){Text(row.title,fontWeight=FontWeight.SemiBold)}
+                                    "action"->OutlinedButton(onClick={act(m,i,"enter")},modifier=Modifier.fillMaxWidth().heightIn(min=46.dp),shape=RoundedCornerShape(12.dp)){Text(row.title)}
+                                    "description"->Text(row.title,color=ink,fontSize=15.sp,lineHeight=22.sp,modifier=Modifier.clickable{act(m,i,"enter")}.padding(vertical=8.dp))
+                                    else->Unit
+                                }
+                            }
+                            item{TextButton(onClick={bypassScreen=m.screen;clear()}){Text(if(russian)"Сезоны, актёры и все подробности ›" else "Seasons, cast and all details ›",color=accent)}}
+                        }
+                    }
+                }
+            }
         }
     }
     @Composable private fun Screen(m:Model){
@@ -190,7 +326,7 @@ class CleanMenus(private val activity: Activity, root: FrameLayout, private val 
                 Row(Modifier.fillMaxWidth().heightIn(min=64.dp),verticalAlignment=Alignment.CenterVertically){
                     TextButton(onClick={act(m,-1,"back")}){Text("‹",fontSize=30.sp)}
                     Text(m.title,Modifier.weight(1f),fontSize=22.sp,fontWeight=FontWeight.SemiBold,maxLines=2)
-                    TextButton(onClick={bypassVersion=m.version;clear()}){Text(if(russian)"Оригинал" else "Original",fontSize=12.sp)}
+                    TextButton(onClick={bypassScreen=m.screen;clear()}){Text(if(russian)"Оригинал" else "Original",fontSize=12.sp)}
                 }
                 key(m.kind,m.title){
                     LazyColumn(contentPadding=PaddingValues(bottom=20.dp),verticalArrangement=Arrangement.spacedBy(1.dp)){
