@@ -1,0 +1,5 @@
+# Lampa Clean — private UI prototype
+
+Baseline: 9429725229443e0407e9bc65ca3faf9bc171f464 (0.4.0). Existing JS sources, original Android wrapper and build pipeline are not modified. This separate Android module reuses the generated original WebView bundle and resources. It projects simple menu, settings and selection rows into Compose and dispatches the original DOM events; complex custom rows and television mode fall back to stock UI. Original button restores the current original window. Catalogue, detail screen, player, keyboard and plugin-specific complex windows remain stock in this first slice. The separate application ID avoids replacing the existing APK, but does not share its offline data. Test on a physical device before relying on it.
+
+License: Lampa is GPL-2.0-only; AndroidX Compose is generally Apache-2.0. Combining these licenses in a distributed derivative can be incompatible. This is a private development experiment, not a public release. Do not distribute until compatibility/permission is resolved. No new network permissions or JavaScript interfaces are introduced. The existing player message port is unchanged.
