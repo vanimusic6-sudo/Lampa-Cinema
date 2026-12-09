@@ -84,9 +84,9 @@ class CleanMenus(private val activity: Activity, root: FrameLayout, private val 
                 reading=false
                 val envelope=decode(raw)
                 val next=parse(envelope?.optJSONObject("menu"))
-                if(next==null){bypassScreen=null;clear()}
+                if(next==null){clear()}
                 else if(bypassScreen==next.screen)clear()
-                else { bypassScreen=null; model.value=next; show() }
+                else { model.value=next; show() }
                 updateNav(if(next==null) parseNav(envelope?.optJSONObject("nav")) else null)
                 handler.postDelayed(this, if(next==null) 350L else 180L)
             }
@@ -103,9 +103,10 @@ class CleanMenus(private val activity: Activity, root: FrameLayout, private val 
         root.addView(view, FrameLayout.LayoutParams(-1,-1))
     }
     private fun isLocal():Boolean {
-        val u=browser.url
-        return u=="https://appassets.androidplatform.net/lampa-clean/" ||
-            u=="https://appassets.androidplatform.net/lampa-clean/index.html"
+        val uri=try{java.net.URI(browser.url ?: return false)}catch(_:Exception){return false}
+        return uri.scheme=="https" && uri.host=="appassets.androidplatform.net" &&
+            uri.port==-1 && uri.rawUserInfo==null &&
+            uri.path in setOf("/lampa-clean/","/lampa-clean/index.html")
     }
     fun pageReady(){
         if(isTv||destroyed||!isLocal())return
@@ -189,9 +190,15 @@ class CleanMenus(private val activity: Activity, root: FrameLayout, private val 
             }
         }
     }
+    private var lastPageRequest=0L
     private fun act(m:Model,index:Int,operation:String){
         if(pending||!running||!ready||!isLocal()||model.value?.version!=m.version)return
         if(operation !in setOf("enter","back","menu","search","long"))return
+        if(index>=0 && m.rows.getOrNull(index)?.style=="load-more"){
+            val now=android.os.SystemClock.elapsedRealtime()
+            if(now-lastPageRequest<1000)return
+            lastPageRequest=now
+        }
         pending=true
         val generation=epoch
         browser.evaluateJavascript("window.__lampaCleanUI && window.__lampaCleanUI.action(${m.version},$index,'$operation')") {
@@ -237,7 +244,7 @@ class CleanMenus(private val activity: Activity, root: FrameLayout, private val 
         }
     }
     @Composable private fun Poster(entry:Entry,modifier:Modifier){
-        val bitmap by produceState<Bitmap?>(initialValue=null,entry.image){value=null;value=loadArtwork(entry.image)}
+        val bitmap by produceState<Bitmap?>(null,entry.image){value=null;value=loadArtwork(entry.image)}
         Box(modifier.clip(RoundedCornerShape(10.dp)).background(Color(0xff242729)),contentAlignment=Alignment.Center){
             bitmap?.let{Image(it.asImageBitmap(),contentDescription=null,modifier=Modifier.fillMaxSize(),contentScale=ContentScale.Crop)}
                 ?:Text(entry.title.take(1).uppercase(),color=Color(0xff8d9696),fontSize=28.sp,fontWeight=FontWeight.Light)
