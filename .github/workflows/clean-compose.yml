@@ -25,6 +25,7 @@ jobs:
         run: |
           git diff --exit-code 9429725229443e0407e9bc65ca3faf9bc171f464 HEAD -- src public index plugins android-offline package.json gulpfile.js
           node --check clean-compose/app/src/main/assets/clean-ui.js
+          node clean-compose/tests/bridge.test.cjs
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
