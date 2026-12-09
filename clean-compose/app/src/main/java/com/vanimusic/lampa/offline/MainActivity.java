@@ -19,6 +19,8 @@ import android.webkit.WebChromeClient;
 import android.webkit.WebMessage;
 import android.webkit.WebMessagePort;
 import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceError;
+import android.util.Log;
 import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
@@ -105,6 +107,17 @@ public final class MainActivity extends ComponentActivity {
                 }
             }
 
+            // Record only destination hostname and numeric failure; never URL, headers, query or tokens.
+            @Override public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
+                reportNetworkFailure(request, "net", error.getErrorCode());
+                super.onReceivedError(view, request, error);
+            }
+
+            @Override public void onReceivedHttpError(WebView view, WebResourceRequest request, WebResourceResponse response) {
+                reportNetworkFailure(request, "http", response.getStatusCode());
+                super.onReceivedHttpError(view, request, response);
+            }
+
             @Override public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
                 return loadAsset(assets, request);
             }
@@ -170,6 +183,21 @@ public final class MainActivity extends ComponentActivity {
         // reachability, especially through VPNs and filtered networks.
         browser.setNetworkAvailable(caps != null && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
                 && !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_CAPTIVE_PORTAL));
+    }
+
+    private long lastNetworkReport;
+    private int networkReportCount;
+    private void reportNetworkFailure(WebResourceRequest request, String type, int code) {
+        if (!isAppPage(browser == null ? null : browser.getUrl())) return;
+        String host = request.getUrl().getHost();
+        if (host == null || ASSET_HOST.equalsIgnoreCase(host)) return;
+        long now = android.os.SystemClock.elapsedRealtime();
+        if (now - lastNetworkReport > 30000) { lastNetworkReport = now; networkReportCount = 0; }
+        if (networkReportCount++ >= 12) return;
+        // Only known provider labels, no private proxy hostnames.
+        String provider = host.equalsIgnoreCase("api.themoviedb.org") || host.equalsIgnoreCase("image.tmdb.org")
+                ? "TMDB" : "external";
+        Log.w("LampaCleanNetwork", provider + " " + type + " " + code);
     }
 
     private static boolean isAssetOrigin(Uri uri) {
