@@ -1,0 +1,41 @@
+/* GPL-2.0-only — local presentation layer, no layout or handler replacement. */
+html.lampa-clean-theme {
+  --clean-bg:#111315;
+  --clean-surface:#1b1e21;
+  --clean-line:#343a3d;
+  --clean-ink:#edf1f2;
+  --clean-accent:#a5d5c4;
+}
+html.lampa-clean-theme body { background-color:var(--clean-bg); }
+html.lampa-clean-theme body.true--mobile .head__body { background:var(--clean-bg); }
+html.lampa-clean-theme body.true--mobile .head__title { font-weight:550; }
+html.lampa-clean-theme body.true--mobile .card__img,
+html.lampa-clean-theme body.true--mobile .card__filter { border-radius:8px; }
+html.lampa-clean-theme body.true--mobile .card__title { font-weight:500; letter-spacing:0; }
+html.lampa-clean-theme body.true--mobile .items-line__title { font-weight:600; letter-spacing:-.015em; }
+html.lampa-clean-theme body.true--mobile .full-start-new__buttons > .full-start__button {
+  border-radius:12px; background-color:var(--clean-surface); color:var(--clean-ink);
+}
+html.lampa-clean-theme body.true--mobile .full-start-new__buttons > .button--play {
+  background-color:var(--clean-accent); color:#10201b;
+}
+html.lampa-clean-theme body.true--mobile .full-start-new__buttons > .full-start__button.focus {
+  outline:2px solid var(--clean-accent); outline-offset:-2px;
+}
+html.lampa-clean-theme body.true--mobile .settings__content,
+html.lampa-clean-theme body.true--mobile .selectbox__content,
+html.lampa-clean-theme body.true--mobile .modal__content {
+  background-color:var(--clean-bg); background-image:none; border-radius:18px 18px 0 0;
+}
+html.lampa-clean-theme body.true--mobile .settings-folder,
+html.lampa-clean-theme body.true--mobile .settings-param,
+html.lampa-clean-theme body.true--mobile .selectbox-item,
+html.lampa-clean-theme body.true--mobile .menu__item { border-radius:8px; }
+html.lampa-clean-theme body.true--mobile .settings-folder.focus,
+html.lampa-clean-theme body.true--mobile .settings-param.focus,
+html.lampa-clean-theme body.true--mobile .selectbox-item.focus,
+html.lampa-clean-theme body.true--mobile .menu__item.focus {
+  outline:2px solid var(--clean-accent); outline-offset:-2px;
+}
+html.lampa-clean-theme body.true--mobile .navigation-bar__body { background:var(--clean-bg); border-radius:12px; }
+html.lampa-clean-theme body.true--mobile .search__input { border-radius:12px; }
