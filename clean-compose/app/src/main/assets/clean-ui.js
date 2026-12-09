@@ -6,6 +6,56 @@
 if (window.__lampaCleanUI) return;
 let navVersion=0, lastNav=null;
 let serial=0, last=null;
+let screenSerial=0;const screenIds=new WeakMap();
+function screenId(root){if(!screenIds.has(root))screenIds.set(root,++screenSerial);return screenIds.get(root);}
+function artwork(node){const raw=node&&(node.currentSrc||node.src);if(!raw)return '';try{const u=new URL(raw);return u.protocol==='https:'&&u.hostname==='image.tmdb.org'&&!u.port&&!u.username&&!u.password&&!u.search&&!u.hash&&/^\/t\/p\/(?:w[0-9]{2,4}|original)\/[A-Za-z0-9_-]+\.(?:jpg|jpeg|png|webp)$/i.test(u.pathname)?u.href:'';}catch(e){return '';}}
+function nativeContent(l,controller){
+  if(!window.show_app||!['content','items_line','items_category'].includes(controller.name)||document.body.matches('.settings--open,.selectbox--open,.search--open,.menu--open,.modal--open,.player--open')||document.querySelector('.player.animate,.modal.animate,.selectbox.animate,.settings.animate'))return null;
+  const activity=l.Activity.active();const root=document.querySelector('.activity--active');
+  if(!activity||!root||!visible(root)||root.classList.contains('activity--load'))return null;
+  const kind=activity.component;const rows=[],nodes=[];
+  const add=(node,row)=>{nodes.push(node);rows.push(row);};
+  const heading=text(document.querySelector('.head__title'))||text({textContent:activity.title})||'Lampa';
+  if(kind==='main'||kind==='category'){
+    const lines=Array.from(root.querySelectorAll('.items-line')).filter(visible);
+    if(!lines.length||lines.length>40)return null;
+    for(const line of lines){
+      const cards=Array.from(line.querySelectorAll('.card.selector')).filter(visible);
+      if(!cards.length)continue;
+      const title=text(line.querySelector('.items-line__title'));
+      if(!title)continue;
+      const more=line.querySelector('.items-line__more.selector');
+      add(visible(more)?more:line,{title,section:true,style:visible(more)?'rail-more':'rail'});
+      for(const card of cards){
+        const label=text(card.querySelector('.card__title'));
+        if(!label||card.querySelector('.selector'))continue;
+        if(rows.length>=154)break;
+        add(card,{title:label,detail:text(card.querySelector('.card__age')),style:'poster',image:artwork(card.querySelector('.card__img'))});
+      }
+      if(rows.length>=154)break;
+    }
+    if(rows.filter(r=>r.style==='poster').length<3)return null;
+    if(rows.length<154&&kind==='main'&&activity.activity&&activity.activity.component&&activity.activity.component.scroll){add(root,{title:translate('more','More'),style:'load-more'});}
+    return {kind:'browse',root,nodes,model:{kind:'browse',title:heading,rows,screen:screenId(root)}};
+  }
+  if(kind!=='full'||!activity.card||activity.card.adult||activity.card.blocked||activity.card.lgbt)return null;
+  const top=root.querySelector('.full-start-new');
+  if(!visible(top))return null;
+  const title=text(top.querySelector('.full-start-new__title'));
+  const buttons=Array.from(top.querySelectorAll('.full-start-new__buttons .selector')).filter(visible);
+  if(!title||!buttons.length||buttons.length>30)return null;
+  add(top,{title,detail:text(top.querySelector('.full-start-new__details'),400),value:text(top.querySelector('.full-start-new__rate-line'),160),image:artwork(top.querySelector('.full-start-new__img')),style:'hero'});
+  for(const b of buttons){
+    if(b.querySelector('.selector,input,textarea,button,a,iframe'))return null;
+    let label=text(b.querySelector('span')||b);
+    if(!label&&b.classList.contains('button--options'))label=translate('title_options','⋯');
+    if(!label)return null;
+    add(b,{title:label,style:b.matches('.button--play,.button--priority')?'primary':'action'});
+  }
+  const desc=root.querySelector('.full-descr__text');
+  if(visible(desc))add(desc,{title:text(desc,2400),style:'description'});
+  return {kind:'detail',root,nodes,model:{kind:'detail',title,rows,screen:screenId(root)}};
+}
 const text=(node,limit=240)=>node ? (node.textContent||"").replace(/\s+/g," ").trim().slice(0,limit) : "";
 const visible=n=>!!n && n.isConnected && !!n.getClientRects().length && getComputedStyle(n).visibility!=="hidden" && !n.closest(".hide,[hidden],[aria-hidden=true]");
 const onScreen=n=>{if(!visible(n))return false;const r=n.getBoundingClientRect();return r.width>0&&r.height>0&&r.bottom>0&&r.top<innerHeight&&r.right>0&&r.left<innerWidth&&Number(getComputedStyle(n).opacity)>0;};
@@ -25,7 +75,7 @@ function project(){
   }else if(controller.name==="menu" || (controller.name==="modal" && document.querySelector(".menu-modal .menu"))){
     kind="menu"; root=document.querySelector(".menu-modal .menu")||document.querySelector(".menu");
     title=translate("title_menu","Lampa");
-  }else return null;
+  }else return nativeContent(l,controller);
   if(!visible(root)) return null;
   const nodes=Array.from(root.querySelectorAll(".selector,.settings-param-title")).filter(visible);
   if(!nodes.length || nodes.length>160) return null;
@@ -65,7 +115,7 @@ function project(){
     if(!label)return null;
     rows.push({title:label,detail,value,style,checked});
   }
-  return {kind,root,nodes,model:{kind,title:title||"Lampa",rows}};
+  return {kind,root,nodes,model:{kind,title:title||"Lampa",rows,screen:screenId(root)}};
 }
 function refresh(){
   let p;
@@ -111,7 +161,18 @@ function action(version,index,operation){
   const p=refresh();
   if(!p||p.version!==version)return false;
   if(operation==="back"){window.Lampa.Controller.back();return true;}
-  if(!Number.isInteger(index)||index<0||index>=p.nodes.length||p.model.rows[index].section)return false;
+  if(p.model.kind==='browse'&&(operation==='menu'||operation==='search')){if(operation==='menu')window.Lampa.Menu.open();else window.Lampa.Search.open();return true;}
+  if(!Number.isInteger(index)||index<0||index>=p.nodes.length)return false;
+  const row=p.model.rows[index];
+  if(row.section&&row.style!=='rail-more')return false;
+  if(row.style==='load-more'&&operation==='enter'){
+    const active=window.Lampa.Activity.active();const comp=active&&active.activity&&active.activity.component;
+    if(!comp||!comp.scroll||comp.destroyed)return false;
+    if(comp.loaded&&comp.loaded.length&&typeof comp.scroll.onAnimateEnd==='function')comp.scroll.onAnimateEnd();
+    else if(typeof comp.scroll.onEnd==='function')comp.scroll.onEnd();
+    return true;
+  }
+  if(row.style==='hero')return false;
   const n=p.nodes[index];
   if(!visible(n))return false;
   if(operation==="enter"||operation==="long"){
