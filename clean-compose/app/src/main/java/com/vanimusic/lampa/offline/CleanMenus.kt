@@ -40,6 +40,8 @@ class CleanMenus(private val activity: Activity, root: FrameLayout, private val 
     private val handler=Handler(Looper.getMainLooper())
     private val isTv=activity.getSystemService(UiModeManager::class.java)?.currentModeType == Configuration.UI_MODE_TYPE_TELEVISION
     private val script=activity.assets.open("clean-ui.js").bufferedReader().use { it.readText() }
+    private val css=activity.assets.open("clean-theme.css").bufferedReader().use { it.readText() }
+    private val installTheme="(function(){if(!document.getElementById('lampa-clean-theme')){const s=document.createElement('style');s.id='lampa-clean-theme';s.textContent="+JSONObject.quote(css)+";document.head.appendChild(s);}document.documentElement.classList.add('lampa-clean-theme');})();"
     private val view=ComposeView(activity)
     private val navView=ComposeView(activity)
     private data class NavRow(val title:String,val action:String)
@@ -92,7 +94,7 @@ class CleanMenus(private val activity: Activity, root: FrameLayout, private val 
     fun pageReady(){
         if(isTv||destroyed||!isLocal())return
         val generation=epoch
-        browser.evaluateJavascript(script) {
+        browser.evaluateJavascript(installTheme+"\n"+script) {
             if(generation!=epoch||destroyed||!isLocal())return@evaluateJavascript
             ready=true
             schedule()
