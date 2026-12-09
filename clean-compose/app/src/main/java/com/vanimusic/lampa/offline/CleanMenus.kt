@@ -81,7 +81,7 @@ class CleanMenus(private val activity: Activity, root: FrameLayout, private val 
             schedule()
         }
     }
-    fun start(){running=true;schedule()}
+    fun start(){running=true;if(ready)schedule() else if(isLocal() && browser.progress==100)pageReady()}
     fun stop(){running=false;epoch++;handler.removeCallbacks(poll);pending=false;clear()}
     fun reset(){epoch++;ready=false;pending=false;bypassVersion=null;handler.removeCallbacks(poll);clear()}
     fun destroy(){stop();destroyed=true;view.disposeComposition();(view.parent as? FrameLayout)?.removeView(view)}
@@ -111,7 +111,7 @@ class CleanMenus(private val activity: Activity, root: FrameLayout, private val 
         pending=true
         val generation=epoch
         browser.evaluateJavascript("window.__lampaCleanUI && window.__lampaCleanUI.action(${m.version},$index,'$operation')") {
-            if(generation==epoch&&!destroyed){pending=false}
+            if(generation==epoch&&!destroyed){pending=false;schedule()}
         }
     }
     @Composable private fun Screen(m:Model){
@@ -142,6 +142,7 @@ class CleanMenus(private val activity: Activity, root: FrameLayout, private val 
                                             "check"->Checkbox(checked=row.checked,onCheckedChange=null,modifier=Modifier.padding(start=10.dp))
                                             "selected"->Text("✓",Modifier.padding(start=12.dp),color=colors.primary)
                                             "link"->Text("›",Modifier.padding(start=12.dp),color=secondary,fontSize=22.sp)
+                                            else->Unit
                                         }
                                     }
                                 }
