@@ -106,7 +106,9 @@ internal class Store(context: Context) {
     private val prefs=context.getSharedPreferences("capsule_cs_v2", Context.MODE_PRIVATE)
     private val vault=Vault(context)
     private val lock=Mutex()
-    @Volatile private var cache: Pair<Long,List<Item>>?=null
+    @Volatile private var cache: Triple<Long,Long,List<Item>>?=null
+    @Volatile private var generation=0L
+    private fun feedKey(endpoint:String)="feed:"+java.security.MessageDigest.getInstance("SHA-256").digest(endpoint.toByteArray(Charsets.UTF_8)).joinToString(""){ "%02x".format(it.toInt() and 255) }
     private val demo="""[{"id":"bbb","title":"Big Buck Bunny","year":2008,"plot":"© 2008 Blender Foundation / www.bigbuckbunny.org — CC BY 3.0","videos":[{"url":"https://download.blender.org/demo/movies/BBB/bbb_sunflower_1080p_30fps_normal.mp4","quality":1080,"voice":"Без слов"}]}]"""
     fun token()=vault.read("tmdb")
     fun hosts()=(prefs.getString("hosts","").orEmpty().split(',').map { it.trim().lowercase(Locale.ROOT) }.filter { it.isNotEmpty() }+"download.blender.org").toSet()
@@ -136,14 +138,17 @@ internal class Store(context: Context) {
     }
     suspend fun entries(force:Boolean=false):List<Item> = lock.withLock {
         val now=android.os.SystemClock.elapsedRealtime()
-        cache?.let { if(!force && now-it.first<90_000) return@withLock it.second }
+        val gen=generation
+        cache?.let { if(!force && it.first==gen && now-it.second<90_000) return@withLock it.third }
         val endpoint=prefs.getString("feed","").orEmpty()
         val h=hosts()
         val result=if(endpoint.isBlank()) parse(prefs.getString("catalog",demo)?:demo,h)
-            else parse(fetch(endpoint,vault.read("feed"),1_000_000),h)
-        cache=android.os.SystemClock.elapsedRealtime() to result
+            else parse(fetch(endpoint,vault.read(feedKey(endpoint)),1_000_000),h)
+        check(gen==generation) { "Catalog settings changed; retry" }
+        cache=Triple(gen,android.os.SystemClock.elapsedRealtime(),result)
         result
     }
+    private fun rawCatalogSize(size:Int)=size<=1_000_000
     fun settings(a:Activity) {
         val panel=LinearLayout(a).apply { orientation=LinearLayout.VERTICAL;setPadding(24,16,24,16) }
         fun field(label:String,value:String="",secret:Boolean=false):EditText {
@@ -170,18 +175,21 @@ internal class Store(context: Context) {
                     val h=host.text.toString().split(',').map{it.trim().lowercase(Locale.ROOT)}.filter{it.isNotEmpty()}.toSet()
                     require(h.size<=50 && h.all{Rules.host("https://"+it+"/")==it})
                     val endpoint=feed.text.toString().trim()
-                    require(endpoint.isEmpty()||Rules.host(endpoint)!=null)
+                    require(endpoint.isEmpty()||(Rules.host(endpoint)!=null && java.net.URI(endpoint).rawQuery==null))
+                    require(rawCatalogSize(local.text.length()))
                     val raw=local.text.toString()
                     if(endpoint.isEmpty()) require(parse(raw,h+"download.blender.org").isNotEmpty())
                     val old=prefs.getString("feed","").orEmpty()
                     val updates=mutableMapOf<String,String?>()
-                    if(clear.isChecked){updates["tmdb"]=null;updates["feed"]=null}
+                    if(old.isNotEmpty() && (old!=endpoint || clear.isChecked)) updates[feedKey(old)]=null
+                    if(clear.isChecked){updates["tmdb"]=null;if(endpoint.isNotEmpty())updates[feedKey(endpoint)]=null}
                     else {
                         if(t.isNotEmpty()) updates["tmdb"]=t
-                        if(f.isNotEmpty()) updates["feed"]=f else if(old!=endpoint) updates["feed"]=null
+                        if(f.isNotEmpty()){require(endpoint.isNotEmpty());updates[feedKey(endpoint)]=f}
                     }
                     vault.save(updates)
                     prefs.edit().putString("hosts",h.joinToString(",")).putString("feed",endpoint).putString("catalog",raw).apply()
+                    generation++
                     cache=null
                     dialog.dismiss()
                 } catch (_:Exception) { local.error="Проверь URL, домены, JSON и хранилище токенов" }
