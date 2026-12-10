@@ -1,23 +1,23 @@
 /* GPL-2.0-only — local presentation layer, no layout or handler replacement. */
 html.lampa-clean-theme {
-  --clean-bg:#111315;
-  --clean-surface:#1b1e21;
-  --clean-line:#343a3d;
-  --clean-ink:#edf1f2;
-  --clean-accent:#a5d5c4;
+  --clean-bg:#0c0d10;
+  --clean-surface:#191a20;
+  --clean-line:#3a3c45;
+  --clean-ink:#f7f7fa;
+  --clean-accent:#e8e9f0;
 }
 html.lampa-clean-theme body { background-color:var(--clean-bg); }
 html.lampa-clean-theme body.true--mobile .head__body { background:var(--clean-bg); }
 html.lampa-clean-theme body.true--mobile .head__title { font-weight:550; }
 html.lampa-clean-theme body.true--mobile .card__img,
-html.lampa-clean-theme body.true--mobile .card__filter { border-radius:8px; }
+html.lampa-clean-theme body.true--mobile .card__filter { border-radius:13px; }
 html.lampa-clean-theme body.true--mobile .card__title { font-weight:500; letter-spacing:0; }
 html.lampa-clean-theme body.true--mobile .items-line__title { font-weight:600; letter-spacing:-.015em; }
 html.lampa-clean-theme body.true--mobile .full-start-new__buttons > .full-start__button {
   border-radius:12px; background-color:var(--clean-surface); color:var(--clean-ink);
 }
 html.lampa-clean-theme body.true--mobile .full-start-new__buttons > .button--play {
-  background-color:var(--clean-accent); color:#10201b;
+  background-color:var(--clean-accent); color:#0c0d10;
 }
 html.lampa-clean-theme body.true--mobile .full-start-new__buttons > .full-start__button.focus {
   outline:2px solid var(--clean-accent); outline-offset:-2px;
