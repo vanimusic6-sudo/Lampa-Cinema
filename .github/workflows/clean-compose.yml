@@ -1,8 +1,8 @@
-name: Android Clean DEV (private)
+name: Native Cinema verification (private)
 on:
   workflow_dispatch:
   push:
-    branches: [clean-compose-0.4]
+    branches: [native-cinema]
     paths:
       - 'clean-compose/**'
       - '.github/workflows/clean-compose.yml'
@@ -13,7 +13,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   build:
-    if: github.ref == 'refs/heads/clean-compose-0.4'
+    if: github.ref == 'refs/heads/native-cinema'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -24,8 +24,8 @@ jobs:
       - name: Verify original core is unchanged
         run: |
           git diff --exit-code 9429725229443e0407e9bc65ca3faf9bc171f464 HEAD -- src public index plugins android-offline package.json gulpfile.js
-          node --check clean-compose/app/src/main/assets/clean-ui.js
-          node clean-compose/tests/bridge.test.cjs
+          node --check clean-compose/app/src/main/assets/native-catalogue.js
+          node clean-compose/tests/native-catalogue.test.cjs
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -77,8 +77,4 @@ jobs:
           test "$actual" = "6682816221abc795f4d07decf01afa6036ef5574d7229a667e33e7ae1be54bec"
           mkdir -p build/clean-apk
           cp "$apk" build/clean-apk/Lampa-Clean-0.4.0-DEV.apk
-      - uses: actions/upload-artifact@v4
-        with:
-          name: Lampa-Clean-DEV
-          path: build/clean-apk/*.apk
-          if-no-files-found: error
+      # No downloadable APK until native playback and provider integration are verified.
