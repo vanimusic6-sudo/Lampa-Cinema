@@ -148,7 +148,7 @@ public final class MainActivity extends ComponentActivity {
         root.addView(browser, new FrameLayout.LayoutParams(-1, -1));
         setContentView(root);
         cleanMenus = new CleanMenus(this, root, browser);
-        browser.requestFocus();
+        // Native Compose owns focus; the engine host must not receive touch or keys.
         updateConnectivity();
         browser.loadUrl(ENTRY_POINT);
     }
@@ -329,18 +329,8 @@ public final class MainActivity extends ComponentActivity {
 
     @Override
     public void onBackPressed() {
-        if (browser == null) {
-            super.onBackPressed();
-            return;
-        }
-
-        browser.evaluateJavascript("(function(){var l=window.Lampa;"
-                + "if(!window.appready||!l)return false;"
-                + "var a=l.Activity.active(),c=l.Controller.enabled().name;"
-                + "if(a&&a.component==='main'&&c==='content')return false;"
-                + "l.Controller.back();return true;})()", handled -> {
-            if (!"true".equals(handled) && !isFinishing()) super.onBackPressed();
-        });
+        if (cleanMenus != null && cleanMenus.back()) return;
+        super.onBackPressed();
     }
 
     @Override
