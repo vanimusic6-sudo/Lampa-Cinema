@@ -23,6 +23,8 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
@@ -277,7 +279,7 @@ class CleanMenus(private val activity: Activity, root: FrameLayout, private val 
         BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal=16.dp)){
             val cardHeight=(maxWidth*1.04f).coerceIn(240.dp,410.dp)
             Box(Modifier.fillMaxWidth().height(cardHeight).clip(RoundedCornerShape(22.dp))
-                .background(cinemaSurface).clickable(onClick=onOpen)){
+                .background(cinemaSurface)){
                 Poster(entry,Modifier.fillMaxSize())
                 Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
                     listOf(Color.Transparent,Color(0x260c0d10),Color(0xeb0c0d10),cinemaBg))))
@@ -312,11 +314,24 @@ class CleanMenus(private val activity: Activity, root: FrameLayout, private val 
                 key(m.screen){
                     if(m.kind=="browse"){
                         val groups=remember(m.rows){rails(m.rows)}
-                        val featured=groups.firstOrNull()?.second?.firstOrNull()
+                        val featured=remember(m.rows,groups){groups.firstOrNull()?.second.orEmpty().filter{m.rows[it].image.isNotBlank()}.take(5)}
                         LazyColumn(Modifier.weight(1f),contentPadding=PaddingValues(top=6.dp,bottom=20.dp),
                             verticalArrangement=Arrangement.spacedBy(24.dp)){
-                            if(featured!=null&&m.rows[featured].image.isNotBlank())item{
-                                FeatureCard(m.rows[featured]){act(m,featured,"enter")}
+                            if(featured.isNotEmpty())item{
+                                val pager=rememberPagerState(pageCount={featured.size})
+                                Column(verticalArrangement=Arrangement.spacedBy(9.dp)){
+                                    HorizontalPager(state=pager,modifier=Modifier.fillMaxWidth()){page->
+                                        featured.getOrNull(page)?.let { index->
+                                            FeatureCard(m.rows[index]){act(m,index,"enter")}
+                                        }
+                                    }
+                                    if(featured.size>1)Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp,Alignment.CenterHorizontally)){
+                                        repeat(featured.size){page->
+                                            Box(Modifier.size(width=if(page==pager.currentPage)18.dp else 6.dp,height=6.dp)
+                                                .clip(RoundedCornerShape(50)).background(if(page==pager.currentPage)cinemaInk else Color(0xff454650)))
+                                        }
+                                    }
+                                }
                             }
                             items(groups){group->
                                 val head=m.rows[group.first]
