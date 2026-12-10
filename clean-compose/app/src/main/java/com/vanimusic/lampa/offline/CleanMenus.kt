@@ -70,7 +70,7 @@ class CleanMenus(private val activity:Activity, root:FrameLayout, private val br
     private val script=activity.assets.open("native-catalogue.js").bufferedReader().use{it.readText()}
     private var running=false
     private var destroyed=false
-    private var ready=false
+    private var ready by mutableStateOf(false)
     private var reading=false
     private var epoch=0
     private var startedAt=0L
@@ -107,7 +107,7 @@ class CleanMenus(private val activity:Activity, root:FrameLayout, private val br
     }
     fun start(){running=true;startedAt=android.os.SystemClock.elapsedRealtime();if(local())schedule()}
     fun stop(){running=false;epoch++;reading=false;handler.removeCallbacks(poll)}
-    fun reset(){stop();running=true;ready=false;bootError.value=false;state.value=State();selected.value=null;startedAt=android.os.SystemClock.elapsedRealtime()}
+    fun reset(){val wasRunning=running;stop();running=wasRunning;ready=false;bootError.value=false;state.value=State();selected.value=null;startedAt=android.os.SystemClock.elapsedRealtime()}
     fun destroy(){stop();destroyed=true;view.disposeComposition();(view.parent as? FrameLayout)?.removeView(view)}
     fun back():Boolean{
         if(selected.value!=null){selected.value=null;return true}
@@ -131,9 +131,9 @@ class CleanMenus(private val activity:Activity, root:FrameLayout, private val br
                         ready=true;bootError.value=false;requestHome()
                     }else if(android.os.SystemClock.elapsedRealtime()-startedAt>45000)bootError.value=true
                 }else{
-                    if(raw=="null"){ready=false}
+                    if(raw=="null"){ready=false;startedAt=android.os.SystemClock.elapsedRealtime()}
                     else decode(raw)?.let{next->
-                        if(next.version!=state.value.version)state.value=next
+                        if(next.screen==tab.value&&next.version!=state.value.version)state.value=next
                         if(next.error=="profile")selected.value=null
                     }
                 }
@@ -239,12 +239,12 @@ class CleanMenus(private val activity:Activity, root:FrameLayout, private val br
                 Row(Modifier.fillMaxWidth().padding(horizontal=20.dp,vertical=16.dp),verticalAlignment=Alignment.CenterVertically){
                     Text(when(currentTab){"search"->tr("Поиск","Search");"library"->tr("Библиотека","Library");else->"Lampa Cinema"},
                         color=ink,fontSize=25.sp,fontWeight=FontWeight.Bold,modifier=Modifier.weight(1f))
-                    if(currentTab=="home")TextButton(onClick={requestHome()}){Text("↻",fontSize=22.sp,color=ink)}
+                    if(currentTab=="home")TextButton(enabled=ready,onClick={requestHome()}){Text("↻",fontSize=22.sp,color=ink)}
                 }
                 if(currentTab=="home"){
                     Row(Modifier.fillMaxWidth().padding(horizontal=20.dp),horizontalArrangement=Arrangement.spacedBy(8.dp)){
                         listOf("tmdb" to "TMDB","cub" to tr("Куб","CUB")).forEach{(id,label)->
-                            FilterChip(selected=provider.value==id,onClick={if(provider.value!=id){provider.value=id;requestHome()}},label={Text(label)})
+                            FilterChip(selected=provider.value==id,enabled=ready,onClick={if(provider.value!=id){provider.value=id;requestHome()}},label={Text(label)})
                         }
                     }
                 }
@@ -254,7 +254,7 @@ class CleanMenus(private val activity:Activity, root:FrameLayout, private val br
                     keyboardOptions=KeyboardOptions(imeAction=ImeAction.Search),keyboardActions=KeyboardActions(onSearch={submitSearch()}),
                     trailingIcon={TextButton(onClick={submitSearch()}){Text(tr("Найти","Go"))}})
                 Box(Modifier.weight(1f).fillMaxWidth()){
-                    if(!ready&&current.status=="idle"){
+                    if(!ready){
                         Column(Modifier.align(Alignment.Center),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(12.dp)){
                             if(!bootError.value)CircularProgressIndicator()
                             Text(if(bootError.value)tr("Ядро не запустилось","Core startup failed") else tr("Запуск каталога…","Starting catalogue…"),color=muted)
@@ -279,7 +279,7 @@ class CleanMenus(private val activity:Activity, root:FrameLayout, private val br
                 }
                 NavigationBar(containerColor=panel){
                     listOf(Triple("home","⌂",tr("Главная","Home")),Triple("search","⌕",tr("Поиск","Search")),Triple("library","▤",tr("Библиотека","Library"))).forEach{(id,symbol,label)->
-                        NavigationBarItem(selected=currentTab==id,onClick={if(currentTab!=id)navigate(id)},
+                        NavigationBarItem(selected=currentTab==id,enabled=ready,onClick={if(currentTab!=id)navigate(id)},
                             icon={Text(symbol,fontSize=24.sp)},label={Text(label,fontSize=11.sp)})
                     }
                 }
