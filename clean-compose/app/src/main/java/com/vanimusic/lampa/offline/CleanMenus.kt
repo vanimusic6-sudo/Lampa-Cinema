@@ -38,6 +38,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.ComposeView
@@ -87,7 +88,7 @@ class CleanMenus(private val activity: Activity, root: FrameLayout, private val 
                 if(next==null){clear()}
                 else if(bypassScreen==next.screen)clear()
                 else { model.value=next; show() }
-                updateNav(if(next==null) parseNav(envelope?.optJSONObject("nav")) else null)
+                updateNav(if(next==null||next.kind=="browse") parseNav(envelope?.optJSONObject("nav")) else null)
                 handler.postDelayed(this, if(next==null) 350L else 180L)
             }
         }
@@ -158,7 +159,7 @@ class CleanMenus(private val activity: Activity, root: FrameLayout, private val 
         val lp=navView.layoutParams
         if(lp.height!=height){lp.height=height;navView.layoutParams=lp}
         navModel.value=n
-        navView.visibility=View.VISIBLE
+        navView.visibility=if(model.value?.kind=="browse") View.GONE else View.VISIBLE
     }
     private fun navAct(n:Nav,index:Int){
         if(pending||!running||!ready||!isLocal()||navModel.value?.version!=n.version)return
@@ -169,13 +170,13 @@ class CleanMenus(private val activity: Activity, root: FrameLayout, private val 
         }
     }
     @Composable private fun Navigation(n:Nav){
-        val ink=Color(0xffe0e5e6)
-        val accent=Color(0xffa5d5c4)
-        Row(Modifier.fillMaxSize().background(Color(0xff111315)),verticalAlignment=Alignment.CenterVertically){
+        val ink=Color(0xffaeb1bc)
+        val accent=Color(0xfff7f7fa)
+        Row(Modifier.fillMaxSize().background(Color(0xff121318)),verticalAlignment=Alignment.CenterVertically){
             n.rows.forEachIndexed{index,row->
                 Column(Modifier.weight(1f).fillMaxHeight().clickable{navAct(n,index)},horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center){
-                    val color=if(row.action=="main")accent else ink
-                    Canvas(Modifier.size(23.dp)){
+                    val color=if(row.action=="main"&&model.value?.kind=="browse")accent else ink
+                    Canvas(Modifier.size(22.dp)){
                         val w=size.width;val h=size.height;val stroke=2.dp.toPx()
                         fun line(x:Float,y:Float,x2:Float,y2:Float){drawLine(color,Offset(x*w,y*h),Offset(x2*w,y2*h),stroke)}
                         when(row.action){
@@ -185,7 +186,7 @@ class CleanMenus(private val activity: Activity, root: FrameLayout, private val 
                             else->{for(y in listOf(.27f,.5f,.73f)){line(.18f,y,.82f,y)};drawCircle(color,w*.065f,Offset(w*.4f,h*.27f));drawCircle(color,w*.065f,Offset(w*.65f,h*.5f));drawCircle(color,w*.065f,Offset(w*.34f,h*.73f))}
                         }
                     }
-                    Text(row.title,fontSize=11.sp,color=color,maxLines=1)
+                    Text(row.title,fontSize=10.sp,color=color,maxLines=1,overflow=TextOverflow.Ellipsis,modifier=Modifier.padding(horizontal=3.dp,vertical=2.dp))
                 }
             }
         }
@@ -245,7 +246,7 @@ class CleanMenus(private val activity: Activity, root: FrameLayout, private val 
     }
     @Composable private fun Poster(entry:Entry,modifier:Modifier){
         val bitmap by produceState<Bitmap?>(null,entry.image){value=null;value=loadArtwork(entry.image)}
-        Box(modifier.clip(RoundedCornerShape(10.dp)).background(Color(0xff242729)),contentAlignment=Alignment.Center){
+        Box(modifier.clip(RoundedCornerShape(13.dp)).background(Color(0xff202127)),contentAlignment=Alignment.Center){
             bitmap?.let{Image(it.asImageBitmap(),contentDescription=null,modifier=Modifier.fillMaxSize(),contentScale=ContentScale.Crop)}
                 ?:Text(entry.title.take(1).uppercase(),color=Color(0xff8d9696),fontSize=28.sp,fontWeight=FontWeight.Light)
         }
@@ -260,65 +261,146 @@ class CleanMenus(private val activity: Activity, root: FrameLayout, private val 
         if(head>=0&&children.isNotEmpty())result.add(head to children.toList())
         return result
     }
+    // Original presentation code, inspired by common cinematic mobile layouts.
+    private val cinemaBg=Color(0xff0c0d10)
+    private val cinemaSurface=Color(0xff191a20)
+    private val cinemaInk=Color(0xfff7f7fa)
+    private val cinemaMuted=Color(0xffaeb1bc)
+    private val cinemaAccent=Color(0xffe8e9f0)
+
+    @Composable private fun ClassicButton(m:Model){
+        TextButton(onClick={bypassScreen=m.screen;clear()},contentPadding=PaddingValues(horizontal=8.dp)){
+            Text(if(russian)"Классика" else "Classic",fontSize=12.sp,color=cinemaMuted,maxLines=1)
+        }
+    }
+    @Composable private fun FeatureCard(entry:Entry,onOpen:()->Unit){
+        BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal=16.dp)){
+            val cardHeight=(maxWidth*1.04f).coerceIn(240.dp,410.dp)
+            Box(Modifier.fillMaxWidth().height(cardHeight).clip(RoundedCornerShape(22.dp))
+                .background(cinemaSurface).clickable(onClick=onOpen)){
+                Poster(entry,Modifier.fillMaxSize())
+                Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
+                    listOf(Color.Transparent,Color(0x260c0d10),Color(0xeb0c0d10),cinemaBg))))
+                Column(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(18.dp),
+                    verticalArrangement=Arrangement.spacedBy(8.dp)){
+                    Text(entry.title,color=cinemaInk,fontSize=27.sp,fontWeight=FontWeight.Bold,
+                        maxLines=2,overflow=TextOverflow.Ellipsis,lineHeight=30.sp)
+                    if(entry.detail.isNotBlank())Text(entry.detail,color=cinemaMuted,fontSize=12.sp,maxLines=2,overflow=TextOverflow.Ellipsis)
+                    Button(onClick=onOpen,modifier=Modifier.fillMaxWidth().heightIn(min=48.dp),
+                        shape=RoundedCornerShape(12.dp),colors=ButtonDefaults.buttonColors(containerColor=cinemaAccent,contentColor=cinemaBg)){
+                        Text(if(russian)"Подробнее" else "Details",fontWeight=FontWeight.SemiBold)
+                    }
+                }
+            }
+        }
+    }
     @Composable private fun Content(m:Model){
-        val bg=Color(0xff101214);val ink=Color(0xfff4f5f5);val muted=Color(0xffa5adb0);val accent=Color(0xffb0dacb)
-        MaterialTheme(colorScheme=darkColorScheme(background=bg,surface=Color(0xff1c2022),onSurface=ink,onBackground=ink,primary=accent)){
-            Column(Modifier.fillMaxSize().background(bg)){
-                Row(Modifier.fillMaxWidth().heightIn(min=58.dp).padding(horizontal=14.dp),verticalAlignment=Alignment.CenterVertically){
-                    TextButton(onClick={act(m,-1,if(m.kind=="browse")"menu" else "back")}){Text(if(m.kind=="browse")"☰" else "‹",fontSize=24.sp,color=ink)}
-                    Text(if(m.kind=="browse")"Lampa" else m.title,Modifier.weight(1f),fontSize=22.sp,fontWeight=FontWeight.Bold,color=ink,maxLines=1,overflow=TextOverflow.Ellipsis)
-                    if(m.kind=="browse")TextButton(onClick={act(m,-1,"search")}){Text(if(russian)"Поиск" else "Search",color=accent)}
-                    TextButton(onClick={bypassScreen=m.screen;clear()}){Text(if(russian)"Классика" else "Classic",fontSize=11.sp,color=muted)}
+        MaterialTheme(colorScheme=darkColorScheme(background=cinemaBg,surface=cinemaSurface,onSurface=cinemaInk,
+            onBackground=cinemaInk,primary=cinemaAccent,onPrimary=cinemaBg,outline=Color(0xff3a3c45))){
+            Column(Modifier.fillMaxSize().background(cinemaBg)){
+                Row(Modifier.fillMaxWidth().heightIn(min=56.dp).padding(horizontal=8.dp),verticalAlignment=Alignment.CenterVertically){
+                    TextButton(onClick={act(m,-1,if(m.kind=="browse")"menu" else "back")},contentPadding=PaddingValues(horizontal=8.dp)){
+                        Text(if(m.kind=="browse")"☰" else "‹",fontSize=25.sp,color=cinemaInk)
+                    }
+                    Text(if(m.kind=="browse")"Lampa Cinema" else m.title,Modifier.weight(1f),fontSize=20.sp,
+                        fontWeight=FontWeight.Bold,color=cinemaInk,maxLines=1,overflow=TextOverflow.Ellipsis)
+                    if(m.kind=="browse")TextButton(onClick={act(m,-1,"search")},contentPadding=PaddingValues(horizontal=8.dp)){
+                        Text(if(russian)"Поиск" else "Search",color=cinemaInk,fontSize=13.sp)
+                    }
+                    ClassicButton(m)
                 }
                 key(m.screen){
                     if(m.kind=="browse"){
                         val groups=remember(m.rows){rails(m.rows)}
-                        LazyColumn(Modifier.weight(1f),contentPadding=PaddingValues(bottom=24.dp),verticalArrangement=Arrangement.spacedBy(21.dp)){
-                            item{Text(m.title,Modifier.padding(start=20.dp,top=14.dp,end=20.dp),color=ink,fontSize=26.sp,fontWeight=FontWeight.SemiBold,maxLines=2,overflow=TextOverflow.Ellipsis)}
+                        val featured=groups.firstOrNull()?.second?.firstOrNull()
+                        LazyColumn(Modifier.weight(1f),contentPadding=PaddingValues(top=6.dp,bottom=20.dp),
+                            verticalArrangement=Arrangement.spacedBy(24.dp)){
+                            if(featured!=null&&m.rows[featured].image.isNotBlank())item{
+                                FeatureCard(m.rows[featured]){act(m,featured,"enter")}
+                            }
                             items(groups){group->
                                 val head=m.rows[group.first]
                                 Column(verticalArrangement=Arrangement.spacedBy(10.dp)){
-                                    Row(Modifier.fillMaxWidth().padding(horizontal=20.dp),verticalAlignment=Alignment.CenterVertically){
-                                        Text(head.title,Modifier.weight(1f),fontSize=19.sp,fontWeight=FontWeight.SemiBold,color=ink)
-                                        if(head.style=="rail-more")TextButton(onClick={act(m,group.first,"enter")}){Text(if(russian)"Все ›" else "All ›",color=accent)}
+                                    Row(Modifier.fillMaxWidth().padding(horizontal=16.dp),verticalAlignment=Alignment.CenterVertically){
+                                        Text(head.title,Modifier.weight(1f),fontSize=19.sp,fontWeight=FontWeight.SemiBold,
+                                            color=cinemaInk,maxLines=2,overflow=TextOverflow.Ellipsis)
+                                        if(head.style=="rail-more")TextButton(onClick={act(m,group.first,"enter")},
+                                            contentPadding=PaddingValues(horizontal=8.dp)){
+                                            Text(if(russian)"Все ›" else "All ›",color=cinemaMuted,fontSize=13.sp)
+                                        }
                                     }
-                                    LazyRow(contentPadding=PaddingValues(horizontal=20.dp),horizontalArrangement=Arrangement.spacedBy(12.dp)){
+                                    LazyRow(contentPadding=PaddingValues(horizontal=16.dp),horizontalArrangement=Arrangement.spacedBy(10.dp)){
                                         items(group.second){i->
                                             val row=m.rows[i]
-                                            Column(Modifier.width(132.dp).clickable{act(m,i,"enter")},verticalArrangement=Arrangement.spacedBy(4.dp)){
+                                            Column(Modifier.width(120.dp).clip(RoundedCornerShape(13.dp)).clickable{act(m,i,"enter")},
+                                                verticalArrangement=Arrangement.spacedBy(4.dp)){
                                                 Poster(row,Modifier.fillMaxWidth().aspectRatio(2f/3f))
-                                                Text(row.title,fontSize=14.sp,fontWeight=FontWeight.Medium,color=ink,maxLines=2,overflow=TextOverflow.Ellipsis)
-                                                if(row.detail.isNotBlank())Text(row.detail,color=muted,fontSize=12.sp,maxLines=1)
+                                                Text(row.title,fontSize=13.sp,fontWeight=FontWeight.Medium,color=cinemaInk,maxLines=2,overflow=TextOverflow.Ellipsis)
+                                                if(row.detail.isNotBlank())Text(row.detail,color=cinemaMuted,fontSize=11.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
                                             }
                                         }
                                     }
                                 }
                             }
                             val next=m.rows.indexOfFirst{it.style=="load-more"}
-                            if(next>=0)item{OutlinedButton(onClick={act(m,next,"enter")},modifier=Modifier.padding(horizontal=20.dp).fillMaxWidth()){Text(if(russian)"Загрузить ещё" else "Load more")}}
+                            if(next>=0)item{OutlinedButton(onClick={act(m,next,"enter")},modifier=Modifier.padding(horizontal=16.dp).fillMaxWidth()){
+                                Text(if(russian)"Загрузить ещё" else "Load more")
+                            }}
+                        }
+                        navModel.value?.let { nav->
+                            HorizontalDivider(color=Color(0xff24252b))
+                            Box(Modifier.fillMaxWidth().height(62.dp)){Navigation(nav)}
                         }
                     }else{
                         val hero=m.rows.firstOrNull()
-                        LazyColumn(Modifier.weight(1f),contentPadding=PaddingValues(20.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
+                        val actions=m.rows.indices.filter{m.rows[it].style=="action"}
+                        LazyColumn(Modifier.weight(1f),contentPadding=PaddingValues(bottom=24.dp),verticalArrangement=Arrangement.spacedBy(14.dp)){
                             if(hero!=null)item{
-                                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(16.dp),verticalAlignment=Alignment.CenterVertically){
-                                    Poster(hero,Modifier.width(114.dp).aspectRatio(2f/3f))
-                                    Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(8.dp)){
-                                        Text(hero.title,fontSize=25.sp,fontWeight=FontWeight.Bold,color=ink)
-                                        if(hero.detail.isNotBlank())Text(hero.detail,fontSize=13.sp,color=muted)
-                                        if(hero.value.isNotBlank())Text(hero.value,fontSize=13.sp,color=accent)
+                                BoxWithConstraints(Modifier.fillMaxWidth()){
+                                    val height=(maxWidth*.95f).coerceIn(220.dp,390.dp)
+                                    Box(Modifier.fillMaxWidth().height(height)){
+                                        Poster(hero,Modifier.fillMaxSize())
+                                        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
+                                            listOf(Color.Transparent,Color(0x220c0d10),Color(0xdb0c0d10),cinemaBg))))
+                                        Column(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(horizontal=20.dp,vertical=12.dp),
+                                            verticalArrangement=Arrangement.spacedBy(6.dp)){
+                                            Text(hero.title,fontSize=29.sp,fontWeight=FontWeight.Bold,color=cinemaInk,maxLines=3,
+                                                overflow=TextOverflow.Ellipsis,lineHeight=32.sp)
+                                            if(hero.detail.isNotBlank())Text(hero.detail,fontSize=13.sp,color=cinemaMuted,maxLines=4,overflow=TextOverflow.Ellipsis)
+                                            if(hero.value.isNotBlank())Text(hero.value,fontSize=13.sp,color=cinemaAccent,maxLines=2,overflow=TextOverflow.Ellipsis)
+                                        }
                                     }
                                 }
                             }
-                            itemsIndexed(m.rows){i,row->
-                                when(row.style){
-                                    "primary"->Button(onClick={act(m,i,"enter")},modifier=Modifier.fillMaxWidth().heightIn(min=48.dp),shape=RoundedCornerShape(12.dp)){Text(row.title,fontWeight=FontWeight.SemiBold)}
-                                    "action"->OutlinedButton(onClick={act(m,i,"enter")},modifier=Modifier.fillMaxWidth().heightIn(min=46.dp),shape=RoundedCornerShape(12.dp)){Text(row.title)}
-                                    "description"->Text(row.title,color=ink,fontSize=15.sp,lineHeight=22.sp,modifier=Modifier.clickable{act(m,i,"enter")}.padding(vertical=8.dp))
-                                    else->Unit
+                            items(m.rows.indices.filter{m.rows[it].style=="primary"}){i->
+                                Button(onClick={act(m,i,"enter")},modifier=Modifier.padding(horizontal=16.dp).fillMaxWidth().heightIn(min=50.dp),
+                                    shape=RoundedCornerShape(13.dp),colors=ButtonDefaults.buttonColors(containerColor=cinemaAccent,contentColor=cinemaBg)){
+                                    Text(m.rows[i].title,fontWeight=FontWeight.SemiBold)
                                 }
                             }
-                            item{TextButton(onClick={bypassScreen=m.screen;clear()}){Text(if(russian)"Сезоны, актёры и все подробности ›" else "Seasons, cast and all details ›",color=accent)}}
+                            if(actions.isNotEmpty())item{
+                                Column(Modifier.padding(horizontal=16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
+                                    actions.chunked(2).forEach{pair->
+                                        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                                            pair.forEach{i->
+                                                Button(onClick={act(m,i,"enter")},modifier=Modifier.weight(1f).heightIn(min=48.dp),
+                                                    shape=RoundedCornerShape(12.dp),colors=ButtonDefaults.buttonColors(containerColor=cinemaSurface,contentColor=cinemaInk),
+                                                    contentPadding=PaddingValues(horizontal=10.dp,vertical=8.dp)){
+                                                    Text(m.rows[i].title,fontSize=13.sp)
+                                                }
+                                            }
+                                            if(pair.size==1)Spacer(Modifier.weight(1f))
+                                        }
+                                    }
+                                }
+                            }
+                            items(m.rows.indices.filter{m.rows[it].style=="description"}){i->
+                                Text(m.rows[i].title,color=cinemaInk,fontSize=15.sp,lineHeight=22.sp,
+                                    modifier=Modifier.padding(horizontal=16.dp).clickable{act(m,i,"enter")})
+                            }
+                            item{TextButton(onClick={bypassScreen=m.screen;clear()},modifier=Modifier.padding(horizontal=8.dp)){
+                                Text(if(russian)"Сезоны, актёры и все подробности ›" else "Seasons, cast and all details ›",color=cinemaMuted)
+                            }}
                         }
                     }
                 }
@@ -326,8 +408,8 @@ class CleanMenus(private val activity: Activity, root: FrameLayout, private val 
         }
     }
     @Composable private fun Screen(m:Model){
-        val bg=Color(0xff111315);val surface=Color(0xff1b1e21);val ink=Color(0xfff0f2f4);val secondary=Color(0xffa4abb2)
-        val colors=darkColorScheme(background=bg,surface=surface,onSurface=ink,primary=Color(0xffa5d5c4),onBackground=ink)
+        val bg=cinemaBg;val surface=cinemaSurface;val ink=cinemaInk;val secondary=cinemaMuted
+        val colors=darkColorScheme(background=bg,surface=surface,onSurface=ink,primary=cinemaAccent,onPrimary=cinemaBg,onBackground=ink)
         MaterialTheme(colorScheme=colors){
             Column(Modifier.fillMaxSize().background(bg).padding(horizontal=16.dp)){
                 Row(Modifier.fillMaxWidth().heightIn(min=64.dp),verticalAlignment=Alignment.CenterVertically){
@@ -336,12 +418,12 @@ class CleanMenus(private val activity: Activity, root: FrameLayout, private val 
                     TextButton(onClick={bypassScreen=m.screen;clear()}){Text(if(russian)"Оригинал" else "Original",fontSize=12.sp)}
                 }
                 key(m.kind,m.title){
-                    LazyColumn(contentPadding=PaddingValues(bottom=20.dp),verticalArrangement=Arrangement.spacedBy(1.dp)){
+                    LazyColumn(contentPadding=PaddingValues(bottom=20.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
                         itemsIndexed(m.rows){index,row->
                             if(row.section){
                                 Text(row.title,Modifier.padding(start=12.dp,top=18.dp,bottom=5.dp),color=secondary,fontSize=12.sp,fontWeight=FontWeight.Medium)
                             }else{
-                                Surface(shape=RoundedCornerShape(8.dp),color=if(row.checked) Color(0xff243632) else bg,
+                                Surface(shape=RoundedCornerShape(13.dp),color=if(row.checked) Color(0xff30313a) else surface,
                                     modifier=Modifier.fillMaxWidth().clickable{act(m,index,"enter")}){
                                     Row(Modifier.padding(horizontal=15.dp,vertical=12.dp).heightIn(min=30.dp),verticalAlignment=Alignment.CenterVertically){
                                         Column(Modifier.weight(1f)){
