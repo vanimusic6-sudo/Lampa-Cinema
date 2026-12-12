@@ -60,6 +60,9 @@ jobs:
       - name: Install original offline profile avatars
         if: steps.parts.outputs.ready == 'true'
         run: python3 "$GITHUB_WORKSPACE/ci/profile-art.py" source tv
+      - name: Improve manual source selection
+        if: steps.parts.outputs.ready == 'true'
+        run: python3 "$GITHUB_WORKSPACE/ci/manual-sources.py" source tv
       - uses: actions/setup-java@v4
         if: steps.parts.outputs.ready == 'true'
         with:
