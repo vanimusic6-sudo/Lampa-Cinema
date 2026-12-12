@@ -39,6 +39,24 @@ jobs:
           unzip -q "$RUNNER_TEMP/pcore.zip" -d "$RUNNER_TEMP/pcore-src"
           mv "$RUNNER_TEMP/pcore-src/Pcore-1.0.15-Source" "$GITHUB_WORKSPACE/source"
           chmod +x source/gradlew
+      - name: Apply reviewed jsoup and Android compatibility update
+        if: steps.parts.outputs.ready == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          changes = [
+              ("source/composeApp/build.gradle.kts", "org.jsoup:jsoup:1.22.1", "org.jsoup:jsoup:1.24.1"),
+              ("source/gradle/libs.versions.toml", 'module = "com.android.tools:desugar_jdk_libs"', 'module = "com.android.tools:desugar_jdk_libs_nio"'),
+          ]
+          for filename, old, new in changes:
+              path = Path(filename)
+              text = path.read_text(encoding="utf-8")
+              if text.count(old) != 1:
+                  raise SystemExit(f"Unexpected dependency declaration: {filename}")
+              path.write_text(text.replace(old, new), encoding="utf-8")
+          PY
       - uses: actions/setup-java@v4
         if: steps.parts.outputs.ready == 'true'
         with:
