@@ -7,7 +7,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: pcore-tv-release-r8
+  group: pcore-tv-release-r8-signed
   cancel-in-progress: true
 jobs:
   build:
