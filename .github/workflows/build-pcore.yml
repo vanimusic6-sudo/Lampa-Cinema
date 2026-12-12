@@ -48,6 +48,9 @@ jobs:
       - name: Apply shared filmography snapshot and motion recovery
         if: steps.parts.outputs.ready == 'true'
         run: python3 "$GITHUB_WORKSPACE/ci/snapshot-motion.py" source mobile
+      - name: Apply character search and catalog parity
+        if: steps.parts.outputs.ready == 'true'
+        run: python3 "$GITHUB_WORKSPACE/ci/character-search.py" source mobile
       - name: Apply reviewed jsoup and Android compatibility update
         if: steps.parts.outputs.ready == 'true'
         shell: bash
