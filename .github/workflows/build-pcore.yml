@@ -2,7 +2,7 @@ name: Build Pcore mobile Release APK (R8)
 on:
   push:
     branches: ['build/pcore-mobile']
-    paths: ['pcore-mobile.zip.part*', '.github/workflows/build-pcore.yml']
+    paths: ['pcore-mobile.zip.part*', '.github/workflows/build-pcore.yml', 'ci/**']
   workflow_dispatch:
 permissions:
   contents: read
