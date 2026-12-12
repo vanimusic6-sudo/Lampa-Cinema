@@ -29,7 +29,7 @@ import kotlinx.coroutines.sync.withPermit
 import kotlin.time.TimeSource
 
 internal object PersonSnapshotRepository {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default + CoroutineExceptionHandler { _, _ -> })
     private val guard = Mutex()
     private val slots = Semaphore(3)
     private data class Entry(val value: PersonDetail, val saved: TimeSource.Monotonic.ValueTimeMark)
@@ -50,7 +50,9 @@ internal object PersonSnapshotRepository {
             cache[key]?.takeIf { it.saved.elapsedNow().inWholeMinutes < 15 }?.let { return it.value }
             pending[key] ?: scope.async(start = CoroutineStart.LAZY) {
                 try {
-                    val result = slots.withPermit { fetch(id, name, wiki, photo) }
+                    val result = try { slots.withPermit { fetch(id, name, wiki, photo) } }
+                    catch (cancelled: CancellationException) { throw cancelled }
+                    catch (_: Exception) { null }
                     if (result?.hasFilmography == true) guard.withLock {
                         cache.remove(key)
                         cache[key] = Entry(result, TimeSource.Monotonic.markNow())
@@ -64,6 +66,10 @@ internal object PersonSnapshotRepository {
         }
         return deferred.await()
     }
+
+    private suspend fun <T> safeAwait(task: Deferred<T>): T? = try { task.await() }
+        catch (cancelled: CancellationException) { if (!currentCoroutineContext().isActive) throw cancelled; null }
+        catch (_: Exception) { null }
 
     private suspend fun fetch(id: Int, name: String, wiki: String?, photo: String?): PersonDetail? = supervisorScope {
         val tmdb = async {
@@ -80,8 +86,8 @@ internal object PersonSnapshotRepository {
             }
             merged
         }
-        val primary = tmdb.await()
-        val alternative = public.await()
+        val primary = safeAwait(tmdb)
+        val alternative = safeAwait(public)
         val combined = if (primary != null && alternative != null) primary.mergeCredits(alternative)
             else primary ?: alternative ?: return@supervisorScope null
         registerPersonCredits(combined)
@@ -115,6 +121,7 @@ internal object PersonSnapshotRepository {
     }
     val metaScreenSettingsUiState''')
     p=ui/"features/details/components/DetailCastSection.kt"
+    edit(p,"import com.nuvio.app.features.details.preloadPersonCredits", "import com.nuvio.app.features.details.PersonSnapshotRepository")
     edit(p,"                            preloadPersonCredits(person)","                            PersonSnapshotRepository.warm(person)")
     p=root/"iosApp/Configuration/Version.xcconfig"
     edit(p,"CURRENT_PROJECT_VERSION=176","CURRENT_PROJECT_VERSION=177")
@@ -156,7 +163,9 @@ internal object PersonSnapshotRepository {
             cache[key]?.takeIf { android.os.SystemClock.elapsedRealtime() - it.saved < 900_000L }?.let { return it.value }
             pending[key] ?: scope.async(start = CoroutineStart.LAZY) {
                 try {
-                    val result = slots.withPermit { fetch(service, id, name, photo) }
+                    val result = try { slots.withPermit { fetch(service, id, name, photo) } }
+                    catch (cancelled: CancellationException) { throw cancelled }
+                    catch (_: Exception) { null }
                     if (result?.hasFilmography == true) guard.withLock {
                         cache.remove(key)
                         cache[key] = Entry(result, android.os.SystemClock.elapsedRealtime())
@@ -171,6 +180,10 @@ internal object PersonSnapshotRepository {
         return deferred.await()
     }
 
+    private suspend fun <T> safeAwait(task: Deferred<T>): T? = try { task.await() }
+        catch (cancelled: CancellationException) { if (!currentCoroutineContext().isActive) throw cancelled; null }
+        catch (_: Exception) { null }
+
     private suspend fun fetch(service: TmdbMetadataService, id: Int, name: String, photo: String?): PersonDetail? = supervisorScope {
         val tmdb = async {
             service.cachedPersonDetail(id) ?: withTimeoutOrNull(5_500) { service.fetchPersonDetail(id) }
@@ -181,7 +194,7 @@ internal object PersonSnapshotRepository {
             publicFilmography(id, name, photo, entries)
         }
         val reserve = Cinemeta.shared.person(id, name, photo)
-        val combined = listOfNotNull(tmdb.await(), wiki.await(), reserve).reduceOrNull { a, b -> a.mergeCredits(b) }
+        val combined = listOfNotNull(safeAwait(tmdb), safeAwait(wiki), reserve).reduceOrNull { a, b -> a.mergeCredits(b) }
             ?: return@supervisorScope null
         combined.filmography().values.flatten().forEach {
             CapsuleSources.rememberCredit(it.apiType, it.id, it.imdbId, it.name)

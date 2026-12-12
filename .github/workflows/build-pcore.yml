@@ -2,7 +2,7 @@ name: Build Pcore tv Release APK (R8)
 on:
   push:
     branches: ['build/pcore-tv']
-    paths: ['pcore-tv.zip.part*', '.github/workflows/build-pcore.yml']
+    paths: ['pcore-tv.zip.part*', '.github/workflows/build-pcore.yml', 'ci/**']
   workflow_dispatch:
 permissions:
   contents: read
