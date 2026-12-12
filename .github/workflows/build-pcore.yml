@@ -45,6 +45,9 @@ jobs:
       - name: Apply Pcore UX and search improvements
         if: steps.parts.outputs.ready == 'true'
         run: python3 "$GITHUB_WORKSPACE/ci/ux-search.py" source mobile
+      - name: Apply shared filmography snapshot and motion recovery
+        if: steps.parts.outputs.ready == 'true'
+        run: python3 "$GITHUB_WORKSPACE/ci/snapshot-motion.py" source mobile
       - name: Apply reviewed jsoup and Android compatibility update
         if: steps.parts.outputs.ready == 'true'
         shell: bash
