@@ -7,7 +7,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: pcore-mobile
+  group: pcore-mobile-fresh
   cancel-in-progress: true
 jobs:
   build:
