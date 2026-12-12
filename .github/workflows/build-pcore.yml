@@ -7,11 +7,11 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: pcore-mobile-fresh
+  group: pcore-mobile-bounded-memory
   cancel-in-progress: true
 jobs:
   build:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
         with:
@@ -81,10 +81,16 @@ jobs:
             echo "NUVIO_RELEASE_KEY_PASSWORD=$PCORE_KEY_PASSWORD"
             echo "NUVIO_RELEASE_STORE_PASSWORD=$PCORE_STORE_PASSWORD"
           } >> "$GITHUB_ENV"
+      - name: Check runner resources
+        if: steps.parts.outputs.ready == 'true'
+        run: |
+          free -h
+          df -h "$GITHUB_WORKSPACE"
+          if [[ -r /sys/fs/cgroup/memory.max ]]; then cat /sys/fs/cgroup/memory.max; fi
       - name: Build APK
         if: steps.parts.outputs.ready == 'true'
         working-directory: source
-        run: ./gradlew :androidApp:assembleFullDebug -Pnuvio.android.distribution=full -Pnuvio.ios.distribution=appstore --stacktrace
+        run: ./gradlew :androidApp:assembleFullDebug -Pnuvio.android.distribution=full -Pnuvio.ios.distribution=appstore --stacktrace --no-daemon --max-workers=1 --no-parallel --build-cache -Dorg.gradle.jvmargs="-Xmx4096m -XX:MaxMetaspaceSize=768m -Dfile.encoding=UTF-8" -Pkotlin.compiler.execution.strategy=in-process
       - uses: actions/upload-artifact@v4
         if: steps.parts.outputs.ready == 'true'
         with:
