@@ -14,7 +14,7 @@ p=base/"SkazAccountDialog.kt"
 edit(p,"internal fun showSkazAccount(context: Context, sources: CapsuleSources) {","internal fun showSkazAccount(context: Context, sources: CapsuleSources, onLinked: (() -> Unit)? = null): Boolean {")
 edit(p,"    val activity = context.activity() ?: return\n    if (activity.isFinishing || activity.isDestroyed) return","    val activity = context.activity() ?: return false\n    if (activity.isFinishing || activity.isDestroyed) return false")
 edit(p,'        status.text = if (linked) "Аккаунт Skaz подключён." else "Подключи аккаунт Skaz с действующей подпиской."',
-'''        status.text = if (linked) "Аккаунт Skaz подключён.\\\\nСрок подписки: сервер не сообщил дату окончания." else "Подключи аккаунт Skaz с действующей подпиской."''')
+'''        status.text = if (linked) "Аккаунт Skaz подключён.\\nСрок подписки: сервер не сообщил дату окончания." else "Подключи аккаунт Skaz с действующей подпиской."''')
 edit(p,"                    SkazPairingState.Approved -> showLinked(true)",'''                    SkazPairingState.Approved -> {
                         showLinked(true)
                         if (onLinked != null) {
@@ -61,6 +61,7 @@ actual object AddonStorage {''')
     end=s.index("\n        }\n\n        fun openPartyMedia",start)
     body=s[start:end]
     s=s[:start]+'''            fun openStreams() {
+                if (ProfileRepository.activeProfileId != activePlaybackProfileId) return
 '''+ "\n".join("    "+line if line.strip() else line for line in body.splitlines())+'''
             }
             if (PlaybackAvailability.current().needsBuiltinAccount(type, videoId)) {
@@ -104,8 +105,8 @@ else:
     start=s.index(anchor);end=s.index("\n                }",s.index("                val playTitleManually:",start))+len("\n                }")
     chunk=s[start:end]
     for callback,expr in [("onPlayClick","video.id, video"),("onPlayManuallyClick","video.id, video"),("onPlayClick","videoId"),("onPlayManuallyClick","videoId")]:
-        marker="                    "+callback+"(\n"
-        pos=chunk.index(marker)
+        marker="\n                    "+callback+"(\n"
+        pos=chunk.index(marker)+1
         closing=chunk.index("\n                    )",pos)+len("\n                    )")
         original=chunk[pos:closing]
         # distinguish processed lines by indentation
