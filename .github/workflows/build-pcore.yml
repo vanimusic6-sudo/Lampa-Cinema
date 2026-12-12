@@ -45,6 +45,9 @@ jobs:
       - name: Apply TV rendering improvements
         if: steps.parts.outputs.ready == 'true'
         run: python3 "$GITHUB_WORKSPACE/ci/tv-rendering.py" source
+      - name: Apply TV episode and search improvements
+        if: steps.parts.outputs.ready == 'true'
+        run: python3 "$GITHUB_WORKSPACE/ci/tv-metadata.py" source
       - uses: actions/setup-java@v4
         if: steps.parts.outputs.ready == 'true'
         with:
