@@ -1,7 +1,0 @@
-# 0.3.8 DEV
-
-Based on the local 0.3.7 source/archive and APK (no Git metadata). Movie detail layout inspired by the user-supplied `atv.js` (Plymo Apple TV Style). The third-party file does not declare a license, so it is not included or executed; the local implementation uses Lampa's own existing template, event data, and independent CSS and JS. No new dependencies. Existing GPL-2.0-only code and notices retained.
-
-The Android shell and executable code are unchanged. Local web assets include `hero.js` and the updated `layout.css`. The full TMDB response already includes title logos: no extra metadata requests. A localized logo is optional; text remains in the DOM, and the original title stays visible when artwork is missing or fails. The wide layout requires actual loaded backdrop art. Plugin buttons retain the native DOM and handlers. Restricted content follows existing Lampa policy. Existing custom ATV plugin cards are not modified by this script.
-
-Validation: JavaScript syntax, Chromium fixture tests on six viewports (eight visible actions and a hidden action), cast text escaping, idempotence, artwork success/failure/absent and restricted content scenarios, APK ZIP integrity and APK Signature Scheme v2 digest/RSA verification against the pinned certificate. No Android device runtime test, no full native rebuild. APK packaged from 0.3.7 with updated web assets and manifest version 21 / 0.3.8. No changes made to Git branches.

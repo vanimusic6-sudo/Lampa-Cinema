@@ -1,7 +1,0 @@
-# 0.7.0 — Warm Cinema
-
-Builds the original Lampa runtime and Android shell again, preserving package ID, signing certificate, WebView origin and storage configuration from 0.5.1. The standalone 0.6 experiment is archived on experiment-standalone-0.6.0 and is not the APK target.
-
-Compose currently owns the warm lamp startup, compatible home rails, compatible text-only menu and simple choice lists. The existing renderer remains intact on other screens, including account, sync, TMDB/CUB, advanced settings, player and arbitrary plugin UI. No DOM is scoped, hidden or reparented by the native bridge. The ellipsis on the home page reveals the complete current renderer, including arbitrary plugin header controls. The old plugin installation workflow is retained. Data, permissions, provider and plugin behavior still require real-device integration tests. No new provider code, keys, dependencies or arbitrary JavaScript execution API.
-
-Design: warm graphite, amber, cream, real artwork, restrained typography. The old lamp silhouette and pull-cord animation return. Legacy views share a warm scoped style rather than the former collection of experimental CSS overlays. Native migration is intentionally incomplete: preserve functions over a lossy projection. The full detail and settings views are still HTML. No live visual acceptance is claimed. Original Lampa license preserved; distribution compatibility of GPL-2.0-only with the AndroidX stack still requires review.

@@ -1,7 +1,0 @@
-# Cinema 0.7.4 — release hardening candidate
-
-This is not a release certification. The 0.7.3 signed build succeeded; the previous landscape emulator smoke run passed settings and return assertions, but the phone emulator crashed at the host level. The captured landscape home was offline, so live provider search/playback, account sync and actual TV D-pad behavior remain unverified.
-
-Changes: frame deduplication, background JSON parsing, queued search query, bounded retained screen state, persistent standard video UI during buffering, native cast/episode cards, detail rating and tagline, search request watchdog and stale-response filtering, native search source selection, clearer offline state, TV settings grid, subtle focus scale. User data, app ID, app origin and signing certificate remain unchanged. No new third-party dependencies. Source and plugin semantics are retained, but arbitrary HTML plugins still use the scoped surface protocol. Native artwork is restricted to the TMDB CDN; non-TMDB poster handling is not complete. Existing GPL-2.0-only / dependency distribution review is still required before publishing.
-
-CI now uses Android 34 software rendering with Vulkan disabled and verifies startup, settings, return and typing in the actual search field. Screenshot success does not prove external provider availability, download completion, account synchronization, real device navigation, accessibility or performance.

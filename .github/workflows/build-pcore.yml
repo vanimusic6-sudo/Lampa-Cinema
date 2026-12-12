@@ -1,0 +1,94 @@
+name: Build Pcore mobile APK
+on:
+  push:
+    branches: ['build/pcore-mobile']
+    paths: ['pcore-mobile.zip.part*', '.github/workflows/build-pcore.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: pcore-mobile
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check archive parts
+        id: parts
+        shell: bash
+        run: |
+          set -euo pipefail
+          for n in $(seq -w 01 04); do
+            if [[ ! -f "pcore-mobile.zip.part$n" ]]; then
+              echo "ready=false" >> "$GITHUB_OUTPUT"
+              echo "Waiting for all 4 archive parts"
+              exit 0
+            fi
+          done
+          echo "ready=true" >> "$GITHUB_OUTPUT"
+      - name: Restore and verify source
+        if: steps.parts.outputs.ready == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          for n in $(seq -w 01 04); do cat "pcore-mobile.zip.part$n"; done > "$RUNNER_TEMP/pcore.zip"
+          echo "e3e08f34f81444dc474377eb33d6a8b39ab9e4cc114db0902994b299827da832  $RUNNER_TEMP/pcore.zip" | sha256sum -c -
+          unzip -q "$RUNNER_TEMP/pcore.zip" -d "$RUNNER_TEMP/pcore-src"
+          mv "$RUNNER_TEMP/pcore-src/Pcore-1.0.15-Source" "$GITHUB_WORKSPACE/source"
+          chmod +x source/gradlew
+      - uses: actions/setup-java@v4
+        if: steps.parts.outputs.ready == 'true'
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        if: steps.parts.outputs.ready == 'true'
+      - name: Prepare local properties and signing
+        if: steps.parts.outputs.ready == 'true'
+        working-directory: source
+        env:
+          LOCAL_PROPERTIES_BASE64: ${{ secrets.PCORE_MOBILE_LOCAL_PROPERTIES_BASE64 }}
+          LOCAL_DEV_PROPERTIES_BASE64: ''
+          PCORE_KEYSTORE: ${{ secrets.PCORE_MOBILE_KEYSTORE_BASE64 }}
+          PCORE_ALIAS: ${{ secrets.PCORE_MOBILE_KEY_ALIAS }}
+          PCORE_KEY_PASSWORD: ${{ secrets.PCORE_MOBILE_KEY_PASSWORD }}
+          PCORE_STORE_PASSWORD: ${{ secrets.PCORE_MOBILE_STORE_PASSWORD }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          printf '%s' "$LOCAL_PROPERTIES_BASE64" | base64 --decode > local.properties
+          sed -i -E '/^[[:space:]]*(sdk\.dir|NUVIO_RELEASE_STORE_FILE)[[:space:]]*=/d' local.properties
+          printf '%s' "$LOCAL_DEV_PROPERTIES_BASE64" | base64 --decode > local.dev.properties
+          if [[ -n "$PCORE_KEYSTORE" ]]; then
+            : "${PCORE_ALIAS:?Missing key alias}"
+            : "${PCORE_KEY_PASSWORD:?Missing key password}"
+            : "${PCORE_STORE_PASSWORD:?Missing store password}"
+            printf '%s' "$PCORE_KEYSTORE" | base64 --decode > "$RUNNER_TEMP/pcore.jks"
+          else
+            echo '::warning::No persistent signing key; APK may require a fresh installation.'
+            PCORE_ALIAS=androiddebugkey
+            PCORE_KEY_PASSWORD=android
+            PCORE_STORE_PASSWORD=android
+            keytool -genkeypair -keystore "$RUNNER_TEMP/pcore.jks" -storepass android -alias androiddebugkey -keypass android -dname 'CN=Android Debug,O=Android,C=US' -keyalg RSA -keysize 2048 -validity 10000
+          fi
+          {
+            echo "NUVIO_RELEASE_STORE_FILE=$RUNNER_TEMP/pcore.jks"
+            echo "NUVIO_RELEASE_KEY_ALIAS=$PCORE_ALIAS"
+            echo "NUVIO_RELEASE_KEY_PASSWORD=$PCORE_KEY_PASSWORD"
+            echo "NUVIO_RELEASE_STORE_PASSWORD=$PCORE_STORE_PASSWORD"
+          } >> "$GITHUB_ENV"
+      - name: Build APK
+        if: steps.parts.outputs.ready == 'true'
+        working-directory: source
+        run: ./gradlew :androidApp:assembleFullDebug -Pnuvio.android.distribution=full -Pnuvio.ios.distribution=appstore --stacktrace
+      - uses: actions/upload-artifact@v4
+        if: steps.parts.outputs.ready == 'true'
+        with:
+          name: Pcore-mobile-APK
+          path: source/androidApp/build/outputs/apk/full/debug/*.apk
+          if-no-files-found: error
+          retention-days: 7
