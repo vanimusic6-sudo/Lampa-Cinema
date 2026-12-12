@@ -51,6 +51,9 @@ jobs:
       - name: Apply shared filmography snapshot and motion recovery
         if: steps.parts.outputs.ready == 'true'
         run: python3 "$GITHUB_WORKSPACE/ci/snapshot-motion.py" source tv
+      - name: Apply character search and catalog parity
+        if: steps.parts.outputs.ready == 'true'
+        run: python3 "$GITHUB_WORKSPACE/ci/character-search.py" source tv
       - uses: actions/setup-java@v4
         if: steps.parts.outputs.ready == 'true'
         with:
