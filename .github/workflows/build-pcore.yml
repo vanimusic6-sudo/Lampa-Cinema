@@ -1,4 +1,4 @@
-name: Build Pcore mobile APK
+name: Build Pcore mobile Release APK (R8)
 on:
   push:
     branches: ['build/pcore-mobile']
@@ -7,7 +7,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: pcore-mobile-bounded-memory
+  group: pcore-mobile-release-r8
   cancel-in-progress: true
 jobs:
   build:
@@ -85,10 +85,18 @@ jobs:
           free -h
           df -h "$GITHUB_WORKSPACE"
           if [[ -r /sys/fs/cgroup/memory.max ]]; then cat /sys/fs/cgroup/memory.max; fi
-      - name: Build APK
+      - name: Build Release APK with R8
+        env:
+          CI_USE_DEBUG_SIGNING: 'false'
         if: steps.parts.outputs.ready == 'true'
         working-directory: source
-        run: ./gradlew :androidApp:assembleFullDebug -Pnuvio.android.distribution=full -Pnuvio.ios.distribution=appstore --stacktrace --no-daemon --max-workers=1 --no-parallel --build-cache -Dorg.gradle.jvmargs="-Xmx4096m -XX:MaxMetaspaceSize=768m -Dfile.encoding=UTF-8" -Pkotlin.compiler.execution.strategy=in-process
+        run: ./gradlew :androidApp:assembleFullRelease -Pnuvio.android.distribution=full -Pnuvio.ios.distribution=appstore -PreleaseMinifyEnabled=true --stacktrace --no-daemon --max-workers=1 --no-parallel --build-cache -Dorg.gradle.jvmargs="-Xmx4096m -XX:MaxMetaspaceSize=768m -Dfile.encoding=UTF-8" -Pkotlin.compiler.execution.strategy=in-process
+      - name: Verify R8 output
+        if: steps.parts.outputs.ready == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -s source/androidApp/build/outputs/mapping/fullRelease/mapping.txt
       - name: Verify APK signing certificate
         if: steps.parts.outputs.ready == 'true'
         shell: bash
@@ -98,7 +106,7 @@ jobs:
           apksigner="$(find "$sdk/build-tools" -type f -name apksigner | sort -V | tail -n 1)"
           [[ -x "$apksigner" ]]
           shopt -s nullglob
-          apks=(source/androidApp/build/outputs/apk/full/debug/*.apk)
+          apks=(source/androidApp/build/outputs/apk/full/release/*.apk)
           (( ${#apks[@]} > 0 ))
           for apk in "${apks[@]}"; do
             result="$("$apksigner" verify --print-certs "$apk")"
@@ -108,7 +116,14 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: steps.parts.outputs.ready == 'true'
         with:
-          name: Pcore-mobile-APK
-          path: source/androidApp/build/outputs/apk/full/debug/*.apk
+          name: Pcore-mobile-Release-APK
+          path: source/androidApp/build/outputs/apk/full/release/*.apk
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@v4
+        if: steps.parts.outputs.ready == 'true'
+        with:
+          name: Pcore-mobile-R8-mapping
+          path: source/androidApp/build/outputs/mapping/fullRelease/mapping.txt
           if-no-files-found: error
           retention-days: 7
