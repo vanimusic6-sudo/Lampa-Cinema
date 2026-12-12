@@ -42,6 +42,9 @@ jobs:
       - name: Apply actor filmography and metadata fixes
         if: steps.parts.outputs.ready == 'true'
         run: python3 "$GITHUB_WORKSPACE/ci/actor-metadata.py" source tv
+      - name: Apply TV rendering improvements
+        if: steps.parts.outputs.ready == 'true'
+        run: python3 "$GITHUB_WORKSPACE/ci/tv-rendering.py" source
       - uses: actions/setup-java@v4
         if: steps.parts.outputs.ready == 'true'
         with:
