@@ -52,10 +52,10 @@ jobs:
         env:
           LOCAL_PROPERTIES_BASE64: ${{ secrets.PCORE_TV_LOCAL_PROPERTIES_BASE64 }}
           LOCAL_DEV_PROPERTIES_BASE64: ${{ secrets.PCORE_TV_LOCAL_DEV_PROPERTIES_BASE64 }}
-          PCORE_KEYSTORE: ${{ secrets.PCORE_TV_KEYSTORE_BASE64 }}
-          PCORE_ALIAS: ${{ secrets.PCORE_TV_KEY_ALIAS }}
-          PCORE_KEY_PASSWORD: ${{ secrets.PCORE_TV_KEY_PASSWORD }}
-          PCORE_STORE_PASSWORD: ${{ secrets.PCORE_TV_STORE_PASSWORD }}
+          PCORE_KEYSTORE: ${{ secrets.PCORE_SIGNING_KEYSTORE_BASE64 }}
+          PCORE_ALIAS: pcore
+          PCORE_KEY_PASSWORD: ${{ secrets.PCORE_SIGNING_PASSWORD }}
+          PCORE_STORE_PASSWORD: ${{ secrets.PCORE_SIGNING_PASSWORD }}
         shell: bash
         run: |
           set -euo pipefail
@@ -63,17 +63,15 @@ jobs:
           printf '%s' "$LOCAL_PROPERTIES_BASE64" | base64 --decode > local.properties
           sed -i -E '/^[[:space:]]*(sdk\.dir|NUVIO_RELEASE_STORE_FILE)[[:space:]]*=/d' local.properties
           printf '%s' "$LOCAL_DEV_PROPERTIES_BASE64" | base64 --decode > local.dev.properties
-          if [[ -n "$PCORE_KEYSTORE" ]]; then
-            : "${PCORE_ALIAS:?Missing key alias}"
-            : "${PCORE_KEY_PASSWORD:?Missing key password}"
-            : "${PCORE_STORE_PASSWORD:?Missing store password}"
-            printf '%s' "$PCORE_KEYSTORE" | base64 --decode > "$RUNNER_TEMP/pcore.jks"
-          else
-            echo '::warning::No persistent signing key; APK may require a fresh installation.'
-            PCORE_ALIAS=androiddebugkey
-            PCORE_KEY_PASSWORD=android
-            PCORE_STORE_PASSWORD=android
-            keytool -genkeypair -keystore "$RUNNER_TEMP/pcore.jks" -storepass android -alias androiddebugkey -keypass android -dname 'CN=Android Debug,O=Android,C=US' -keyalg RSA -keysize 2048 -validity 10000
+          if [[ -z "$PCORE_KEYSTORE" || -z "$PCORE_STORE_PASSWORD" ]]; then
+            echo '::error::Configure PCORE_SIGNING_KEYSTORE_BASE64 and PCORE_SIGNING_PASSWORD in repository Actions secrets. Temporary signing is disabled.'
+            exit 1
+          fi
+          printf '%s' "$PCORE_KEYSTORE" | base64 --decode > "$RUNNER_TEMP/pcore.jks"
+          actual="$(keytool -exportcert -alias "$PCORE_ALIAS" -keystore "$RUNNER_TEMP/pcore.jks" -storepass:env PCORE_STORE_PASSWORD | sha256sum | cut -d ' ' -f 1)"
+          if [[ "$actual" != "86c724c82dfdc8e1f5d208d75aec23e6a831f62db3d2aa8db7b24d5d59e1e016" ]]; then
+            echo '::error::Unexpected Pcore certificate. Refusing to build with a different signing key.'
+            exit 1
           fi
           {
             echo "NUVIO_RELEASE_STORE_FILE=$RUNNER_TEMP/pcore.jks"
@@ -91,6 +89,22 @@ jobs:
         if: steps.parts.outputs.ready == 'true'
         working-directory: source
         run: ./gradlew :app:testFullDebugUnitTest --tests 'com.nuvio.tv.updater.*' --tests 'com.nuvio.tv.ui.screens.settings.SettingsStructureTest' :app:assembleFullDebug --stacktrace --no-daemon --max-workers=1 --no-parallel --build-cache -Dorg.gradle.jvmargs="-Xmx4096m -XX:MaxMetaspaceSize=768m -Dfile.encoding=UTF-8" -Pkotlin.compiler.execution.strategy=in-process
+      - name: Verify APK signing certificate
+        if: steps.parts.outputs.ready == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk="${ANDROID_SDK_ROOT:-${ANDROID_HOME:?Android SDK missing}}"
+          apksigner="$(find "$sdk/build-tools" -type f -name apksigner | sort -V | tail -n 1)"
+          [[ -x "$apksigner" ]]
+          shopt -s nullglob
+          apks=(source/app/build/outputs/apk/full/debug/*.apk)
+          (( ${#apks[@]} > 0 ))
+          for apk in "${apks[@]}"; do
+            result="$("$apksigner" verify --print-certs "$apk")"
+            actual="$(printf '%s\n' "$result" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p')"
+            [[ "$actual" == "86c724c82dfdc8e1f5d208d75aec23e6a831f62db3d2aa8db7b24d5d59e1e016" ]] || { echo "::error::Unexpected APK signature: $apk"; exit 1; }
+          done
       - uses: actions/upload-artifact@v4
         if: steps.parts.outputs.ready == 'true'
         with:
