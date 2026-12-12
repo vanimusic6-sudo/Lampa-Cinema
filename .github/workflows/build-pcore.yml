@@ -103,6 +103,72 @@ jobs:
           free -h
           df -h "$GITHUB_WORKSPACE"
           if [[ -r /sys/fs/cgroup/memory.max ]]; then cat /sys/fs/cgroup/memory.max; fi
+      - name: Test permanent signing before Gradle
+        if: steps.parts.outputs.ready == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk="${ANDROID_SDK_ROOT:-${ANDROID_HOME:?Android SDK missing}}"
+          apksigner="$(find "$sdk/build-tools" -type f -name apksigner | sort -V | tail -n 1)"
+          tools="$(dirname "$apksigner")"
+          jar="$tools/lib/apksigner.jar"
+          test -x "$apksigner"
+          test -f "$jar"
+          test -x "$tools/aapt2"
+          dir="$RUNNER_TEMP/pcore-signing-check"
+          mkdir -p "$dir"
+          cat > "$dir/VerifyPcore.java" <<'JAVA'
+          import com.android.apksig.ApkVerifier;
+          import java.io.File;
+          import java.security.MessageDigest;
+          import java.util.HexFormat;
+          public class VerifyPcore {
+              public static void main(String[] args) throws Exception {
+                  var result = new ApkVerifier.Builder(new File(args[0])).build().verify();
+                  if (!result.isVerified()) {
+                      System.err.println("APK cryptographic verification failed: " + result.getErrors());
+                      System.exit(2);
+                  }
+                  var certs = result.getSignerCertificates();
+                  if (certs.size() != 1) {
+                      System.err.println("Expected exactly one signer; got " + certs.size());
+                      System.exit(3);
+                  }
+                  var actual = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(certs.get(0).getEncoded()));
+                  System.out.println("APK signer SHA-256: " + actual);
+                  if (!actual.equals(args[1])) {
+                      System.err.println("Unexpected certificate; expected " + args[1]);
+                      System.exit(4);
+                  }
+              }
+          }
+          JAVA
+          javac -cp "$jar" -d "$dir" "$dir/VerifyPcore.java"
+          {
+            printf 'APKSIGNER=%q\n' "$apksigner"
+            printf 'PCORE_VERIFY_CP=%q\n' "$dir:$jar"
+            cat <<'SH'
+          verify_pcore() {
+            java -cp "$PCORE_VERIFY_CP" VerifyPcore "$1" "86c724c82dfdc8e1f5d208d75aec23e6a831f62db3d2aa8db7b24d5d59e1e016"
+          }
+          sign_pcore() {
+            "$APKSIGNER" sign --ks "$NUVIO_RELEASE_STORE_FILE" --ks-key-alias "$NUVIO_RELEASE_KEY_ALIAS" --ks-pass env:NUVIO_RELEASE_STORE_PASSWORD --key-pass env:NUVIO_RELEASE_KEY_PASSWORD --v4-signing-enabled false --out "$2" "$1"
+          }
+          SH
+          } > "$RUNNER_TEMP/pcore-signing-tools.sh"
+          source "$RUNNER_TEMP/pcore-signing-tools.sh"
+          platform="$(find "$sdk/platforms" -mindepth 2 -maxdepth 2 -name android.jar | sort -V | tail -n 1)"
+          test -f "$platform"
+          cat > "$dir/AndroidManifest.xml" <<'XML'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.pcore.signingcheck">
+              <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="35"/>
+              <application android:hasCode="false"/>
+          </manifest>
+          XML
+          "$tools/aapt2" link -I "$platform" --manifest "$dir/AndroidManifest.xml" -o "$dir/unsigned.apk"
+          sign_pcore "$dir/unsigned.apk" "$dir/signed.apk"
+          verify_pcore "$dir/signed.apk"
+          rm -f "$dir/unsigned.apk" "$dir/signed.apk"
       - name: Build Release APK with R8
         env:
           CI_USE_DEBUG_SIGNING: 'false'
@@ -115,38 +181,25 @@ jobs:
         run: |
           set -euo pipefail
           test -s source/androidApp/build/outputs/mapping/fullRelease/mapping.txt
-      - name: Sign release APKs with permanent key and verify certificate
+      - name: Sign and cryptographically verify release APKs
         if: steps.parts.outputs.ready == 'true'
         shell: bash
         run: |
           set -euo pipefail
-          sdk="${ANDROID_SDK_ROOT:-${ANDROID_HOME:?Android SDK missing}}"
-          apksigner="$(find "$sdk/build-tools" -type f -name apksigner | sort -V | tail -n 1)"
-          [[ -x "$apksigner" ]]
-          expected="86c724c82dfdc8e1f5d208d75aec23e6a831f62db3d2aa8db7b24d5d59e1e016"
+          source "$RUNNER_TEMP/pcore-signing-tools.sh"
           shopt -s nullglob
           apks=(source/androidApp/build/outputs/apk/full/release/*.apk)
           (( ${#apks[@]} > 0 ))
           tmpdir="$(mktemp -d "$RUNNER_TEMP/pcore-signed.XXXXXX")"
           trap 'rm -rf -- "$tmpdir"' EXIT
-          certificate_digest() {
-            local result
-            result="$("$apksigner" verify --print-certs "$1")" || return 1
-            printf '%s\n' "$result" | awk -F ': ' '/^Signer #[0-9]+ certificate SHA-256 digest: / {print tolower($2)}'
-          }
           for apk in "${apks[@]}"; do
-            actual="$(certificate_digest "$apk")" || actual=""
-            if [[ "$actual" != "$expected" ]]; then
-              echo "Applying permanent Pcore signature to $(basename "$apk")"
+            if ! verify_pcore "$apk"; then
               signed="$tmpdir/$(basename "$apk")"
-              "$apksigner" sign --ks "$NUVIO_RELEASE_STORE_FILE" --ks-key-alias "$NUVIO_RELEASE_KEY_ALIAS" --ks-pass env:NUVIO_RELEASE_STORE_PASSWORD --key-pass env:NUVIO_RELEASE_KEY_PASSWORD --v4-signing-enabled false --out "$signed" "$apk"
-              actual="$(certificate_digest "$signed")"
-              [[ "$actual" == "$expected" ]] || { echo "::error::Signed APK certificate mismatch: $apk"; exit 1; }
+              sign_pcore "$apk" "$signed"
+              verify_pcore "$signed"
               mv -- "$signed" "$apk"
             fi
-            actual="$(certificate_digest "$apk")"
-            [[ "$actual" == "$expected" ]] || { echo "::error::Final APK certificate mismatch: $apk"; exit 1; }
-            echo "Verified permanent certificate: $(basename "$apk")"
+            verify_pcore "$apk"
           done
       - uses: actions/upload-artifact@v4
         if: steps.parts.outputs.ready == 'true'
