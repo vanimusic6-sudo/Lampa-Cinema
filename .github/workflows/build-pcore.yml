@@ -66,6 +66,9 @@ jobs:
       - name: Repair filmography and search regressions
         if: steps.parts.outputs.ready == 'true'
         run: python3 "$GITHUB_WORKSPACE/ci/regression-repair.py" source tv
+      - name: Apply verified search planner and recovery states
+        if: steps.parts.outputs.ready == 'true'
+        run: python3 "$GITHUB_WORKSPACE/ci/verified-regressions.py" source tv
       - uses: actions/setup-java@v4
         if: steps.parts.outputs.ready == 'true'
         with:
