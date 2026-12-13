@@ -229,7 +229,8 @@ internal actual suspend fun enrichPersonCredit(item: MetaPreview): MetaPreview {
         onBack = onBack,
         onOpenMeta = { preview ->
             val verifiedImdb = preview.imdbId?.takeIf { it.matches(Regex("tt[0-9]{5,12}")) }
-            navController.openPreview(preview.copy(id = verifiedImdb ?: preview.id))
+            val canonicalId = preview.id.takeIf { it.matches(Regex("tmdb:[1-9][0-9]{0,8}")) } ?: verifiedImdb ?: preview.id
+            navController.openPreview(preview.copy(id = canonicalId))
         },''')
     p = common / "features/home/components/HomeCatalogSection.kt"
     replace(p, '''        onViewAllClick = onViewAllClick,
@@ -408,7 +409,8 @@ else:
     p = tv / "ui/screens/cast/CastDetailScreen.kt"
     replace(p, '''                                onNavigateToDetail(item.id, item.apiType, null)''',
 '''                                val verifiedImdb = item.imdbId?.takeIf { it.matches(Regex("tt[0-9]{5,12}")) }
-                                onNavigateToDetail(verifiedImdb ?: item.id, item.apiType, null)''')
+                                val canonicalId = item.id.takeIf { it.matches(Regex("tmdb:[1-9][0-9]{0,8}")) } ?: verifiedImdb ?: item.id
+                                onNavigateToDetail(canonicalId, item.apiType, null)''')
     replace(p, '''                GridContentCard(
                     item = item,
                     onClick = { onItemClick(item) },

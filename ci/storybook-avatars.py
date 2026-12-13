@@ -155,6 +155,7 @@ else:
         avatars.firstOrNull { it.id == selectedAvatarId }?.category?.takeIf { it in setOf("pcore-kids", "pcore-cinema") }
             ?: "pcore-cinema"
     ) }''')
+    edit(p,"    val selectedCategoryRequester = categoryRequesters.getValue(selectedCategory)","    val selectedCategoryRequester = categoryRequesters[selectedCategory] ?: categoryRequesters.getValue(\"all\")")
     edit(p,'            "all" -> avatars','            "all" -> avatars.filterNot { it.category == "pcore-legacy" }')
     edit(p,'        "all" -> stringResource(R.string.profile_avatar_category_all)','''        "pcore-kids" -> stringResource(R.string.pcore_avatar_kids)
         "pcore-cinema" -> stringResource(R.string.pcore_avatar_cinema)
