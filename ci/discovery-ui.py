@@ -15,10 +15,10 @@ def imp(p,name):
     if "import "+name+"\n" not in s:
         s=s.replace("\n\nimport ","\n\nimport "+name+"\nimport ",1)
         p.write_text(s,encoding="utf-8")
-(folder/"DiscoveryPolicy.kt").write_text("package "+pkg+"\n\n"+"internal object DiscoveryPolicy {\n    data class Candidate(val aliases: Set<String>, val genres: List<String>, val watched: Boolean = false)\n    data class Result(val similar: List<Int>, val recommended: List<Int>)\n    fun toggleGenre(current: String?, value: String): String? {\n        if (value.toIntOrNull()?.let { it > 0 } != true) return current\n        val text = current.orEmpty().trim()\n        if (',' in text && '|' in text) return current\n        val separator = if ('|' in text) '|' else ','\n        val ids = text.split(separator).map(String::trim).filter(String::isNotEmpty).distinct().toMutableList()\n        if (!ids.remove(value)) ids.add(value)\n        return ids.joinToString(separator.toString()).ifBlank { null }\n    }\n    fun aliases(type: String, id: String, imdb: String?): Set<String> {\n        val kind = when (type.lowercase()) { \"tv\", \"series\", \"show\" -> \"series\"; else -> type.lowercase() }\n        return listOfNotNull(id.takeIf(String::isNotBlank), imdb?.takeIf(String::isNotBlank)).map { \"$kind:${it.lowercase()}\" }.toSet()\n    }\n    fun genre(value: String): String = when (val v = value.trim().lowercase().replace('ё','е')) {\n        \"боевик\", \"боевики\", \"action\" -> \"action\"\n        \"приключения\", \"adventure\" -> \"adventure\"\n        \"мультфильм\", \"мультфильмы\", \"анимация\", \"animation\" -> \"animation\"\n        \"комедия\", \"комедии\", \"comedy\" -> \"comedy\"\n        \"детектив\", \"детективы\", \"mystery\" -> \"mystery\"\n        \"криминал\", \"crime\" -> \"crime\"\n        \"ужасы\", \"horror\" -> \"horror\"\n        \"фэнтези\", \"fantasy\" -> \"fantasy\"\n        \"научная фантастика\", \"фантастика\", \"science fiction\", \"sci-fi\" -> \"science fiction\"\n        \"драма\", \"драмы\", \"drama\" -> \"drama\"\n        \"семейный\", \"семейные\", \"family\" -> \"family\"\n        \"триллер\", \"thriller\" -> \"thriller\"\n        else -> v\n    }\n    fun rank(current: Set<String>, currentGenres: List<String>, tasteGenres: List<String>, franchise: List<Candidate>, related: List<Candidate>): Result {\n        val target = currentGenres.map(::genre).filter(String::isNotBlank).toSet()\n        val taste = tasteGenres.map(::genre).filter(String::isNotBlank).groupingBy { it }.eachCount()\n        val tasteMax = (taste.values.maxOrNull() ?: 1).coerceAtLeast(1)\n        val all = franchise + related\n        val seen = current.toMutableSet()\n        val unique = all.indices.filter { index ->\n            val ids = all[index].aliases\n            if (ids.isEmpty() || ids.any(seen::contains)) false else { seen.addAll(ids); true }\n        }\n        fun overlap(index: Int): Double {\n            val genres = all[index].genres.map(::genre).filter(String::isNotBlank).toSet()\n            if (target.isEmpty() || genres.isEmpty()) return 0.0\n            return target.intersect(genres).size.toDouble() / target.union(genres).size.coerceAtLeast(1)\n        }\n        fun affinity(index: Int): Double {\n            val genres = all[index].genres.map(::genre).filter(String::isNotBlank).toSet()\n            return if (genres.isEmpty()) 0.0 else genres.sumOf { (taste[it] ?: 0).toDouble() / tasteMax } / genres.size\n        }\n        val franchiseIds = franchise.flatMap { it.aliases }.toSet()\n        val watchedIds = all.filter { it.watched }.flatMap { it.aliases }.toSet()\n        val similar = unique.sortedWith(compareByDescending<Int> { it < franchise.size }.thenByDescending { overlap(it) }.thenBy { it })\n        val recommended = unique.filter { i ->\n            i >= franchise.size && all[i].aliases.none(franchiseIds::contains) && all[i].aliases.none(watchedIds::contains) &&\n                (overlap(i) > 0 || target.isEmpty() && affinity(i) > 0)\n        }.sortedWith(compareByDescending<Int> { overlap(it) * 0.8 + affinity(it) * 0.2 }.thenBy { it })\n        return Result(similar.take(32), recommended.take(20))\n    }\n}\n",encoding="utf-8")
+(folder/"DiscoveryPolicy.kt").write_text("package "+pkg+"\n\n"+"internal object DiscoveryPolicy {\n    data class Candidate(val aliases: Set<String>, val genres: List<String>, val watched: Boolean = false)\n    data class Result(val similar: List<Int>, val recommended: List<Int>)\n    fun toggleGenre(current: String?, value: String): String? {\n        if (value.toIntOrNull()?.let { it > 0 } != true) return current\n        val text = current.orEmpty().trim()\n        if (',' in text && '|' in text) return current\n        val separator = if ('|' in text) '|' else ','\n        val ids = text.split(separator).map(String::trim).filter(String::isNotEmpty).distinct().toMutableList()\n        if (!ids.remove(value)) ids.add(value)\n        return ids.joinToString(separator.toString()).ifBlank { null }\n    }\n    fun aliases(type: String, id: String, imdb: String?): Set<String> {\n        val kind = when (type.lowercase()) { \"tv\", \"series\", \"show\" -> \"series\"; else -> type.lowercase() }\n        return listOfNotNull(id.takeIf(String::isNotBlank), imdb?.takeIf(String::isNotBlank)).map { \"$kind:${it.lowercase()}\" }.toSet()\n    }\n    fun genre(value: String): String = when (val v = value.trim().lowercase().replace('ё','е')) {\n        \"боевик\", \"боевики\", \"action\" -> \"action\"\n        \"приключения\", \"adventure\" -> \"adventure\"\n        \"мультфильм\", \"мультфильмы\", \"анимация\", \"animation\" -> \"animation\"\n        \"комедия\", \"комедии\", \"comedy\" -> \"comedy\"\n        \"детектив\", \"детективы\", \"mystery\" -> \"mystery\"\n        \"криминал\", \"crime\" -> \"crime\"\n        \"ужасы\", \"horror\" -> \"horror\"\n        \"фэнтези\", \"fantasy\" -> \"fantasy\"\n        \"научная фантастика\", \"фантастика\", \"science fiction\", \"sci-fi\" -> \"science fiction\"\n        \"драма\", \"драмы\", \"drama\" -> \"drama\"\n        \"семейный\", \"семейные\", \"family\" -> \"family\"\n        \"триллер\", \"thriller\" -> \"thriller\"\n        else -> v\n    }\n    fun rank(current: Set<String>, currentGenres: List<String>, tasteGenres: List<String>, franchise: List<Candidate>, related: List<Candidate>): Result {\n        val target = currentGenres.map(::genre).filter(String::isNotBlank).toSet()\n        val taste = tasteGenres.map(::genre).filter(String::isNotBlank).groupingBy { it }.eachCount()\n        val tasteMax = (taste.values.maxOrNull() ?: 1).coerceAtLeast(1)\n        val all = franchise + related\n        // Resolve transitive identity links first. A watched IMDb alias and a\n        // TMDB-only preview may be connected by a third provider's metadata.\n        val parent = IntArray(all.size) { it }\n        fun root(index: Int): Int {\n            var node = index\n            while (parent[node] != node) {\n                parent[node] = parent[parent[node]]\n                node = parent[node]\n            }\n            return node\n        }\n        val byAlias = mutableMapOf<String, Int>()\n        all.forEachIndexed { index, candidate ->\n            candidate.aliases.forEach { alias ->\n                val prior = byAlias[alias]\n                if (prior == null) byAlias[alias] = index\n                if (prior != null) {\n                    val a = root(index)\n                    val b = root(prior)\n                    if (a != b) parent[maxOf(a,b)] = minOf(a,b)\n                }\n            }\n        }\n        val groups = all.indices.filter { all[it].aliases.isNotEmpty() }.groupBy(::root)\n        val currentGroups = groups.filterValues { members -> members.any { i -> all[i].aliases.any(current::contains) } }.keys\n        val unique = groups.keys.filterNot { it in currentGroups }\n        val genresByGroup = groups.mapValues { (_, members) ->\n            members.flatMap { all[it].genres }.map(::genre).filter(String::isNotBlank).toSet()\n        }\n        val franchiseGroups = groups.filterValues { members -> members.any { it < franchise.size } }.keys\n        val watchedGroups = groups.filterValues { members -> members.any { all[it].watched } }.keys\n        fun overlap(index: Int): Double {\n            val genres = genresByGroup[index].orEmpty()\n            if (target.isEmpty() || genres.isEmpty()) return 0.0\n            return target.intersect(genres).size.toDouble() / target.union(genres).size.coerceAtLeast(1)\n        }\n        fun affinity(index: Int): Double {\n            val genres = genresByGroup[index].orEmpty()\n            return if (genres.isEmpty()) 0.0 else genres.sumOf { (taste[it] ?: 0).toDouble() / tasteMax } / genres.size\n        }\n        val similar = unique.sortedWith(compareByDescending<Int> { it in franchiseGroups }.thenByDescending { overlap(it) }.thenBy { it })\n        val recommended = unique.filter { i ->\n            i !in franchiseGroups && i !in watchedGroups &&\n                (overlap(i) > 0 || target.isEmpty() && affinity(i) > 0)\n        }.sortedWith(compareByDescending<Int> { overlap(it) * 0.8 + affinity(it) * 0.2 }.thenBy { it })\n        return Result(similar.take(32), recommended.take(20))\n    }\n}\n",encoding="utf-8")
 tests=root/("composeApp/src/androidHostTest/kotlin/com/nuvio/app/features/collection" if mobile else "app/src/test/java/com/nuvio/tv/ui/screens/collection")
 tests.mkdir(parents=True,exist_ok=True)
-(tests/"DiscoveryPolicyTest.kt").write_text("package "+pkg+"\n\n"+"class DiscoveryPolicyTest {\n    @org.junit.Test fun genreEditorPreservesExpressions() {\n        val p = DiscoveryPolicy\n        org.junit.Assert.assertEquals(\"16\",p.toggleGenre(null,\"16\"))\n        org.junit.Assert.assertEquals(\"16,35\",p.toggleGenre(\"16\",\"35\"))\n        org.junit.Assert.assertEquals(\"35\",p.toggleGenre(\"16,35\",\"16\"))\n        org.junit.Assert.assertNull(p.toggleGenre(\"35\",\"35\"))\n        org.junit.Assert.assertEquals(\"16|35|27\",p.toggleGenre(\"16|35\",\"27\"))\n        org.junit.Assert.assertEquals(\"16|35,27\",p.toggleGenre(\"16|35,27\",\"80\"))\n        org.junit.Assert.assertEquals(\"16\",p.toggleGenre(\"16\",\"bad\"))\n    }\n    @org.junit.Test fun franchiseAndWatchedAreNotSuggestedAgain() {\n        val p = DiscoveryPolicy\n        fun item(id: String, genres: List<String>, watched: Boolean = false, imdb: String? = null) =\n            DiscoveryPolicy.Candidate(p.aliases(\"movie\",id,imdb),genres,watched)\n        val franchise = listOf(item(\"a\",listOf(\"Fantasy\")),item(\"b\",listOf(\"Fantasy\"),true,\"tt2\"))\n        val related = listOf(item(\"x\",listOf(\"Horror\")),item(\"y\",listOf(\"Фэнтези\",\"Комедия\")),\n            item(\"z\",listOf(\"Fantasy\"),true),item(\"alias\",listOf(\"Fantasy\"),false,\"tt2\"),item(\"d\",listOf(\"Fantasy\",\"Adventure\")))\n        val r = p.rank(p.aliases(\"movie\",\"a\",null),listOf(\"фэнтези\"),listOf(\"Comedy\",\"Comedy\"),franchise,related)\n        org.junit.Assert.assertEquals(1,r.similar.first())\n        org.junit.Assert.assertFalse(0 in r.similar)\n        org.junit.Assert.assertFalse(5 in r.similar)\n        org.junit.Assert.assertEquals(listOf(3,6),r.recommended)\n        org.junit.Assert.assertTrue(p.rank(emptySet(),emptyList(),emptyList(),emptyList(),related).recommended.isEmpty())\n        org.junit.Assert.assertEquals(p.aliases(\"tv\",\"tmdb:1\",\"tt1\"),p.aliases(\"series\",\"tmdb:1\",\"tt1\"))\n    }\n}\n",encoding="utf-8")
+(tests/"DiscoveryPolicyTest.kt").write_text("package "+pkg+"\n\n"+"class DiscoveryPolicyTest {\n    @org.junit.Test fun genreEditorPreservesExpressions() {\n        val p = DiscoveryPolicy\n        org.junit.Assert.assertEquals(\"16\",p.toggleGenre(null,\"16\"))\n        org.junit.Assert.assertEquals(\"16,35\",p.toggleGenre(\"16\",\"35\"))\n        org.junit.Assert.assertEquals(\"35\",p.toggleGenre(\"16,35\",\"16\"))\n        org.junit.Assert.assertNull(p.toggleGenre(\"35\",\"35\"))\n        org.junit.Assert.assertEquals(\"16|35|27\",p.toggleGenre(\"16|35\",\"27\"))\n        org.junit.Assert.assertEquals(\"16|35,27\",p.toggleGenre(\"16|35,27\",\"80\"))\n        org.junit.Assert.assertEquals(\"16\",p.toggleGenre(\"16\",\"bad\"))\n    }\n    @org.junit.Test fun franchiseAndWatchedAreNotSuggestedAgain() {\n        val p = DiscoveryPolicy\n        fun item(id: String, genres: List<String>, watched: Boolean = false, imdb: String? = null) =\n            DiscoveryPolicy.Candidate(p.aliases(\"movie\",id,imdb),genres,watched)\n        val franchise = listOf(item(\"a\",listOf(\"Fantasy\")),item(\"b\",listOf(\"Fantasy\"),true,\"tt2\"))\n        val related = listOf(item(\"x\",listOf(\"Horror\")),item(\"y\",listOf(\"Фэнтези\",\"Комедия\")),\n            item(\"z\",listOf(\"Fantasy\"),true),item(\"alias\",listOf(\"Fantasy\"),false,\"tt2\"),item(\"d\",listOf(\"Fantasy\",\"Adventure\")))\n        val r = p.rank(p.aliases(\"movie\",\"a\",null),listOf(\"фэнтези\"),listOf(\"Comedy\",\"Comedy\"),franchise,related)\n        org.junit.Assert.assertEquals(1,r.similar.first())\n        org.junit.Assert.assertFalse(0 in r.similar)\n        org.junit.Assert.assertFalse(5 in r.similar)\n        org.junit.Assert.assertEquals(listOf(3,6),r.recommended)\n        org.junit.Assert.assertTrue(p.rank(emptySet(),emptyList(),emptyList(),emptyList(),related).recommended.isEmpty())\n        org.junit.Assert.assertEquals(p.aliases(\"tv\",\"tmdb:1\",\"tt1\"),p.aliases(\"series\",\"tmdb:1\",\"tt1\"))\n    }\n\n    @org.junit.Test fun transitiveIdentityExcludesCurrentAndWatchedAcrossProviders() {\n        val p = DiscoveryPolicy\n        fun c(vararg ids: String, watched: Boolean = false) =\n            DiscoveryPolicy.Candidate(ids.toSet(), listOf(\"Fantasy\"), watched)\n        val list = listOf(c(\"tmdb:10\"), c(\"imdb:tt10\",\"tmdb:10\"),\n            c(\"imdb:tt10\",watched = true), c(\"tmdb:11\"), c(\"imdb:tt11\",\"tmdb:11\"),\n            c(\"tmdb:12\"))\n        val r = p.rank(setOf(\"imdb:tt11\"),listOf(\"Fantasy\"),emptyList(),emptyList(),list)\n        org.junit.Assert.assertEquals(listOf(0,5),r.similar)\n        org.junit.Assert.assertEquals(listOf(5),r.recommended)\n    }\n}\n",encoding="utf-8")
 strings={
 "pcore_starter_collections":("Add starter collections","Добавить готовые подборки"),
 "pcore_starter_title":("Genre mixes","Сочетания жанров"),
@@ -62,7 +62,7 @@ if mobile:
     edit(p,"        if (collections.isNotEmpty()) {\n            item { NuvioSectionLabel","""        if (collections.none { it.id == "pcore-genre-mixes-v1" }) {
             item {
                 NuvioPrimaryButton(text = stringResource(Res.string.pcore_starter_collections), onClick = {
-                    CollectionRepository.ensureLoaded()
+                    CollectionRepository.initialize()
                     if (CollectionRepository.getCollection("pcore-genre-mixes-v1") == null) {
                         val genres = listOf("16,14,12", "9648,27", "9648,35,16", "878,53", "10751,12")
                         CollectionRepository.addCollection(Collection("pcore-genre-mixes-v1", starterTitle, folders =
@@ -181,7 +181,7 @@ else:
                 R.string.pcore_recipe_funny, R.string.pcore_recipe_space, R.string.pcore_recipe_family).map(context::getString)
             val genres = listOf("16,14,12", "9648,27", "9648,35,16", "878,53", "10751,12")
             collectionsDataStore.addCollection(Collection(
-                id = "pcore-genre-mixes-v1", title = context.getString(R.string.pcore_starter_title"),
+                id = "pcore-genre-mixes-v1", title = context.getString(R.string.pcore_starter_title),
                 folders = genres.mapIndexed { i, genre ->
                     com.nuvio.tv.domain.model.CollectionFolder(id = "mix-$i", title = titles[i],
                         sources = listOf(com.nuvio.tv.domain.model.TmdbCollectionSource(
@@ -372,3 +372,79 @@ private fun PcoreLoadingOverlayHost(
     edit(p,"versionCode = 1104","versionCode = 1105")
     edit(p,'versionName = "1.1.24"','versionName = "1.1.25"')
 print("Editable genre mixes, profile-aware related rows, measured loading-logo fill and TV navigation refinements")
+
+# Add starter collection only once, inside the active profile's atomic edit.
+if not mobile:
+    p=ui/"data/local/CollectionsDataStore.kt"
+    edit(p,"    suspend fun updateCollection(collection: Collection) {",'''    suspend fun addCollectionIfAbsent(collection: Collection) {
+        val profileId = profileManager.activeProfileId.value
+        store(profileId).edit { prefs ->
+            val current = parseCollections(prefs[collectionsKey])
+            if (current.none { it.id == collection.id }) {
+                prefs[collectionsKey] = gson.toJson((current + collection).map { it.toSerializable() })
+            }
+        }
+    }
+
+    suspend fun updateCollection(collection: Collection) {''')
+    p=folder/"CollectionManagementViewModel.kt"
+    edit(p,'            if (collectionsDataStore.getCurrentCollections().any { it.id == "pcore-genre-mixes-v1" }) return@launch\n',"")
+    edit(p,"            collectionsDataStore.addCollection(Collection(","            collectionsDataStore.addCollectionIfAbsent(Collection(")
+    # Choose the profile on launch unless the existing, explicitly enabled
+    # remember-last-profile setting already selected it.
+    p=ui/"MainActivity.kt"
+    edit(p,"!hasSelectedProfileThisSession && (profiles.size > 1 || activeProfileHasPin)","!hasSelectedProfileThisSession && (profiles.isNotEmpty() || activeProfileHasPin)")
+    # Guard the delayed decoder rebuild against stale player references and
+    # preserve the user's pause intent. Do not trigger a restart for inactivity.
+    p=ui/"ui/screens/player/PlayerRuntimeControllerObservers.kt"
+    edit(p,'''    scope.launch {
+        yield()
+        runCatching {
+            releasePlayer(flushPlaybackState = true, keepTorrentStream = true)
+            reinitializeCurrentStream()
+        }.onFailure { e ->''','''    val expectedPlayer = _exoPlayer
+    val expectedUrl = currentStreamUrl
+    scope.launch {
+        yield()
+        if (_exoPlayer !== expectedPlayer || currentStreamUrl != expectedUrl || isReleasingPlayer) return@launch
+        val paused = userPausedManually
+        try {
+            releasePlayer(flushPlaybackState = true, keepTorrentStream = true)
+            reinitializeCurrentStream(startPaused = paused)
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {''')
+else:
+    p=ui/"AppGate.kt"
+    edit(p,'''        autoSkipProfileSelection = true
+        if (profiles.size == 1) {
+            val onlyProfile = profiles.first()
+            if (onlyProfile.pinEnabled) {
+                gateScreen = AppGateScreen.ProfileSelection.name
+                return
+            }
+            selectProfile(onlyProfile, sync = syncOnEnter)
+            gateScreen = AppGateScreen.Main.name
+            autoSkipProfileSelection = false
+        } else {
+            gateScreen = AppGateScreen.ProfileSelection.name
+        }''','''        autoSkipProfileSelection = false
+        gateScreen = AppGateScreen.ProfileSelection.name''')
+    edit(p,'''            if (profileState.profiles.size != 1) return@LaunchedEffect
+
+            val onlyProfile = profileState.profiles.first()
+            if (onlyProfile.pinEnabled) return@LaunchedEffect
+
+            selectProfile(onlyProfile, sync = true)
+            gateScreen = AppGateScreen.Main.name
+            autoSkipProfileSelection = false''','''            if (profileState.profiles.isNotEmpty()) autoSkipProfileSelection = false''')
+# Existing profile-aware collection storage and synchronization remain intact.
+# The editor now exposes mystery, family and action/adventure for TV series too.
+p=folder/("CollectionEditorScreen.kt" if mobile else "CollectionEditorTmdbPicker.kt")
+prefix="Res.string." if mobile else "R.string."
+needle='            stringResource('+prefix+'collections_editor_tmdb_genre_reality) to "10764"'
+edit(p,needle,'''            stringResource('''+prefix+'''pcore_mystery) to "9648",
+            stringResource('''+prefix+'''pcore_family) to "10751",
+            stringResource('''+prefix+'''collections_editor_tmdb_genre_adventure) to "10759",
+'''+needle)
+print("Compile corrections, atomic starter collections, more genre combinations, profile gate and stale player guard")
