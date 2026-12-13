@@ -11,7 +11,7 @@ def edit(p,old,new,n=1):
 # A focused poster has a single width animation; do not fight it with a second scrolling job.
 p=ui/"ui/components/FocusedBackdropReveal.kt"
 edit(p,"FOCUSED_BACKDROP_OPEN_MS = 350","FOCUSED_BACKDROP_OPEN_MS = 480")
-edit(p,"FOCUSED_BACKDROP_CLOSE_MS = 280","FOCUSED_BACKDROP_CLOSE_MS = 340")
+edit(p,"FOCUSED_BACKDROP_CLOSE_MS = 280","FOCUSED_BACKDROP_CLOSE_MS = 280")
 edit(p,"(delaySeconds.coerceAtLeast(0) * 1_000L).coerceAtLeast(140L)","delaySeconds.coerceIn(2, 10) * 1_000L")
 p=ui/"data/local/LayoutPreferenceDataStore.kt"
 edit(p,"DEFAULT_FOCUSED_POSTER_BACKDROP_EXPAND_DELAY_SECONDS = 0","DEFAULT_FOCUSED_POSTER_BACKDROP_EXPAND_DELAY_SECONDS = 2")
@@ -23,36 +23,8 @@ p=ui/"ui/screens/settings/LayoutCardSettings.kt"
 edit(p,"            minValue = 0,\n            maxValue = 10,\n            step = 1,\n            onValueChange = { seconds ->","            minValue = 2,\n            maxValue = 10,\n            step = 1,\n            onValueChange = { seconds ->")
 p=ui/"ui/screens/home/ModernHomeRows.kt"
 s=p.read_text(encoding="utf-8")
-a=s.index("        val horizontalBringIntoViewSpec = remember(density, defaultBringIntoViewSpec")
-b=s.index("        CompositionLocalProvider(LocalBringIntoViewSpec provides horizontalBringIntoViewSpec)",a)
-s=s[:a]+'''        // Scroll only the obscured part of the focus target. Anchoring every focus
-        // change to the leading edge made the next poster jump as its neighbour shrank.
-        val horizontalBringIntoViewSpec = remember(density, rowStartPadding, isRtl) {
-            val inset = with(density) { rowStartPadding.roundToPx() }.toFloat()
-            @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
-            object : BringIntoViewSpec {
-                override val scrollAnimationSpec: AnimationSpec<Float> =
-                    tween(320, easing = FastOutSlowInEasing)
-
-                override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float {
-                    val start = if (isRtl) 0f else inset
-                    val end = if (isRtl) containerSize - inset else containerSize
-                    val width = abs(size)
-                    if (end <= start) return 0f
-                    if (width > end - start) return if (isRtl) offset + width - end else offset - start
-                    return when {
-                        offset < start -> offset - start
-                        offset + width > end -> offset + width - end
-                        else -> 0f
-                    }
-                }
-            }
-        }
-
-'''+s[b:]
-s=s.replace("                                isRowScrollingState,\n","")
-s=s.replace("                                        (!isRowScrollingState.value || isExpansionScrollActive) &&\n","")
-assert "isExpansionScrollActive" not in s
+# Retain the upstream Nuvio focus alignment and expansion-aware scroll coordination.
+# Changing the bring-into-view target to the viewport edge caused a D-pad regression.
 # Remove continuous collection-card animated effects, keeping normal border/focus.
 s=s.replace("        !payload.focusGifEnabled -> null","        !payload.focusGifEnabled -> null")
 a=s.index("    val focusGifUrl = when {");b=s.index("\n    val imageContentScale",a)
@@ -74,7 +46,9 @@ edit(p,"    val shouldApplySidebarHaze = showExpandedPanel && canBlurSidebar"," 
 edit(p,'''                        alpha = progress
                         translationX = 32.dp.toPx() * (1f - progress) * if (isRtl) 1f else -1f
                         // Group opacity avoids individual rows fading through each other.
-                        compositingStrategy = CompositingStrategy.Auto''','''                        translationX = (openSidebarWidth + 32.dp).toPx() * (1f - progress) * if (isRtl) 1f else -1f''')
+                        compositingStrategy = CompositingStrategy.Auto''','''                        alpha = progress
+                        translationX = 28.dp.toPx() * (1f - progress) * if (isRtl) 1f else -1f
+                        compositingStrategy = CompositingStrategy.Auto''')
 p=ui/"ModernSidebarBlurPanel.kt"
 edit(p,"            else -> 0.97f","            else -> 1f")
 edit(p,"        if (!blurEnabled && isAmoledBlack) borderBase.copy(alpha = 0.9f) else Color.Transparent","        borderBase.copy(alpha = if (isAmoledBlack) 0.85f else 0.55f)")
@@ -110,8 +84,12 @@ edit(p,'''            enter = fadeIn(animationSpec = tween(260)) +
                     animationSpec = tween(260),
                     initialOffsetX = { fullWidth -> (fullWidth * 0.06f).toInt() }
                 ),
-            exit = fadeOut(animationSpec = tween(120))''','''            enter = androidx.compose.animation.EnterTransition.None,
-            exit = androidx.compose.animation.ExitTransition.None''')
+            exit = fadeOut(animationSpec = tween(120))''','''            enter = fadeIn(animationSpec = tween(180)) +
+                slideInHorizontally(
+                    animationSpec = tween(220, easing = androidx.compose.animation.core.FastOutSlowInEasing),
+                    initialOffsetX = { fullWidth -> (fullWidth * 0.025f).toInt() }
+                ),
+            exit = fadeOut(animationSpec = tween(100))''')
 edit(p,"NuvioTheme.colors.BackgroundCard.copy(alpha = 0.5f)","NuvioTheme.colors.BackgroundCard.copy(alpha = 0.95f)")
 # Compact cast layout with contrast-safe controls, consistent poster sizes, and two-line labels.
 p=ui/"ui/screens/cast/CastDetailScreen.kt"
@@ -238,3 +216,55 @@ edit(p,'''    val transition = rememberInfiniteTransition(label = "shimmer")
     return Brush.linearGradient(shimmerColors, Offset(phase - 1000f, 0f), Offset(phase, 0f))''',
 '''    return androidx.compose.runtime.remember(shimmerColors) { Brush.horizontalGradient(shimmerColors) }''')
 print("Focused poster control is visible in essential mode; static page skeletons")
+
+# A failed background search must not hide the only way to retry trailers.
+p=ui/"ui/screens/detail/MetaDetailsScreen.kt"
+edit(p,"trailerAvailable = trailerButtonEnabled && !trailerUrl.isNullOrBlank(),",
+       "trailerAvailable = trailerButtonEnabled && (!trailerUrl.isNullOrBlank() || AppFeaturePolicy.inAppTrailerPlaybackEnabled),")
+p=ui/"ui/screens/detail/MetaDetailsViewModel.kt"
+edit(p,"    private fun fetchTrailerUrl() {","    private fun fetchTrailerUrl(playWhenReady: Boolean = false) {")
+edit(p,'''                    tmdbId = tmdbId,
+                    type = meta.apiType
+                ) ?: meta.trailerYtIds.firstOrNull()''','''                    tmdbId = tmdbId,
+                    type = meta.apiType,
+                    ignoreUseTrailersGate = playWhenReady
+                ) ?: meta.trailerYtIds.firstOrNull()''')
+edit(p,'''            if (url != null && isPlayButtonFocused && AppFeaturePolicy.inAppTrailerPlaybackEnabled) {
+                startIdleTimer()
+            }''','''            if (playWhenReady) {
+                if (url != null) handleTrailerButtonClick()
+                else showMessage(localizedContext.getString(R.string.detail_trailer_error), isError = true)
+            } else if (url != null && isPlayButtonFocused && AppFeaturePolicy.inAppTrailerPlaybackEnabled) {
+                startIdleTimer()
+            }''')
+edit(p,'''        if (state.trailerUrl.isNullOrBlank()) return
+        if (!AppFeaturePolicy.inAppTrailerPlaybackEnabled) {''','''        if (state.trailerUrl.isNullOrBlank()) {
+            if (AppFeaturePolicy.inAppTrailerPlaybackEnabled) {
+                idleTimerJob?.cancel()
+                isPlayButtonFocused = false
+                fetchTrailerUrl(playWhenReady = true)
+            }
+            return
+        }
+        if (!AppFeaturePolicy.inAppTrailerPlaybackEnabled) {''')
+p=ui/"data/trailer/TrailerService.kt"
+edit(p,"        if (allowTmdb) cache[cacheKey]?.let { return@withContext it }",
+       "        if (allowTmdb && !ignoreUseTrailersGate) cache[cacheKey]?.let { return@withContext it }")
+# Error codes only: do not log signed media URLs, tokens or headers.
+p=ui/"ui/components/TrailerPlayer.kt"
+edit(p,'''            override fun onPlayerError(error: PlaybackException) {
+                if (currentIsPlaying && ownsPlayer()) {
+                    currentOnError()''','''            override fun onPlayerError(error: PlaybackException) {
+                if (currentIsPlaying && ownsPlayer()) {
+                    android.util.Log.w("PcoreTrailer", "Playback failed: " + error.errorCodeName)
+                    currentOnError()''')
+# Let the normal title metadata path run first and keep public provider lookup bounded.
+p=base/"CapsuleSources.kt"
+edit(p,"        val stream = withTimeoutOrNull(8_500) { trailers.findPlayable(details) } ?: return null",
+'''        val stream = withTimeoutOrNull(8_500) { trailers.findPlayable(details) }
+        if (stream == null) {
+            android.util.Log.d("PcoreTrailer", "No public trailer candidate")
+            return null
+        }
+        android.util.Log.d("PcoreTrailer", "Resolved provider: " + stream.provider.name)''')
+print("Restored native TV focus navigation, local motion and manual trailer retry")
