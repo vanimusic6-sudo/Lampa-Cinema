@@ -72,6 +72,9 @@ jobs:
       - name: Install illustrated fairy tale and cinema avatar collections
         if: steps.parts.outputs.ready == 'true'
         run: python3 "$GITHUB_WORKSPACE/ci/storybook-avatars.py" source mobile
+      - name: Install private profile photo picker
+        if: steps.parts.outputs.ready == 'true'
+        run: python3 "$GITHUB_WORKSPACE/ci/local-avatar.py" source mobile
       - name: Apply reviewed jsoup and Android compatibility update
         if: steps.parts.outputs.ready == 'true'
         shell: bash
