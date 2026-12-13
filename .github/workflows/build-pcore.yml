@@ -105,6 +105,9 @@ jobs:
       - name: Apply consolidated stability review
         if: steps.parts.outputs.ready == 'true'
         run: python3 "$GITHUB_WORKSPACE/ci/stability-review.py" source
+      - name: Apply explicit edition selection
+        if: steps.parts.outputs.ready == 'true'
+        run: python3 "$GITHUB_WORKSPACE/ci/strict-editions.py" source mobile
       - uses: actions/setup-java@v4
         if: steps.parts.outputs.ready == 'true'
         with:
