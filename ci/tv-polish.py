@@ -220,7 +220,7 @@ print("Focused poster control is visible in essential mode; static page skeleton
 # A failed background search must not hide the only way to retry trailers.
 p=ui/"ui/screens/detail/MetaDetailsScreen.kt"
 edit(p,"trailerAvailable = trailerButtonEnabled && !trailerUrl.isNullOrBlank(),",
-       "trailerAvailable = trailerButtonEnabled && (!trailerUrl.isNullOrBlank() || AppFeaturePolicy.inAppTrailerPlaybackEnabled),")
+       "trailerAvailable = trailerButtonEnabled && (!trailerUrl.isNullOrBlank() || com.nuvio.tv.core.build.AppFeaturePolicy.inAppTrailerPlaybackEnabled),")
 p=ui/"ui/screens/detail/MetaDetailsViewModel.kt"
 edit(p,"    private fun fetchTrailerUrl() {","    private fun fetchTrailerUrl(playWhenReady: Boolean = false) {")
 edit(p,'''                    tmdbId = tmdbId,
