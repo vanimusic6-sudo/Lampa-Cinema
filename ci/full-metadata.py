@@ -83,7 +83,8 @@ edit(p,"    private suspend fun metadata(type: String, id: String): JsonObject? 
         val result = mutableListOf<JsonObject>()
         fun personId(row: JsonObject) = row.str("tmdbId").toIntOrNull()?.takeIf { it > 0 }
         fun personName(row: JsonObject) = row.str("name").trim().lowercase()
-        for (row in sources.flatten()) {
+        val rows: List<JsonObject> = sources.flatMap { source -> source }
+        for (row: JsonObject in rows) {
             if (personName(row).isBlank()) continue
             val id = personId(row)
             val index = result.indexOfFirst { existing ->
