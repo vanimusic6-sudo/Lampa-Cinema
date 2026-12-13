@@ -60,6 +60,9 @@ jobs:
       - name: Improve manual source selection
         if: steps.parts.outputs.ready == 'true'
         run: python3 "$GITHUB_WORKSPACE/ci/manual-sources.py" source mobile
+      - name: Repair filmography and search regressions
+        if: steps.parts.outputs.ready == 'true'
+        run: python3 "$GITHUB_WORKSPACE/ci/regression-repair.py" source mobile
       - name: Apply reviewed jsoup and Android compatibility update
         if: steps.parts.outputs.ready == 'true'
         shell: bash
