@@ -117,6 +117,9 @@ jobs:
       - name: Preserve explicit trailer media type and action
         if: steps.parts.outputs.ready == 'true'
         run: python3 "$GITHUB_WORKSPACE/ci/trailer-contract.py" source mobile
+      - name: Separate smart discovery and recommendation layout
+        if: steps.parts.outputs.ready == 'true'
+        run: python3 "$GITHUB_WORKSPACE/ci/smart-discovery.py" source mobile
       - uses: actions/setup-java@v4
         if: steps.parts.outputs.ready == 'true'
         with:
