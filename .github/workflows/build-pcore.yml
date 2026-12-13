@@ -93,6 +93,9 @@ jobs:
       - name: Configure single device APK
         if: steps.parts.outputs.ready == 'true'
         run: python3 "$GITHUB_WORKSPACE/ci/single-abi.py" source tv
+      - name: Apply consolidated stability review
+        if: steps.parts.outputs.ready == 'true'
+        run: python3 "$GITHUB_WORKSPACE/ci/stability-review.py" source
       - uses: actions/setup-java@v4
         if: steps.parts.outputs.ready == 'true'
         with:
@@ -214,7 +217,7 @@ jobs:
       - name: Run targeted release unit tests
         if: steps.parts.outputs.ready == 'true'
         working-directory: source
-        run: ./gradlew :app:testFullReleaseUnitTest --tests 'com.nuvio.tv.ui.screens.player.PcoreTrackLabelsTest' --tests 'com.nuvio.tv.ui.screens.settings.SettingsStructureTest' --tests 'com.nuvio.tv.core.player.StreamAutoPlaySelectorTest' --no-daemon --max-workers=1 --no-parallel --build-cache -Dorg.gradle.jvmargs="-Xmx4096m -XX:MaxMetaspaceSize=768m -Dfile.encoding=UTF-8" -Pkotlin.compiler.execution.strategy=in-process
+        run: ./gradlew :app:testFullReleaseUnitTest --tests 'com.nuvio.tv.ui.screens.player.PcoreTrackLabelsTest' --tests 'com.nuvio.tv.ui.screens.settings.SettingsStructureTest' --tests 'com.nuvio.tv.core.player.StreamAutoPlaySelectorTest' --tests 'com.nuvio.tv.data.trailer.TrailerServiceCancellationTest' --tests 'com.nuvio.tv.data.trailer.TrailerServiceUseTrailersGateTest' --no-daemon --max-workers=1 --no-parallel --build-cache -Dorg.gradle.jvmargs="-Xmx4096m -XX:MaxMetaspaceSize=768m -Dfile.encoding=UTF-8" -Pkotlin.compiler.execution.strategy=in-process
       - name: Verify exactly one APK and its native ABIs
         if: steps.parts.outputs.ready == 'true'
         run: python3 "$GITHUB_WORKSPACE/ci/verify-abi.py" tv source/app/build/outputs/apk/full/release
