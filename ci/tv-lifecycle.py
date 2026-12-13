@@ -269,3 +269,49 @@ class TrailerPreviewPolicyTest {
 }
 ''',encoding="utf-8")
 print("Request lifetime, bounded caches, resumed-screen surface ownership, original motion and metadata failure handling")
+
+# Initialize the job field before the init block invokes loadMeta().
+p=ui/"ui/screens/detail/MetaDetailsViewModel.kt"
+edit(p,"    private var metaLoadJob: Job? = null\n\n    private fun loadMeta()","    private fun loadMeta()")
+edit(p,"    private var trailerFetchJob: Job? = null","    private var trailerFetchJob: Job? = null\n    private var metaLoadJob: Job? = null")
+# Trailer metadata exceptions are recoverable independently of detail metadata.
+s=p.read_text(encoding="utf-8")
+a=s.index("    private fun fetchTrailerUrl(playWhenReady: Boolean = false) {")
+b=s.index("\n    private fun startIdleTimer()",a)
+part=s[a:b]
+needle="        trailerFetchJob = viewModelScope.launch {\n"
+assert part.count(needle)==1
+part=part.replace(needle,needle+"            try {\n",1)
+tail="\n        }\n    }\n"
+assert part.endswith(tail)
+part=part[:-len(tail)]+'''
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                Log.w("PcoreTrailer", "Detail lookup failed: " + error.javaClass.simpleName)
+                val current = _uiState.value.meta
+                if (current?.id == meta.id && current.apiType == meta.apiType) {
+                    _uiState.update { it.copy(isTrailerLoading = false) }
+                    if (playWhenReady) showMessage(localizedContext.getString(R.string.detail_trailer_error), isError = true)
+                }
+            }
+        }
+    }
+'''
+p.write_text(s[:a]+part+s[b:],encoding="utf-8")
+p=ui/"ui/components/TrailerPlayer.kt"
+edit(p,"    LaunchedEffect(isPaused, trailerPlayer) {","    LaunchedEffect(isPaused, trailerPlayer, canPlay) {")
+edit(p,"        if (!isPlaying || !ownsPlayer()) return@LaunchedEffect","        if (!canPlay || !ownsPlayer()) return@LaunchedEffect")
+# A reused PlayerView must not retain an old player reference after pool stop.
+p=ui/"core/player/TrailerPlayerPool.kt"
+edit(p,"        boundView?.player = null\n        boundView = null","        val oldView = boundView\n        boundView = null\n        oldView?.let { runCatching { it.player = null } }")
+# Remembered end callback observes the current collection media identity,
+# not the null/old key captured by the first composition.
+p=ui/"ui/screens/home/ModernHomeContent.kt"
+edit(p,"            val onTrailerEndedLambda = remember {","            val currentCollectionPlaybackKey by rememberUpdatedState(collectionHeroVideoPlaybackKey)\n            val onTrailerEndedLambda = remember {")
+edit(p,"if (shouldPlayCollectionHeroVideoState.value && collectionHeroVideoPlaybackKey != null) {\n                        endedCollectionHeroVideoPlaybackKey = collectionHeroVideoPlaybackKey","if (shouldPlayCollectionHeroVideoUpdated && currentCollectionPlaybackKey != null) {\n                        endedCollectionHeroVideoPlaybackKey = currentCollectionPlaybackKey")
+# Keep failure diagnostics free of stream URLs and authorization headers.
+p=ui/"data/trailer/TrailerService.kt"
+edit(p,'Log.w(TAG, "Capsule trailer unavailable; trying standard metadata fallback", error)','Log.w("PcoreTrailer", "Public lookup failed: " + error.javaClass.simpleName)')
+edit(p,'Log.e(TAG, "Error fetching trailer for $title: ${e.message}", e)','Log.w("PcoreTrailer", "Trailer lookup failed: " + e.javaClass.simpleName)')
+print("Additional lifecycle and exception review completed")
