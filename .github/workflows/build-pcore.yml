@@ -87,6 +87,12 @@ jobs:
       - name: Polish TV focus navigation and cast screen
         if: steps.parts.outputs.ready == 'true'
         run: python3 "$GITHUB_WORKSPACE/ci/tv-polish.py" source
+      - name: Apply TV interaction and player corrections
+        if: steps.parts.outputs.ready == 'true'
+        run: python3 "$GITHUB_WORKSPACE/ci/tv-interaction.py" source
+      - name: Configure single device APK
+        if: steps.parts.outputs.ready == 'true'
+        run: python3 "$GITHUB_WORKSPACE/ci/single-abi.py" source tv
       - uses: actions/setup-java@v4
         if: steps.parts.outputs.ready == 'true'
         with:
@@ -205,6 +211,9 @@ jobs:
         if: steps.parts.outputs.ready == 'true'
         working-directory: source
         run: ./gradlew :app:assembleFullRelease -PreleaseMinifyEnabled=true --stacktrace --no-daemon --max-workers=1 --no-parallel --build-cache -Dorg.gradle.jvmargs="-Xmx4096m -XX:MaxMetaspaceSize=768m -Dfile.encoding=UTF-8" -Pkotlin.compiler.execution.strategy=in-process
+      - name: Verify exactly one APK and its native ABIs
+        if: steps.parts.outputs.ready == 'true'
+        run: python3 "$GITHUB_WORKSPACE/ci/verify-abi.py" tv source/app/build/outputs/apk/full/release
       - name: Verify R8 output
         if: steps.parts.outputs.ready == 'true'
         shell: bash
