@@ -111,6 +111,9 @@ jobs:
       - name: Apply collections, recommendation and player improvements
         if: steps.parts.outputs.ready == 'true'
         run: python3 "$GITHUB_WORKSPACE/ci/discovery-ui.py" source mobile
+      - name: Repair profile entry and discovery visibility
+        if: steps.parts.outputs.ready == 'true'
+        run: python3 "$GITHUB_WORKSPACE/ci/discovery-visibility.py" source mobile
       - uses: actions/setup-java@v4
         if: steps.parts.outputs.ready == 'true'
         with:
