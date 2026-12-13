@@ -69,6 +69,9 @@ jobs:
       - name: Restore complete title metadata and actor search
         if: steps.parts.outputs.ready == 'true'
         run: python3 "$GITHUB_WORKSPACE/ci/full-metadata.py" source mobile
+      - name: Install illustrated fairy tale and cinema avatar collections
+        if: steps.parts.outputs.ready == 'true'
+        run: python3 "$GITHUB_WORKSPACE/ci/storybook-avatars.py" source mobile
       - name: Apply reviewed jsoup and Android compatibility update
         if: steps.parts.outputs.ready == 'true'
         shell: bash
