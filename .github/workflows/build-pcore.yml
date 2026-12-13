@@ -66,6 +66,9 @@ jobs:
       - name: Apply verified search planner and recovery states
         if: steps.parts.outputs.ready == 'true'
         run: python3 "$GITHUB_WORKSPACE/ci/verified-regressions.py" source mobile
+      - name: Restore complete title metadata and actor search
+        if: steps.parts.outputs.ready == 'true'
+        run: python3 "$GITHUB_WORKSPACE/ci/full-metadata.py" source mobile
       - name: Apply reviewed jsoup and Android compatibility update
         if: steps.parts.outputs.ready == 'true'
         shell: bash
