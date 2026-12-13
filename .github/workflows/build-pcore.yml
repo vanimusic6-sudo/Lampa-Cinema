@@ -102,6 +102,9 @@ jobs:
       - name: Replace trailer lifecycle with one owned session
         if: steps.parts.outputs.ready == 'true'
         run: python3 "$GITHUB_WORKSPACE/ci/strict-trailer.py" source
+      - name: Apply explicit edition selection
+        if: steps.parts.outputs.ready == 'true'
+        run: python3 "$GITHUB_WORKSPACE/ci/strict-editions.py" source tv
       - uses: actions/setup-java@v4
         if: steps.parts.outputs.ready == 'true'
         with:
@@ -223,7 +226,7 @@ jobs:
       - name: Run targeted release unit tests
         if: steps.parts.outputs.ready == 'true'
         working-directory: source
-        run: ./gradlew :app:testFullReleaseUnitTest --tests 'com.nuvio.tv.ui.screens.player.PcoreTrackLabelsTest' --tests 'com.nuvio.tv.ui.screens.settings.SettingsStructureTest' --tests 'com.nuvio.tv.core.player.StreamAutoPlaySelectorTest' --tests 'com.nuvio.tv.data.trailer.TrailerServiceCancellationTest' --tests 'com.nuvio.tv.data.trailer.TrailerServiceUseTrailersGateTest' --tests 'com.nuvio.tv.ui.screens.home.TrailerPreviewPolicyTest' --tests 'com.nuvio.tv.ui.components.TrailerSessionStateTest' --no-daemon --max-workers=1 --no-parallel --build-cache -Dorg.gradle.jvmargs="-Xmx4096m -XX:MaxMetaspaceSize=768m -Dfile.encoding=UTF-8" -Pkotlin.compiler.execution.strategy=in-process
+        run: ./gradlew :app:testFullReleaseUnitTest --tests 'com.nuvio.tv.ui.screens.player.PcoreTrackLabelsTest' --tests 'com.nuvio.tv.ui.screens.settings.SettingsStructureTest' --tests 'com.nuvio.tv.core.player.StreamAutoPlaySelectorTest' --tests 'com.nuvio.tv.data.trailer.TrailerServiceCancellationTest' --tests 'com.nuvio.tv.data.trailer.TrailerServiceUseTrailersGateTest' --tests 'com.nuvio.tv.ui.screens.home.TrailerPreviewPolicyTest' --tests 'com.nuvio.tv.ui.components.TrailerSessionStateTest' --tests 'com.nuvio.tv.ui.screens.stream.EditionPolicyTest' --no-daemon --max-workers=1 --no-parallel --build-cache -Dorg.gradle.jvmargs="-Xmx4096m -XX:MaxMetaspaceSize=768m -Dfile.encoding=UTF-8" -Pkotlin.compiler.execution.strategy=in-process
       - name: Verify exactly one APK and its native ABIs
         if: steps.parts.outputs.ready == 'true'
         run: python3 "$GITHUB_WORKSPACE/ci/verify-abi.py" tv source/app/build/outputs/apk/full/release
