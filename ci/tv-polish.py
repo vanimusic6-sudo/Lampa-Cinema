@@ -222,3 +222,19 @@ p=root/"app/build.gradle.kts"
 edit(p,"versionCode = 1097","versionCode = 1098")
 edit(p,'versionName = "1.1.17"','versionName = "1.1.18"')
 print("TV: single focus motion, low-overdraw sidebar, compact cast UI, trailer fallback and settings")
+
+# Make the focused-poster toggle available in the simplified layout settings, too.
+p=ui/"ui/screens/settings/LayoutSettingsModel.kt"
+edit(p,"        listOf(LayoutSection.HOME_LAYOUT)\n    } else {","        if (focusedPosterHasOptions) listOf(LayoutSection.HOME_LAYOUT, LayoutSection.FOCUSED_POSTER)\n        else listOf(LayoutSection.HOME_LAYOUT)\n    } else {")
+p=root/"app/src/test/java/com/nuvio/tv/ui/screens/settings/SettingsStructureTest.kt"
+edit(p,"fun \u0060essential layout only offers the home layout\u0060()","fun \u0060essential layout also offers the focused poster controls when relevant\u0060()")
+edit(p,"            listOf(LayoutSection.HOME_LAYOUT),\n            visibleLayoutSections(essentialMode = true, focusedPosterHasOptions = true)","            listOf(LayoutSection.HOME_LAYOUT, LayoutSection.FOCUSED_POSTER),\n            visibleLayoutSections(essentialMode = true, focusedPosterHasOptions = true)")
+# Keep the normal shared poster shimmer, but remove a separate running composition
+# animation for full-page skeletons, which otherwise redraw the entire screen.
+p=ui/"ui/components/Skeletons.kt"
+edit(p,'''    val transition = rememberInfiniteTransition(label = "shimmer")
+    val phase by transition.animateFloat(initialValue = 0f, targetValue = 1000f,
+        animationSpec = infiniteRepeatable(tween(1800, easing = LinearEasing)), label = "sheen")
+    return Brush.linearGradient(shimmerColors, Offset(phase - 1000f, 0f), Offset(phase, 0f))''',
+'''    return androidx.compose.runtime.remember(shimmerColors) { Brush.horizontalGradient(shimmerColors) }''')
+print("Focused poster control is visible in essential mode; static page skeletons")
