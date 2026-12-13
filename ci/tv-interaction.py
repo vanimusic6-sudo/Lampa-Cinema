@@ -42,7 +42,7 @@ edit(p,"                    defaultBringIntoViewSpec.scrollAnimationSpec",
 
 # Limit duplicate navigation caused by repeated OK while a full-screen detail opens.
 p=ui/"ui/navigation/NuvioNavHost.kt"
-edit(p,'''                onNavigateToDetail = { itemId, itemType, addonBaseUrl ->
+old = '''                onNavigateToDetail = { itemId, itemType, addonBaseUrl ->
                     val heroBackdrop = HeroBackdropState.consumeAndClear()
                     navController.navigate(
                         Screen.Detail.createRoute(
@@ -52,7 +52,8 @@ edit(p,'''                onNavigateToDetail = { itemId, itemType, addonBaseUrl 
                             heroBackdropUrl = heroBackdrop
                         )
                     )
-                },''','''                onNavigateToDetail = openDetail@{ itemId, itemType, addonBaseUrl ->
+                },'''
+new = '''                onNavigateToDetail = openDetail@{ itemId, itemType, addonBaseUrl ->
                     if (navController.currentDestination?.route != Screen.Home.route) return@openDetail
                     val heroBackdrop = HeroBackdropState.consumeAndClear()
                     navController.navigate(
@@ -63,7 +64,13 @@ edit(p,'''                onNavigateToDetail = { itemId, itemType, addonBaseUrl 
                             heroBackdropUrl = heroBackdrop
                         )
                     ) { launchSingleTop = true }
-                },''')
+                },'''
+s=p.read_text(encoding="utf-8")
+start=s.index("            HomeScreen(\n")
+end=s.index("                onContinueWatchingClick =",start)
+part=s[start:end]
+if part.count(old)!=1: raise RuntimeError("Unexpected HomeScreen navigation handler")
+p.write_text(s[:start]+part.replace(old,new,1)+s[end:],encoding="utf-8")
 edit(p,'''            route = Screen.Detail.route,
             arguments = listOf(''','''            route = Screen.Detail.route,
             enterTransition = { fadeIn(animationSpec = tween(180, easing = androidx.compose.animation.core.FastOutSlowInEasing)) },
@@ -205,7 +212,7 @@ edit(p,'''            player.setTrailerItem(trailerUrl, trailerAudioUrl)
                 player.playWhenReady = !isPaused
             } catch (error: RuntimeException) {
                 android.util.Log.w("PcoreTrailer", "Player setup failed: " + error.javaClass.simpleName)
-                resolvedPool.stop(owner)
+                resolvedPool?.stop(owner)
                 currentOnError()
             }''')
 # A new version code makes the update unambiguous.
@@ -213,3 +220,32 @@ p=root/"app/build.gradle.kts"
 edit(p,"versionCode = 1098","versionCode = 1099")
 edit(p,'versionName = "1.1.18"','versionName = "1.1.19"')
 print("TV interaction, stable cards, reduced drawing cost, cast, player and public trailer changes applied")
+
+p=root/"app/src/test/java/com/nuvio/tv/ui/screens/settings/SettingsStructureTest.kt"
+edit(p,"assertTrue(LayoutSettingsUiState(selectedLayout = com.nuvio.tv.domain.model.HomeLayout.CLASSIC).focusedPosterHasOptions())",
+       "assertFalse(LayoutSettingsUiState(selectedLayout = com.nuvio.tv.domain.model.HomeLayout.CLASSIC).focusedPosterHasOptions())")
+p=root/"app/src/test/java/com/nuvio/tv/ui/screens/player/PcoreTrackLabelsTest.kt"
+p.parent.mkdir(parents=True,exist_ok=True)
+p.write_text('''package com.nuvio.tv.ui.screens.player
+
+import org.junit.Assert.assertEquals
+import org.junit.Test
+
+class PcoreTrackLabelsTest {
+    @Test fun preservesRealNames() {
+        assertEquals("LostFilm", PcoreTrackLabels.name("LostFilm", "Русский", "Дорожка 1"))
+        assertEquals("RHS — Дубляж", PcoreTrackLabels.name(" RHS — Дубляж ", "Русский", "Дорожка 2"))
+        assertEquals("Original", PcoreTrackLabels.name("Original", "English", "Audio 1"))
+    }
+    @Test fun usesRealLanguageForGenericLabels() {
+        assertEquals("Русский", PcoreTrackLabels.name("Стерео 1", "Русский", "Дорожка 1"))
+        assertEquals("English", PcoreTrackLabels.name("Stereo 2", "English", "Audio 2"))
+        assertEquals("Русский", PcoreTrackLabels.name(null, "Русский", "Дорожка 1"))
+    }
+    @Test fun doesNotInventMetadata() {
+        assertEquals("Stereo 2", PcoreTrackLabels.name("Stereo 2", "und", "Audio 2"))
+        assertEquals("Audio 3", PcoreTrackLabels.name(" ", null, "Audio 3"))
+        assertEquals("Audio 4", PcoreTrackLabels.name(null, "", "Audio 4"))
+    }
+}
+''',encoding="utf-8")
