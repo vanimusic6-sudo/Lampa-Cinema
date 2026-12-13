@@ -63,6 +63,9 @@ jobs:
       - name: Repair filmography and search regressions
         if: steps.parts.outputs.ready == 'true'
         run: python3 "$GITHUB_WORKSPACE/ci/regression-repair.py" source mobile
+      - name: Apply verified search planner and recovery states
+        if: steps.parts.outputs.ready == 'true'
+        run: python3 "$GITHUB_WORKSPACE/ci/verified-regressions.py" source mobile
       - name: Apply reviewed jsoup and Android compatibility update
         if: steps.parts.outputs.ready == 'true'
         shell: bash
