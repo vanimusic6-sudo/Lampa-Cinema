@@ -78,6 +78,9 @@ jobs:
       - name: Persist profile artwork collection
         if: steps.parts.outputs.ready == 'true'
         run: python3 "$GITHUB_WORKSPACE/ci/profile-artwork-preference.py" source mobile
+      - name: Refine account panel and cinematic avatars
+        if: steps.parts.outputs.ready == 'true'
+        run: python3 "$GITHUB_WORKSPACE/ci/account-polish.py" source mobile
       - name: Apply reviewed jsoup and Android compatibility update
         if: steps.parts.outputs.ready == 'true'
         shell: bash
