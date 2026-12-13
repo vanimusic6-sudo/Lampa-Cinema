@@ -120,6 +120,9 @@ jobs:
       - name: Separate smart discovery and recommendation layout
         if: steps.parts.outputs.ready == 'true'
         run: python3 "$GITHUB_WORKSPACE/ci/smart-discovery.py" source mobile
+      - name: Validate public trailer HTTP response before playback
+        if: steps.parts.outputs.ready == 'true'
+        run: python3 "$GITHUB_WORKSPACE/ci/trailer-http-review.py" source mobile
       - uses: actions/setup-java@v4
         if: steps.parts.outputs.ready == 'true'
         with:
