@@ -167,7 +167,7 @@ p=ui/"ui/screens/player/PcoreTrackLabels.kt"
 p.write_text('''package com.nuvio.tv.ui.screens.player
 
 internal object PcoreTrackLabels {
-    private val generic = Regex("(?i)^(stereo|mono|стерео|моно|audio|track|аудио|дорожка)([ _#-]*[0-9]+)?$")
+    private val generic = Regex("(?iu)^(stereo|mono|стерео|моно|audio|track|аудио|дорожка)([ _#-]*[0-9]+)?$")
     fun name(label: String?, language: String?, fallback: String): String {
         val clean = label?.trim()?.takeIf(String::isNotBlank)
         val lang = language?.trim()?.takeIf { it.isNotBlank() && !it.equals("und", true) }
@@ -249,3 +249,30 @@ class PcoreTrackLabelsTest {
     }
 }
 ''',encoding="utf-8")
+
+# Reject blank URL candidates and tolerate valid user patterns whose extracted
+# negative-lookahead fragments cannot be compiled independently.
+p=ui/"core/player/StreamAutoPlaySelector.kt"
+edit(p,"        if (stream.getStreamUrl() != null) return true",
+       "        if (!stream.getStreamUrl().isNullOrBlank()) return true")
+edit(p,'''                    Regex("\\\\b(${exclusionWords.joinToString("|")})\\\\b", RegexOption.IGNORE_CASE)''',
+       '''                    runCatching { Regex("\\\\b(${exclusionWords.joinToString("|")})\\\\b", RegexOption.IGNORE_CASE) }.getOrNull()''')
+# Keep empty URL fields out of all playback selection paths, including binge reuse.
+p=ui/"domain/model/Stream.kt"
+edit(p,"            .firstOrNull { !it.isMagnetLink() && !it.isTorrentUrl() }",
+       "            .firstOrNull { it.isNotBlank() && !it.isMagnetLink() && !it.isTorrentUrl() }")
+
+# Reuse existing validated server results in quality order; a list's first
+# entry should never incorrectly lower the measured best quality.
+p=base/"SkazPlayback.kt"
+edit(p,"                        val (index, videos) = candidate\n                        pending.remove(index)",
+       "                        val (index, rawVideos) = candidate\n                        val videos = rawVideos.sortedByDescending { it.quality.selectionRank() }\n                        pending.remove(index)")
+# Keep the earlier batch's provider on an equal-rank tie.
+edit(p,"                    var winnerIndex = Int.MAX_VALUE",
+       "                    var winnerIndex = if (best.isEmpty()) Int.MAX_VALUE else -1")
+
+# If the first player error occurred before this listener was attached, surface
+# it instead of leaving the trailer UI waiting for its first frame indefinitely.
+p=ui/"ui/components/TrailerPlayer.kt"
+edit(p,"        player.addListener(listener)\n        activityLifecycleOwner.lifecycle.addObserver(observer)",
+       "        player.addListener(listener)\n        if (currentIsPlaying && ownsPlayer()) player.playerError?.let(listener::onPlayerError)\n        activityLifecycleOwner.lifecycle.addObserver(observer)")
