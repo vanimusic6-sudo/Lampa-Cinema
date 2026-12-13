@@ -206,15 +206,7 @@ if mobile:
     b=s.index("    fun sectionHasContent",a)
     s=s[:a]+'''    val configuredItems = settings.items.filter { it.enabled }
     val discoveryItem = configuredItems.firstOrNull { it.key == MetaScreenSectionKey.MORE_LIKE_THIS }?.copy(tabGroup = null)
-    val enabledItems = if (discoveryItem == null) configuredItems else {
-        val anchor = if (hasTrailersSection && configuredItems.any { it.key == MetaScreenSectionKey.TRAILERS })
-            MetaScreenSectionKey.TRAILERS else MetaScreenSectionKey.CAST
-        val ordered = configuredItems.filterNot { it.key == MetaScreenSectionKey.MORE_LIKE_THIS }
-            .map { if (it.key == anchor) it.copy(tabGroup = null) else it }.toMutableList()
-        val index = ordered.indexOfFirst { it.key == anchor }
-        ordered.add(if (index < 0) ordered.size else index + 1, discoveryItem)
-        ordered
-    }
+    val enabledItems = configuredItems.filterNot { it.key == MetaScreenSectionKey.MORE_LIKE_THIS } + listOfNotNull(discoveryItem)
 '''+s[b:]
     p.write_text(s,encoding="utf-8")
     edit(p,'''                    val library by LibraryRepository.uiState.collectAsStateWithLifecycle()
@@ -263,8 +255,8 @@ if mobile:
 
     if (!settings.tabLayout)''')
     p=root/"iosApp/Configuration/Version.xcconfig"
-    edit(p,"CURRENT_PROJECT_VERSION=184","CURRENT_PROJECT_VERSION=185")
-    edit(p,"MARKETING_VERSION=1.0.25","MARKETING_VERSION=1.0.26")
+    edit(p,"CURRENT_PROJECT_VERSION=184","CURRENT_PROJECT_VERSION=186")
+    edit(p,"MARKETING_VERSION=1.0.25","MARKETING_VERSION=1.0.27")
 else:
     p=ui/"data/remote/api/TmdbApi.kt"
     scoped(p,"data class TmdbRecommendationResult(","// ── Person / Cast Detail DTOs",
@@ -412,3 +404,59 @@ if mobile:
         edit(p,"</resources>",f'    <string name="pcore_no_recommendations">{value}</string>\n</resources>')
         ET.parse(p)
 print("Profile entry, direct collections navigation and standalone discovery rows; preserve real genre metadata and watched filtering")
+
+# PIX: the discovery rails belong at the very end of the detail list.
+# Do not change any ranking, provider settings, or other section ordering.
+if not mobile:
+    p=ui/"ui/screens/detail/MetaDetailsScreen.kt"
+    s=p.read_text(encoding="utf-8")
+    a=s.index('            if (discoveryRows.first.isNotEmpty()) {\n                item(key = "pcore_similar"')
+    b=s.index("            // Collection as separate section when there are too many tabs",a)
+    rows=s[a:b]
+    s=s[:a]+s[b:]
+    end=s.index("\n        seasonOptionsDialogSeason?.let { season ->",a)
+    closing="\n        }\n        }\n"
+    pos=s.rfind(closing,a,end)
+    if pos<0 or s[pos+len(closing):end].strip(): raise RuntimeError("Unexpected end of details LazyColumn")
+    # The final preceding focusable row depends on the film/series layout.
+    old='''                        upFocusRequester = if (!hasVisiblePeopleSection) seasonDownFocusRequester ?: heroPlayFocusRequester else when (activePeopleTab) {
+                            PeopleSectionTab.CAST -> castSectionFocusRequester
+                            PeopleSectionTab.TRAILER -> trailerSectionFocusRequester
+                            PeopleSectionTab.COLLECTION -> collectionSectionFocusRequester
+                            PeopleSectionTab.RATINGS -> ratingsContentFocusRequester
+                            else -> castSectionFocusRequester
+                        },'''
+    new="                        upFocusRequester = discoveryUpFocusRequester,"
+    if rows.count(old)!=1: raise RuntimeError("Unexpected similar row focus")
+    rows=rows.replace(old,new,1)
+    old="                        upFocusRequester = moreLikeSectionFocusRequester.takeIf { discoveryRows.first.isNotEmpty() },"
+    if rows.count(old)!=1: raise RuntimeError("Unexpected recommended row focus")
+    rows=rows.replace(old,"                        upFocusRequester = if (discoveryRows.first.isNotEmpty()) moreLikeSectionFocusRequester else discoveryUpFocusRequester,",1)
+    s=s[:pos]+"\n"+rows.rstrip()+"\n"+s[pos:]
+    p.write_text(s,encoding="utf-8")
+    # Restore the original Cast -> Comments focus chain. When no explicit
+    # requester is appropriate, Compose can find the nearest following row.
+    edit(p,"downFocusRequester = if (discoveryRows.first.isNotEmpty()) moreLikeSectionFocusRequester else if (discoveryRows.second.isNotEmpty()) recommendedSectionFocusRequester else if (shouldShowCommentsSection && canToggleEpisodeComments) commentsSelectedModeFocusRequester else null,",
+       "downFocusRequester = if (shouldShowCommentsSection && canToggleEpisodeComments) commentsSelectedModeFocusRequester else null,")
+    edit(p,"        if (discoveryRows.first.isNotEmpty()) index += 1\n        if (discoveryRows.second.isNotEmpty()) index += 1\n","")
+    edit(p,"        discoveryRows.first.isNotEmpty(),\n        discoveryRows.second.isNotEmpty(),\n        shouldSplitCollection,","        shouldSplitCollection,")
+    edit(p,"        discoveryRows.second.isNotEmpty() -> recommendedSectionFocusRequester\n        discoveryRows.first.isNotEmpty() -> moreLikeSectionFocusRequester\n","")
+    edit(p,"    val canToggleEpisodeComments = isSeries && episodesForSeason.isNotEmpty()",
+        """    val discoveryUpFocusRequester = when {
+        isTvShow && meta.productionCompanies.isNotEmpty() -> productionSectionFocusRequester
+        !isTvShow && meta.networks.isNotEmpty() -> networkSectionFocusRequester
+        meta.productionCompanies.isNotEmpty() -> productionSectionFocusRequester
+        meta.networks.isNotEmpty() -> networkSectionFocusRequester
+        shouldShowCommentsSection -> commentsRowEntryFocusRequester
+        else -> commentsUpFocusRequester
+    }
+    val canToggleEpisodeComments = isSeries && episodesForSeason.isNotEmpty()""")
+    # Fast scrolling must land on the newly independent footer rows.
+    edit(p,'                                name == "collection_section" -> collectionSectionFocusRequester',
+        '                                name == "pcore_similar" -> moreLikeSectionFocusRequester\n                                name == "pcore_recommended" -> recommendedSectionFocusRequester\n                                name == "collection_section" -> collectionSectionFocusRequester')
+    s=p.read_text(encoding="utf-8")
+    assert s.count('item(key = "pcore_similar"')==1 and s.count('item(key = "pcore_recommended"')==1
+    assert s.rindex('item(key = "networks"') < s.index('item(key = "pcore_similar"') < s.index('item(key = "pcore_recommended"') < s.index('seasonOptionsDialogSeason?.let')
+    assert s.rindex('item(key = "production"') < s.index('item(key = "pcore_similar"')
+    assert s.index('item(key = "trakt_comments"') < s.index('item(key = "pcore_similar"')
+print("Discovery footer: both rails after all detail sections; TV fast-scroll focus updated")
