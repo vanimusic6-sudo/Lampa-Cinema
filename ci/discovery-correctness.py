@@ -1240,10 +1240,16 @@ if mobile:
     b=s.index("                    if (rows.first.isNotEmpty())",a)
     block=s[a:b]
     opening=block.splitlines()[0]
-    block=block.replace(opening,'''                    var rows by remember(meta.id) { mutableStateOf(emptyList<MetaPreview>() to emptyList<MetaPreview>()) }
-                    LaunchedEffect(meta, watchedKeys, fullyWatchedSeriesKeys, library.items, home.sections, titleHits, details, targetTags) {
-                        rows = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {''',1)
-    block=block.rstrip()+"\n                        }\n"
+    block=block.replace(opening,'''                    val rows by androidx.compose.runtime.produceState(
+                        emptyList<MetaPreview>() to emptyList<MetaPreview>(),
+                        meta, watchedKeys, fullyWatchedSeriesKeys, library.items, home.sections, titleHits, details, targetTags
+                    ) {
+                        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {''',1)
+    # Replace the original remember closing explicitly, then close the producer.
+    tail="result.similar.map(all::get) to result.recommended.map(all::get)"
+    end=block.index(tail)+len(tail)
+    assert block[end:].strip()=="}", repr(block[end:])
+    block=block[:end]+"\n                        }\n                    }\n"
     s=s[:a]+block+s[b:]
 else:
     s=s.replace("withTimeoutOrNull(12_000) { searchSimilar(meta.apiType, meta.name) }.orEmpty()",'''withTimeoutOrNull(5000) {
@@ -1255,10 +1261,15 @@ else:
     b=s.index("    val recommendedListState",a)
     block=s[a:b]
     opening=block.splitlines()[0]
-    block=block.replace(opening,'''    var discoveryRows by remember(meta.id) { mutableStateOf(emptyList<MetaPreview>() to emptyList<MetaPreview>()) }
-    LaunchedEffect(meta, titleHits, moreLikeThis, relatedWatchedStatus, recommendationTasteGenres, profiles, targetTags) {
-        discoveryRows = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {''',1)
-    block=block.rstrip()+"\n        }\n"
+    block=block.replace(opening,'''    val discoveryRows by androidx.compose.runtime.produceState(
+        emptyList<MetaPreview>() to emptyList<MetaPreview>(),
+        meta, titleHits, moreLikeThis, relatedWatchedStatus, recommendationTasteGenres, profiles, targetTags
+    ) {
+        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {''',1)
+    tail="ranked.similar.map(all::get) to ranked.recommended.map(all::get)"
+    end=block.index(tail)+len(tail)
+    assert block[end:].strip()=="}", repr(block[end:])
+    block=block[:end]+"\n        }\n    }\n"
     s=s[:a]+block+s[b:]
 for imp in ["androidx.compose.runtime.LaunchedEffect","androidx.compose.runtime.mutableStateOf","androidx.compose.runtime.setValue"]:
     if "import androidx.compose.runtime.*\n" not in s and "import "+imp+"\n" not in s:
