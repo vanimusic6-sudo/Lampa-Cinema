@@ -533,3 +533,283 @@ p.write_text(s,encoding="utf-8")
 print("Smart catalog fallback, independent recommendations and responsive filters")
 
 # CI: fresh release build after runner startup failure.
+
+
+# Pcore discovery v2: search results are separate from personalized suggestions.
+# The shared scorer never treats unknown content warnings as confirmed safe.
+p=folder/"DiscoveryPolicy.kt"
+edit(p,"data class Candidate(val aliases: Set<String>, val genres: List<String>, val watched: Boolean = false, val providerRelated: Boolean = false)",'''data class Profile(val runtime: String? = null, val description: String? = null,
+        val rating: String? = null, val actors: List<String> = emptyList(), val tags: List<String> = emptyList())
+    data class Candidate(val aliases: Set<String>, val genres: List<String>, val watched: Boolean = false,
+        val providerRelated: Boolean = false, val profile: Profile = Profile())
+
+    private fun minutes(value: String?): Int? {
+        val text = value.orEmpty().lowercase()
+        val numbers = Regex("[0-9]+").findAll(text).mapNotNull { it.value.toIntOrNull() }.toList()
+        if (numbers.isEmpty()) return null
+        return (if (text.contains("h") || text.contains("ч") || text.contains(":")) numbers[0] * 60 + (numbers.getOrNull(1) ?: 0) else numbers[0])
+            .takeIf { it in 1..600 }
+    }
+    private fun words(text: String?): Set<String> = text.orEmpty().lowercase().replace('ё','е')
+        .split(Regex("[^\\\\p{L}\\\\p{N}]+")).filter { it.length >= 5 }.take(100).toSet()
+    private fun similarity(a: Set<String>, b: Set<String>): Double =
+        if (a.isEmpty() || b.isEmpty()) 0.0 else a.intersect(b).size.toDouble() / a.union(b).size
+    private val signals = listOf(
+        listOf("violence","violent","gore","blood","brutal","насили","жесток","кровав","убийств"),
+        listOf("horror","terror","haunt","scary","fear","ужас","страх","кошмар","призрак"),
+        listOf("magic","wizard","supernatural","магия","волшеб","сверхъестествен"),
+        listOf("detective","investigat","mystery","детектив","расследован","загад")
+    )
+    private fun signals(profile: Profile): Set<Int> {
+        val text = (profile.description.orEmpty() + " " + profile.tags.joinToString(" ")).lowercase()
+        return signals.indices.filter { index -> signals[index].any { text.contains(it) } }.toSet()
+    }
+    internal fun profileScore(target: Profile, item: Profile): Double {
+        val a = minutes(target.runtime)
+        val b = minutes(item.runtime)
+        val duration = if (a != null && b != null) (1.0 - kotlin.math.abs(a-b).toDouble() / maxOf(a,b)).coerceAtLeast(0.0) else 0.0
+        val tags = similarity(words(target.description) + target.tags.flatMap(::words), words(item.description) + item.tags.flatMap(::words))
+        val shared = signals(target).intersect(signals(item)).size
+        val tone = if (shared > 0) shared.toDouble() / signals(target).union(signals(item)).size else 0.0
+        val cast = similarity(target.actors.map { it.trim().lowercase() }.toSet(), item.actors.map { it.trim().lowercase() }.toSet())
+        val certificate = if (!target.rating.isNullOrBlank() && target.rating.equals(item.rating, ignoreCase = true)) 0.03 else 0.0
+        return duration * 0.18 + tags * 0.24 + tone * 0.18 + cast * 0.07 + certificate
+    }''')
+edit(p,"franchise: List<Candidate>, related: List<Candidate>): Result", "franchise: List<Candidate>, related: List<Candidate>, currentProfile: Profile = Profile()): Result")
+edit(p,"overlap(it) * 0.8 + affinity(it) * 0.2",'''overlap(it) * 0.55 + affinity(it) * 0.10 +
+                groups[it].orEmpty().maxOfOrNull { index -> profileScore(currentProfile, all[index].profile) }.orZero()'''.replace(".orZero()", " ?: 0.0").replace("groups[it].orEmpty().maxOfOrNull", "(groups[it].orEmpty().maxOfOrNull").replace(" ?: 0.0", " ?: 0.0)"))
+# Preserve title-search order; exclude identical IDs using the existing alias union.
+# Search runs without changing global search-screen state.
+p=folder/"SmartQueryPolicy.kt"
+edit(p,'if (draft.title.isBlank() || draft.title.length > 120 || draft.title.any(Char::isISOControl)) return null',
+       'if (draft.title.length > 120 || draft.title.any(Char::isISOControl)) return null')
+p=folder/"SmartCollectionsScreen.kt"
+s=p.read_text(encoding="utf-8")
+s=s.replace("val title = current.title.trim()", '''val title = current.title.trim().ifBlank { current.genres.trim().take(100).ifBlank { if (russianLabels) "Моя подборка" else "My collection" } }''')
+s=s.replace("Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {", "FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {")
+s=s.replace('''        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(sortOptions) { (value,label) ->''','''        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            sortOptions.forEach { (value,label) ->''')
+s=s.replace("SmartDraft(title = presetNames[index], genres = presetGenres[index], anyGenre = true)", "SmartDraft(title = presetNames[index], genres = presetGenres[index], anyGenre = true)")
+s=s.replace("withTimeoutOrNull(20_000)", "withTimeoutOrNull(28_000)")
+# Keep the action and errors directly under the filters in the list, no clipped horizontal controls.
+s=s.replace("Button(enabled = !saving, onClick = {", "Button(modifier = Modifier.fillMaxWidth(), enabled = !saving, onClick = {")
+s=s.replace("Button(enabled = !saving && checkedDraft", "Button(modifier = Modifier.fillMaxWidth(), enabled = !saving && checkedDraft")
+p.write_text(s,encoding="utf-8")
+
+if mobile:
+    p=folder/"TmdbCollectionSourceResolver.kt"
+    s=p.read_text(encoding="utf-8")
+    a=s.index("    internal suspend fun smartCatalogPool(")
+    b=s.index("    internal fun buildDiscoverQuery(",a)
+    s=s[:a]+'''    private suspend fun discoveryCatalogs(type: String, query: String? = null, genreExpression: String? = null): List<MetaPreview> = kotlinx.coroutines.supervisorScope {
+        val repository = com.nuvio.app.features.addons.AddonRepository
+        repository.initialize()
+        kotlinx.coroutines.withTimeoutOrNull(1800) { repository.awaitManifestsLoaded() }
+        val wanted = genreExpression.orEmpty().split(',', '|').mapNotNull { it.toIntOrNull() }.flatMap { DiscoveryPolicy.tmdbGenres(listOf(it)) }.toSet()
+        val targets = repository.uiState.value.addons.filter { it.enabled }.mapNotNull { it.manifest }.flatMap { manifest ->
+            manifest.catalogs.filter { catalog ->
+                SmartFallbackPolicy.kind(catalog.type) == SmartFallbackPolicy.kind(type) &&
+                    catalog.extra.none { it.isRequired && it.name != (if (query == null) "genre" else "search") } &&
+                    (query == null || catalog.extra.any { it.name == "search" })
+            }.flatMap { catalog ->
+                val genre = catalog.extra.firstOrNull { it.name == "genre" }
+                val matching = genre?.options.orEmpty().filter { DiscoveryPolicy.genre(it) in wanted }
+                val choices = if (query != null) listOf<String?>(null) else
+                    (matching.take(3) + if (genre?.isRequired != true) listOf(null) else genre.options.take(2)).distinct()
+                choices.map { Triple(manifest, catalog, it) }
+            }
+        }.sortedByDescending { (manifest, catalog, genre) ->
+            (if (genre != null) 4 else 0) + (if ((manifest.id + catalog.id).contains("cub", true)) 2 else 0)
+        }.distinctBy { (manifest, catalog, genre) -> listOf(manifest.transportUrl, catalog.id, genre.orEmpty()) }.take(10)
+        val limiter = kotlinx.coroutines.sync.Semaphore(4)
+        targets.map { (manifest, catalog, genre) -> async {
+            limiter.withPermit {
+                kotlinx.coroutines.withTimeoutOrNull(5000) {
+                    try {
+                        com.nuvio.app.features.catalog.fetchCatalogPage(
+                            manifestUrl = manifest.transportUrl, type = catalog.type, catalogId = catalog.id,
+                            genre = genre, search = query, maxItems = 100
+                        ).items
+                    } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+                    catch (_: Exception) { emptyList() }
+                }.orEmpty()
+            }
+        } }.awaitAll().flatten().distinctBy { it.id }.take(800)
+    }
+
+    internal suspend fun searchSimilar(type: String, title: String): List<MetaPreview> =
+        if (title.isBlank()) emptyList() else discoveryCatalogs(type, query = title.trim())
+
+    internal suspend fun smartCatalogPool(type: String, genreExpression: String? = null): List<MetaPreview> {
+        val remote = discoveryCatalogs(type, genreExpression = genreExpression)
+        val sections = com.nuvio.app.features.home.HomeRepository.uiState.value.sections
+        val cached = com.nuvio.app.features.home.discoveryCandidates(sections.take(24))
+            .filter { SmartFallbackPolicy.kind(it.type) == SmartFallbackPolicy.kind(type) }
+        return (remote + cached).distinctBy { it.id }.take(800)
+    }
+
+'''+s[b:]
+    s=s.replace("import kotlinx.coroutines.async\n","import kotlinx.coroutines.async\nimport kotlinx.coroutines.sync.withPermit\n",1)
+    s=s.replace("if (body?.results == null) {","if (body?.results.isNullOrEmpty()) {",1)
+    s=s.replace("val items = SmartFallbackPolicy.select(smartCatalogPool(type), type, filters, source.sortBy)",
+                "val pool = smartCatalogPool(type, filters.withGenres)\n                val items = SmartFallbackPolicy.select(pool, type, filters, source.sortBy)")
+    s=s.replace("if (items.isNotEmpty()) return CatalogPage(items = items, rawItemCount = items.size, nextSkip = null)",
+                "if (pool.isNotEmpty() || body?.results != null) return CatalogPage(items = items, rawItemCount = items.size, nextSkip = null)")
+    s=s.replace("            error(getString(Res.string.collections_tmdb_discover_no_data))\n        }","            if (body?.results == null) error(getString(Res.string.collections_tmdb_discover_no_data))\n        }",1)
+    s=s.replace("requireNotNull(body.results)", "requireNotNull(body?.results)")
+    p.write_text(s,encoding="utf-8")
+    p=ui/"features/details/MetaDetailsScreen.kt"
+    s=p.read_text(encoding="utf-8")
+    anchor="                    val rows = remember(meta, watchedKeys, fullyWatchedSeriesKeys, library.items, home.sections) {"
+    assert s.count(anchor)==1
+    s=s.replace(anchor,'''                    val titleHits by androidx.compose.runtime.produceState(emptyList<MetaPreview>(), meta.id, meta.type, meta.name) {
+                        value = kotlinx.coroutines.withTimeoutOrNull(12_000) {
+                            com.nuvio.app.features.collection.TmdbCollectionSourceResolver.searchSimilar(meta.type, meta.name)
+                        }.orEmpty()
+                    }
+                    val details by androidx.compose.runtime.produceState(emptyMap<String, DiscoveryPolicy.Profile>(), meta.id, meta.moreLikeThis) {
+                        value = kotlinx.coroutines.supervisorScope {
+                            meta.moreLikeThis.take(12).map { item ->
+                                kotlinx.coroutines.async {
+                                    val detail = kotlinx.coroutines.withTimeoutOrNull(3500) {
+                                        try { MetaDetailsRepository.fetch(item.type, item.id) }
+                                        catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+                                        catch (_: Exception) { null }
+                                    }
+                                    item.id to DiscoveryPolicy.Profile(detail?.runtime ?: item.runtime, detail?.description ?: item.description,
+                                        detail?.ageRating ?: item.ageRating, detail?.cast.orEmpty().map { it.name }, detail?.genres.orEmpty())
+                                }
+                            }.let { jobs -> jobs.map { it.await() }.toMap() }
+                        }
+                    }
+                    val rows = remember(meta, watchedKeys, fullyWatchedSeriesKeys, library.items, home.sections, titleHits, details) {''')
+    s=s.replace("providerRelated = related\n                         )","providerRelated = related,\n                            profile = details[item.id] ?: DiscoveryPolicy.Profile(item.runtime, item.description, item.ageRating, tags = item.genres)\n                         )",1)
+    # Whitespace is intentionally checked by stable line content, not formatting.
+    if "profile = details[item.id]" not in s:
+        s=s.replace("providerRelated = related\n", "providerRelated = related,\n                            profile = details[item.id] ?: DiscoveryPolicy.Profile(item.runtime, item.description, item.ageRating, tags = item.genres)\n",1)
+    s=s.replace("val all = meta.collectionItems + meta.moreLikeThis + reserve","val all = titleHits + meta.moreLikeThis + reserve",1)
+    s=s.replace("meta.collectionItems.map { candidate(it) },\n                            meta.moreLikeThis.map { candidate(it, related = true) } + reserve.map { candidate(it) })",
+                "titleHits.map { candidate(it) },\n                            meta.moreLikeThis.map { candidate(it, related = true) } + reserve.map { candidate(it) },\n                            DiscoveryPolicy.Profile(meta.runtime, meta.description, meta.ageRating, meta.cast.map { it.name }, meta.genres))",1)
+    assert "titleHits.map { candidate(it) }" in s and "profile = details[item.id]" in s
+    if "import kotlinx.coroutines.async\n" not in s: s=s.replace("\n\nimport ","\n\nimport kotlinx.coroutines.async\nimport ",1)
+    s=s.replace("kotlinx.coroutines.async {","async {")
+    p.write_text(s,encoding="utf-8")
+else:
+    p=ui/"core/tmdb/TmdbCollectionSourceResolver.kt"
+    s=p.read_text(encoding="utf-8")
+    a=s.index("    internal suspend fun smartCatalogPool(")
+    b=s.index("    private suspend fun resolveDiscover(",a)
+    s=s[:a]+'''    private suspend fun discoveryCatalogs(type: String, query: String? = null, genreExpression: String? = null): List<MetaPreview> = kotlinx.coroutines.supervisorScope {
+        val policy = com.nuvio.tv.ui.screens.collection.SmartFallbackPolicy
+        val wanted = genreExpression.orEmpty().split(',', '|').mapNotNull { it.toIntOrNull() }
+            .flatMap { com.nuvio.tv.ui.screens.collection.DiscoveryPolicy.tmdbGenres(listOf(it)) }.toSet()
+        val addons = kotlinx.coroutines.withTimeoutOrNull(1800) { smartAddons.get().getInstalledAddons().first() }.orEmpty()
+        val targets = addons.filter { it.enabled }.flatMap { addon ->
+            addon.catalogs.filter { catalog ->
+                policy.kind(catalog.apiType) == policy.kind(type) &&
+                    catalog.extra.none { it.isRequired && it.name != (if (query == null) "genre" else "search") } &&
+                    (query == null || catalog.extra.any { it.name == "search" })
+            }.flatMap { catalog ->
+                val genre = catalog.extra.firstOrNull { it.name == "genre" }
+                val matching = genre?.options.orEmpty().filter { com.nuvio.tv.ui.screens.collection.DiscoveryPolicy.genre(it) in wanted }
+                val choices = if (query != null) listOf<String?>(null) else
+                    (matching.take(3) + if (genre?.isRequired != true) listOf(null) else genre.options.orEmpty().take(2)).distinct()
+                choices.map { Triple(addon, catalog, it) }
+            }
+        }.sortedByDescending { (addon, catalog, genre) ->
+            (if (genre != null) 4 else 0) + (if ((addon.id + catalog.id).contains("cub", true)) 2 else 0)
+        }.distinctBy { (addon, catalog, genre) -> listOf(addon.baseUrl, catalog.id, genre.orEmpty()) }.take(10)
+        val limiter = kotlinx.coroutines.sync.Semaphore(4)
+        targets.map { (addon, catalog, genre) -> async {
+            limiter.withPermit {
+                kotlinx.coroutines.withTimeoutOrNull(5000) {
+                    try {
+                        val args = buildMap<String, String> {
+                            if (query != null) put("search", query)
+                            if (genre != null) put("genre", genre)
+                        }
+                        val result = smartCatalogs.get().getCatalog(
+                            addonBaseUrl = addon.baseUrl, addonId = addon.id, addonName = addon.name,
+                            catalogId = catalog.id, catalogName = catalog.name, type = catalog.apiType,
+                            extraArgs = args, supportsSkip = false
+                        ).first { it !is NetworkResult.Loading }
+                        when (result) { is NetworkResult.Success -> result.data.items; else -> emptyList() }
+                    } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+                    catch (_: Exception) { emptyList() }
+                }.orEmpty()
+            }
+        } }.awaitAll().flatten().distinctBy { it.id }.take(800)
+    }
+
+    internal suspend fun searchSimilar(type: String, title: String): List<MetaPreview> =
+        if (title.isBlank()) emptyList() else discoveryCatalogs(type, query = title.trim())
+
+    internal suspend fun smartCatalogPool(type: String, genreExpression: String? = null): List<MetaPreview> =
+        discoveryCatalogs(type, genreExpression = genreExpression)
+
+'''+s[b:]
+    s=s.replace("import kotlinx.coroutines.async\n","import kotlinx.coroutines.async\nimport kotlinx.coroutines.sync.withPermit\n",1)
+    s=s.replace("if (response?.results == null) {","if (response?.results.isNullOrEmpty()) {",1)
+    s=s.replace("val items = com.nuvio.tv.ui.screens.collection.SmartFallbackPolicy.select(\n                    smartCatalogPool(type), type, filters, source.sortBy)",
+                "val pool = smartCatalogPool(type, filters.withGenres)\n                val items = com.nuvio.tv.ui.screens.collection.SmartFallbackPolicy.select(pool, type, filters, source.sortBy)")
+    s=s.replace("if (items.isNotEmpty()) return row(source.copy(mediaType = mediaType), page, false, items)",
+                "if (pool.isNotEmpty() || response?.results != null) return row(source.copy(mediaType = mediaType), page, false, items)")
+    s=s.replace("            error(string(R.string.tmdb_error_discover_no_data))\n        }","            if (response?.results == null) error(string(R.string.tmdb_error_discover_no_data))\n        }",1)
+    s=s.replace("requireNotNull(response.results)", "requireNotNull(response?.results)")
+    p.write_text(s,encoding="utf-8")
+    p=ui/"ui/screens/detail/MetaDetailsViewModel.kt"
+    edit(p,"    private suspend fun reserveRelated(meta: Meta): List<MetaPreview> =",'''    internal suspend fun searchSimilarTitles(type: String, title: String): List<MetaPreview> =
+        smartDiscoveryResolver.get().searchSimilar(type, title)
+
+    internal suspend fun discoveryProfiles(items: List<MetaPreview>): Map<String, com.nuvio.tv.ui.screens.collection.DiscoveryPolicy.Profile> =
+        kotlinx.coroutines.supervisorScope {
+            items.take(12).map { item -> async {
+                val detail = kotlinx.coroutines.withTimeoutOrNull(3500) {
+                    try {
+                        val result = metaRepository.getMetaFromAllAddons(item.apiType, item.id).first { it !is NetworkResult.Loading }
+                        if (result is NetworkResult.Success) result.data else null
+                    } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+                    catch (_: Exception) { null }
+                }
+                item.id to com.nuvio.tv.ui.screens.collection.DiscoveryPolicy.Profile(
+                    detail?.runtime ?: item.runtime, detail?.description ?: item.description, detail?.ageRating ?: item.ageRating,
+                    detail?.cast.orEmpty(), detail?.genres.orEmpty())
+            } }.map { it.await() }.toMap()
+        }
+
+    private suspend fun reserveRelated(meta: Meta): List<MetaPreview> =''')
+    s=p.read_text(encoding="utf-8")
+    if "import kotlinx.coroutines.async\n" not in s: s=s.replace("\n\nimport ","\n\nimport kotlinx.coroutines.async\nimport ",1)
+    p.write_text(s,encoding="utf-8")
+    p=ui/"ui/screens/detail/MetaDetailsScreen.kt"
+    edit(p,"                    recommendationTasteGenres = uiState.recommendationTasteGenres,",
+         "                    recommendationTasteGenres = uiState.recommendationTasteGenres,\n                    searchSimilar = viewModel::searchSimilarTitles,\n                    discoveryProfiles = viewModel::discoveryProfiles,")
+    edit(p,"    recommendationTasteGenres: List<String> = emptyList(),",
+         "    recommendationTasteGenres: List<String> = emptyList(),\n    searchSimilar: suspend (String, String) -> List<MetaPreview> = { _, _ -> emptyList() },\n    discoveryProfiles: suspend (List<MetaPreview>) -> Map<String, DiscoveryPolicy.Profile> = { emptyMap() },")
+    edit(p,"    val discoveryRows = remember(meta.id, meta.imdbId, meta.genres, collection, moreLikeThis, relatedWatchedStatus, recommendationTasteGenres) {",'''    val titleHits by androidx.compose.runtime.produceState(emptyList<MetaPreview>(), meta.id, meta.apiType, meta.name) {
+        value = kotlinx.coroutines.withTimeoutOrNull(12_000) { searchSimilar(meta.apiType, meta.name) }.orEmpty()
+    }
+    val profiles by androidx.compose.runtime.produceState(emptyMap<String, DiscoveryPolicy.Profile>(), meta.id, moreLikeThis) {
+        value = discoveryProfiles(moreLikeThis)
+    }
+    val discoveryRows = remember(meta, titleHits, moreLikeThis, relatedWatchedStatus, recommendationTasteGenres, profiles) {''')
+    edit(p,"            providerRelated = related\n        )","            providerRelated = related,\n            profile = profiles[item.id] ?: DiscoveryPolicy.Profile(item.runtime, item.description, item.ageRating, tags = item.genres)\n        )")
+    edit(p,"        val all = collection + moreLikeThis","        val all = titleHits + moreLikeThis")
+    edit(p,"meta.genres, recommendationTasteGenres, collection.map { candidate(it) }, moreLikeThis.map { candidate(it, related = true) })",
+         "meta.genres, recommendationTasteGenres, titleHits.map { candidate(it) }, moreLikeThis.map { candidate(it, related = true) },\n            DiscoveryPolicy.Profile(meta.runtime, meta.description, meta.ageRating, meta.cast, meta.genres))")
+# Regression tests for known duration/actor/tone signals and lack of fabricated warnings.
+p=tests/"DiscoveryPolicyTest.kt"
+s=p.read_text(encoding="utf-8")
+a=s.rindex("}")
+s=s[:a]+'''    @org.junit.Test fun profileRankingUsesActualMetadata() {
+        val p = DiscoveryPolicy
+        val target = p.Profile("105 min", "A detective investigates a haunted house", "R", listOf("Actor A"), listOf("horror"))
+        val near = p.Profile("100 min", "A detective investigates a haunted house", "R", listOf("Actor A"), listOf("horror"))
+        val far = p.Profile("180 min", "A family comedy", "PG", listOf("Actor B"), listOf("comedy"))
+        org.junit.Assert.assertTrue(p.profileScore(target, near) > p.profileScore(target, far))
+        org.junit.Assert.assertEquals(0.0, p.profileScore(target, p.Profile()), 0.00001)
+    }
+'''+s[a:]
+p.write_text(s,encoding="utf-8")
+print("Pcore discovery v2: independent title search, richer ranking, live catalog fallback")
