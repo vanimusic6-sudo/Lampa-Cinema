@@ -24,3 +24,22 @@ src/utils/api/okko.js
 DECISIONS.md
 PROGRESS.md
 TASKS.md
+
+# Local credentials and build outputs
+.env
+.env.*
+!.env.example
+local.properties
+*.jks
+*.keystore
+*.p12
+*.pfx
+*.apk
+*.aab
+*.log
+.gradle/
+**/build/
+
+# Temporary source-transfer archives (keep only in dedicated legacy build branches)
+/pcore-*.zip.part*
+/Lampa-Cinema-source-import.zip
