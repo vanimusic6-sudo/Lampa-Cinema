@@ -1694,3 +1694,196 @@ s=s[:a]+'''    @org.junit.Test fun closestUsesContentInsteadOfTitleAndDeduplicat
 '''+s[a:]
 p.write_text(s,encoding="utf-8")
 print("Pcore discovery redesign: metadata relationships, independent query batches, profile-scoped preview cache, new editor and virtualized results")
+
+
+# Independent provider "similar" endpoint: no title search and no dependency on
+# the personalized recommendation list. Return partial catalog hits on deadline.
+p=folder/"DiscoveryPolicy.kt"
+s=p.read_text(encoding="utf-8")
+s=s.replace("val target = targetGenres.map(::genre).toSet()", "val target = SmartFallbackPolicy.names(targetGenres)",1)
+s=s.replace("val candidate = genres.map(::genre).toSet()", "val candidate = SmartFallbackPolicy.names(genres)",1)
+a=s.index("    fun closest("); b=s.index("    fun rank(",a)
+block=s[a:b].replace("currentGenres.map(::genre).toSet()","SmartFallbackPolicy.names(currentGenres)").replace("item.genres.map(::genre).any(target::contains)","SmartFallbackPolicy.names(item.genres).any(target::contains)").replace("item.genres.map(::genre).toSet()","SmartFallbackPolicy.names(item.genres)")
+s=s[:a]+block+s[b:]
+p.write_text(s,encoding="utf-8")
+if not mobile:
+    p=ui/"data/remote/api/TmdbApi.kt"
+    edit(p,'''    @GET("{kind}/{id}/keywords")''','''    @GET("{kind}/{id}/similar")
+    suspend fun pcoreSimilar(
+        @Path("kind") kind: String,
+        @Path("id") id: Int,
+        @Query("api_key") apiKey: String,
+        @Query("language") language: String
+    ): Response<TmdbDiscoverResponse>
+
+    @GET("{kind}/{id}/keywords")''')
+p=folder/"TmdbCollectionSourceResolver.kt" if mobile else ui/"core/tmdb/TmdbCollectionSourceResolver.kt"
+s=p.read_text(encoding="utf-8")
+a=s.index("    private suspend fun discoveryCatalogs(")
+b=s.index("    internal suspend fun metadataTags(",a)
+block=s[a:b]
+head="targets.map { (manifest, catalog, genre) -> async {" if mobile else "targets.map { (addon, catalog, genre) -> async {"
+assert block.count(head)==1
+block=block.replace(head,'''val channel = kotlinx.coroutines.channels.Channel<List<MetaPreview>>(targets.size.coerceAtLeast(1))
+        val jobs = '''+head,1)
+block=block.replace("            limiter.withPermit {","            val batch = limiter.withPermit {",1)
+tail="        } }.awaitAll().flatten().distinctBy { it.id }.take(800)"
+assert block.count(tail)==1
+block=block.replace(tail,'''            channel.trySend(batch)
+        } }
+        val collected = mutableListOf<MetaPreview>()
+        try {
+            kotlinx.coroutines.withTimeoutOrNull(if (query == null) 4500 else 3400) {
+                repeat(targets.size) { collected.addAll(channel.receive()) }
+            }
+        } finally { jobs.forEach { it.cancel() }; channel.close() }
+        collected.groupBy { it.id }.values.map { group ->
+            group.first().copy(genres = group.flatMap { it.genres }.distinct())
+        }.take(800)''',1)
+s=s[:a]+block+s[b:]
+if mobile:
+    fun='''    internal suspend fun catalogSimilar(type: String, id: String, imdb: String?, genres: List<String>): List<MetaPreview> =
+        withContext(Dispatchers.Default) {
+            val mediaType = if (SmartFallbackPolicy.kind(type) == "series") TmdbCollectionMediaType.TV else TmdbCollectionMediaType.MOVIE
+            val key = TmdbSettingsRepository.effectiveApiKey()
+            val kind = if (mediaType == TmdbCollectionMediaType.TV) "tv" else "movie"
+            val remote = if (key.isBlank()) emptyList() else kotlinx.coroutines.withTimeoutOrNull(3000) {
+                val numeric = id.takeIf { it.startsWith("tmdb:") }?.substringAfter(':')?.toIntOrNull()
+                    ?: (imdb ?: id).takeIf { it.startsWith("tt") }?.let {
+                        val found = fetch<PcoreFind>("find/" + it, key, mapOf("external_source" to "imdb_id"))
+                        (if (kind == "tv") found?.series else found?.movies)?.firstOrNull()?.id
+                    }
+                if (numeric == null) emptyList() else {
+                    val settings = TmdbSettingsRepository.snapshot()
+                    fetch<TmdbDiscoverResponse>(kind + "/" + numeric + "/similar", key,
+                        mapOf("language" to normalizeTmdbLanguage(settings.language), "page" to "1"))
+                        ?.results.orEmpty().mapNotNull { it.toPreview(mediaType) }
+                }
+            }.orEmpty()
+            val direct = remote.filter { DiscoveryPolicy.sameMediaFamily(type, genres, it.type, it.genres) }
+            if (direct.isNotEmpty()) return@withContext direct
+            val expression = DiscoveryPolicy.genreExpression(genres, type) ?: return@withContext emptyList()
+            val fallback = kotlinx.coroutines.withTimeoutOrNull(6500) {
+                discoveryCatalogs(type, genreExpression = expression)
+            }.orEmpty()
+            SmartFallbackPolicy.related(fallback, type, genres).filter {
+                DiscoveryPolicy.sameMediaFamily(type, genres, it.type, it.genres)
+            }.take(32)
+        }
+
+'''
+else:
+    fun='''    internal suspend fun catalogSimilar(type: String, id: String, imdb: String?, genres: List<String>): List<MetaPreview> =
+        withContext(Dispatchers.IO) {
+            val policy = com.nuvio.tv.ui.screens.collection.DiscoveryPolicy
+            val fallbackPolicy = com.nuvio.tv.ui.screens.collection.SmartFallbackPolicy
+            val mediaType = if (fallbackPolicy.kind(type) == "series") TmdbCollectionMediaType.TV else TmdbCollectionMediaType.MOVIE
+            val key = BuildConfig.TMDB_API_KEY
+            val kind = if (mediaType == TmdbCollectionMediaType.TV) "tv" else "movie"
+            val remote = if (key.isBlank()) emptyList() else kotlinx.coroutines.withTimeoutOrNull(3000) {
+                try {
+                    val numeric = id.takeIf { it.startsWith("tmdb:") }?.substringAfter(':')?.toIntOrNull()
+                        ?: (imdb ?: id).takeIf { it.startsWith("tt") }?.let {
+                            val found = tmdbApi.findByExternalId(it, key).body()
+                            (if (kind == "tv") found?.tvResults else found?.movieResults)?.firstOrNull()?.id
+                        }
+                    if (numeric == null) emptyList() else {
+                        val language = tmdbSettingsDataStore.settings.first().language
+                        tmdbApi.pcoreSimilar(kind, numeric, key, language).body()?.results.orEmpty().mapNotNull { it.toPreview(mediaType) }
+                    }
+                } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+                catch (_: Exception) { emptyList() }
+            }.orEmpty()
+            val direct = remote.filter { policy.sameMediaFamily(type, genres, it.apiType, it.genres) }
+            if (direct.isNotEmpty()) return@withContext direct
+            val expression = policy.genreExpression(genres, type) ?: return@withContext emptyList()
+            val fallback = kotlinx.coroutines.withTimeoutOrNull(6500) {
+                discoveryCatalogs(type, genreExpression = expression)
+            }.orEmpty()
+            fallbackPolicy.related(fallback, type, genres).filter {
+                policy.sameMediaFamily(type, genres, it.apiType, it.genres)
+            }.take(32)
+        }
+
+'''
+a=s.index("    internal suspend fun searchSimilar(")
+b=s.index("    private suspend fun enrichSmartCandidates(",a)
+s=s[:a]+fun+s[b:]
+p.write_text(s,encoding="utf-8")
+if mobile:
+    p=ui/"features/search/SearchRepository.kt"
+    s=p.read_text(encoding="utf-8")
+    a=s.index("    internal suspend fun searchTitleForDiscovery(")
+    b=s.index("    fun search(",a)
+    s=s[:a]+s[b:]
+    p.write_text(s,encoding="utf-8")
+    # Keep metadata card startup separate from collection query I/O.
+    p=ui/"features/details/MetaDetailsRepository.kt"
+    s=p.read_text(encoding="utf-8")
+    a=s.index("        val reserve = if (related.size >= 8)")
+    b=s.index("        kotlin.coroutines.coroutineContext.ensureActive()",a)
+    s=s[:a]+s[b:]
+    s=s.replace("moreLikeThis = (related + reserve).distinctBy { it.id },","moreLikeThis = related,",1)
+    p.write_text(s,encoding="utf-8")
+    p=ui/"features/details/MetaDetailsScreen.kt"
+    edit(p,"                    val titleHits = meta.collectionItems",'''                    val providerSimilar by androidx.compose.runtime.produceState(emptyList<MetaPreview>(), meta.id, meta.type, meta.imdbId, meta.genres) {
+                        value = emptyList()
+                        value = com.nuvio.app.features.collection.TmdbCollectionSourceResolver.catalogSimilar(
+                            meta.type, meta.id, meta.imdbId, meta.genres)
+                    }
+                    val titleHits = remember(meta.collectionItems, providerSimilar) {
+                        (meta.collectionItems + providerSimilar).distinctBy { it.id }
+                    }''')
+else:
+    p=ui/"ui/screens/detail/MetaDetailsViewModel.kt"
+    edit(p,"    internal suspend fun discoveryTags(",'''    internal suspend fun catalogSimilar(type: String, id: String, imdb: String?, genres: List<String>): List<MetaPreview> =
+        smartDiscoveryResolver.get().catalogSimilar(type, id, imdb, genres)
+
+    internal suspend fun discoveryTags(''')
+    p=ui/"ui/screens/detail/MetaDetailsScreen.kt"
+    edit(p,"                    discoveryTags = viewModel::discoveryTags,","                    discoveryTags = viewModel::discoveryTags,\n                    catalogSimilar = viewModel::catalogSimilar,")
+    edit(p,"    discoveryTags: suspend (String, String, String?) -> List<String> = { _, _, _ -> emptyList() },",
+        "    discoveryTags: suspend (String, String, String?) -> List<String> = { _, _, _ -> emptyList() },\n    catalogSimilar: suspend (String, String, String?, List<String>) -> List<MetaPreview> = { _, _, _, _ -> emptyList() },")
+    edit(p,"    val titleHits = collection",'''    val providerSimilar by androidx.compose.runtime.produceState(emptyList<MetaPreview>(), meta.id, meta.apiType, meta.imdbId, meta.genres) {
+        value = emptyList()
+        value = catalogSimilar(meta.apiType, meta.id, meta.imdbId, meta.genres)
+    }
+    val titleHits = remember(collection, providerSimilar) { (collection + providerSimilar).distinctBy { it.id } }''')
+# Keep actual rank order rather than converting it to original catalogue order.
+s=p.read_text(encoding="utf-8")
+s=s.replace("provider.map { candidate(it, related = true) }).toSet()","provider.map { candidate(it, related = true) })")
+s=s.replace("val near = pool.filterIndexed { index, _ -> index in chosen }","val near = chosen.map(pool::get)")
+p.write_text(s,encoding="utf-8")
+# Test the real local filter, not merely the parser. Includes an item with
+# incomplete metadata, rejected rather than silently classified as a match.
+p=tests/"DiscoveryPolicyTest.kt"
+s=p.read_text(encoding="utf-8")
+a=s.rindex("}")
+if mobile:
+    fixture='''        fun item(id: String, genres: List<String>, year: String, rating: String) =
+            com.nuvio.app.features.home.MetaPreview(id = id, type = "movie", name = id,
+                genres = genres, releaseInfo = year, imdbRating = rating)
+        val filters = TmdbCollectionFilters(withGenres = "14,12", releaseDateGte = "2010-01-01", voteAverageGte = 7.0)
+'''
+else:
+    fixture='''        fun item(id: String, genres: List<String>, year: String, rating: String) =
+            com.nuvio.tv.domain.model.MetaPreview(id = id, type = com.nuvio.tv.domain.model.ContentType.MOVIE,
+                name = id, poster = null, posterShape = com.nuvio.tv.domain.model.PosterShape.POSTER, background = null,
+                logo = null, description = null, releaseInfo = year, imdbRating = rating.toFloat(), genres = genres)
+        val filters = com.nuvio.tv.domain.model.TmdbCollectionFilters(withGenres = "14,12", releaseDateGte = "2010-01-01", voteAverageGte = 7.0)
+'''
+s=s[:a]+'''    @org.junit.Test fun smartCollectionFiltersActualCandidateRecords() {
+'''+fixture+'''        val candidates = listOf(
+            item("correct", listOf("Фэнтези", "Приключения"), "2020", "7.5"),
+            item("missingGenre", listOf("Фэнтези"), "2020", "9"),
+            item("tooOld", listOf("Fantasy", "Adventure"), "2001", "9"),
+            item("lowRating", listOf("Fantasy", "Adventure"), "2021", "5"),
+            item("unknown", emptyList(), "2021", "9"),
+            item("better", listOf("14", "12"), "2022", "8.5")
+        )
+        org.junit.Assert.assertEquals(listOf("better", "correct"),
+            SmartFallbackPolicy.select(candidates, "movie", filters, "vote_average.desc").map { it.id })
+    }
+'''+s[a:]
+p.write_text(s,encoding="utf-8")
+print("Independent similar endpoint and local fallback; partial catalog batches; real candidate filtering regression test")
