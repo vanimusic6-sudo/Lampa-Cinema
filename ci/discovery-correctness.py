@@ -1248,8 +1248,10 @@ if mobile:
     # Replace the original remember closing explicitly, then close the producer.
     tail="result.similar.map(all::get) to result.recommended.map(all::get)"
     end=block.index(tail)+len(tail)
-    assert block[end:].strip()=="}", repr(block[end:])
-    block=block[:end]+"\n                        }\n                    }\n"
+    # Close only the original remember lambda; preserve the subsequent Column.
+    closing="\n                    }"
+    assert block[end:].startswith(closing), repr(block[end:])
+    block=block[:end]+"\n                        }\n                    }"+block[end+len(closing):]
     s=s[:a]+block+s[b:]
 else:
     s=s.replace("withTimeoutOrNull(12_000) { searchSimilar(meta.apiType, meta.name) }.orEmpty()",'''withTimeoutOrNull(5000) {
@@ -1268,8 +1270,9 @@ else:
         value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {''',1)
     tail="ranked.similar.map(all::get) to ranked.recommended.map(all::get)"
     end=block.index(tail)+len(tail)
-    assert block[end:].strip()=="}", repr(block[end:])
-    block=block[:end]+"\n        }\n    }\n"
+    closing="\n    }"
+    assert block[end:].startswith(closing), repr(block[end:])
+    block=block[:end]+"\n        }\n    }"+block[end+len(closing):]
     s=s[:a]+block+s[b:]
 for imp in ["androidx.compose.runtime.LaunchedEffect","androidx.compose.runtime.mutableStateOf","androidx.compose.runtime.setValue"]:
     if "import androidx.compose.runtime.*\n" not in s and "import "+imp+"\n" not in s:
