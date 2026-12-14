@@ -1302,3 +1302,395 @@ s=s[:a]+'''    @org.junit.Test fun similarRejectsWrongTypeAndAnimation() {
 '''+s[a:]
 p.write_text(s,encoding="utf-8")
 print("Discovery v3: preserve genres, candidate enrichment, strict format, bounded search, background ranking")
+
+
+# Pcore discovery redesign: one independent collection query path; related works
+# come from metadata relationships and content similarity, never title search.
+p=folder/"DiscoveryPolicy.kt"
+edit(p,"    fun rank(current: Set<String>",'''    fun closest(current: Set<String>, currentGenres: List<String>, currentProfile: Profile,
+                explicit: List<Candidate>, related: List<Candidate>): List<Int> {
+        val target = currentGenres.map(::genre).toSet()
+        val all = explicit + related
+        val seen = current.toMutableSet()
+        val scored = all.indices.filter { index ->
+            val item = all[index]
+            item.aliases.isNotEmpty() && item.aliases.none(current::contains) &&
+                item.genres.map(::genre).any(target::contains)
+        }.sortedWith(compareByDescending<Int> { index ->
+            val item = all[index]
+            val genres = item.genres.map(::genre).toSet()
+            val overlap = genres.intersect(target).size.toDouble() / genres.union(target).size.coerceAtLeast(1)
+            (if (index < explicit.size) 2.0 else 0.0) + overlap * 0.8 +
+                profileScore(currentProfile, item.profile) + if (item.providerRelated) 0.1 else 0.0
+        }.thenBy { it })
+        val limit = (explicit.size + (related.size / 3).coerceIn(1,8)).coerceAtMost(12)
+        return scored.filter { index ->
+            val aliases = all[index].aliases
+            if (aliases.any(seen::contains)) false else { seen.addAll(aliases); true }
+        }.take(limit)
+    }
+
+    fun rank(current: Set<String>''')
+# Replace the title-search producer with an immediate view of the existing
+# provider's relationship data. Partition similar/recommended by content score.
+p=ui/("features/details/MetaDetailsScreen.kt" if mobile else "ui/screens/detail/MetaDetailsScreen.kt")
+s=p.read_text(encoding="utf-8")
+if mobile:
+    a=s.index("                    val titleHits by androidx.compose.runtime.produceState(")
+    b=s.index("                    val targetTags by",a)
+    s=s[:a]+"                    val titleHits = meta.collectionItems\n"+s[b:]
+    a=s.index("                        val all = titleHits + meta.moreLikeThis + reserve")
+    b=s.index("result.similar.map(all::get) to result.recommended.map(all::get)",a)
+    s=s[:a]+'''                        val profile = DiscoveryPolicy.Profile(meta.runtime, meta.description, meta.ageRating,
+                            meta.cast.map { it.name }, meta.genres + targetTags)
+                        val current = DiscoveryPolicy.aliases(meta.type, meta.id, meta.imdbId)
+                        fun compatible(item: MetaPreview) = DiscoveryPolicy.sameMediaFamily(meta.type, meta.genres, item.type, item.genres)
+                        val explicit = titleHits.filter(::compatible)
+                        val provider = (meta.moreLikeThis + reserve).filter(::compatible).distinctBy { it.id }
+                        val pool = explicit + provider
+                        val chosen = DiscoveryPolicy.closest(current, meta.genres, profile,
+                            explicit.map { candidate(it) }, provider.map { candidate(it, related = true) }).toSet()
+                        val near = pool.filterIndexed { index, _ -> index in chosen }
+                        val remainder = pool.filterIndexed { index, _ -> index !in chosen }
+                        val all = near + remainder
+                        val result = DiscoveryPolicy.rank(current, meta.genres, library.items.take(150).flatMap { it.genres },
+                            near.map { candidate(it) }, remainder.map { candidate(it, related = true) }, profile)
+                        '''+s[b:]
+else:
+    a=s.index("    val titleHits by androidx.compose.runtime.produceState(")
+    b=s.index("    val targetTags by",a)
+    s=s[:a]+"    val titleHits = collection\n"+s[b:]
+    a=s.index("        val all = titleHits + moreLikeThis")
+    b=s.index("ranked.similar.map(all::get) to ranked.recommended.map(all::get)",a)
+    s=s[:a]+'''        val profile = DiscoveryPolicy.Profile(meta.runtime, meta.description, meta.ageRating, meta.cast, meta.genres + targetTags)
+        val current = DiscoveryPolicy.aliases(meta.apiType, meta.id, meta.imdbId)
+        fun compatible(item: MetaPreview) = DiscoveryPolicy.sameMediaFamily(meta.apiType, meta.genres, item.apiType, item.genres)
+        val explicit = titleHits.filter(::compatible)
+        val provider = moreLikeThis.filter(::compatible).distinctBy { it.id }
+        val pool = explicit + provider
+        val chosen = DiscoveryPolicy.closest(current, meta.genres, profile,
+            explicit.map { candidate(it) }, provider.map { candidate(it, related = true) }).toSet()
+        val near = pool.filterIndexed { index, _ -> index in chosen }
+        val remainder = pool.filterIndexed { index, _ -> index !in chosen }
+        val all = near + remainder
+        val ranked = DiscoveryPolicy.rank(current, meta.genres, recommendationTasteGenres,
+            near.map { candidate(it) }, remainder.map { candidate(it, related = true) }, profile)
+        '''+s[b:]
+    s=s.replace("                    searchSimilar = viewModel::searchSimilarTitles,\n","")
+    s=s.replace("    searchSimilar: suspend (String, String) -> List<MetaPreview> = { _, _ -> emptyList() },\n","")
+p.write_text(s,encoding="utf-8")
+# The related-candidate fallback requests actual genre catalogs, not title text.
+p=ui/("features/details/MetaDetailsRepository.kt" if mobile else "ui/screens/detail/MetaDetailsViewModel.kt")
+s=p.read_text(encoding="utf-8")
+if mobile:
+    s=s.replace("smartCatalogPool(meta.type),","smartCatalogPool(meta.type, com.nuvio.app.features.collection.DiscoveryPolicy.genreExpression(meta.genres, meta.type)),",1)
+else:
+    s=s.replace("smartCatalogPool(meta.apiType),","smartCatalogPool(meta.apiType, com.nuvio.tv.ui.screens.collection.DiscoveryPolicy.genreExpression(meta.genres, meta.apiType)),",1)
+    s=s.replace('''    internal suspend fun searchSimilarTitles(type: String, title: String): List<MetaPreview> =
+        smartDiscoveryResolver.get().searchSimilar(type, title)
+
+''',"")
+p.write_text(s,encoding="utf-8")
+p=folder/"DiscoveryPolicy.kt"
+edit(p,"    fun mediaKind(value: String)",'''    fun genreExpression(genres: List<String>, type: String): String? {
+        val wanted = genres.map(::genre).toSet()
+        return SmartQueryPolicy.genres.filter { value ->
+            value.movie?.let { tmdbGenres(listOf(it)).any(wanted::contains) } == true
+        }.mapNotNull { it.id(mediaKind(type) == "series") }.distinct().take(3).joinToString("|").ifBlank { null }
+    }
+
+    fun mediaKind(value: String)''')
+# Catalogue query plan. Searchable genre expansion is an optional additional
+# source, while actual genre catalogs and ordinary catalog pages are independent.
+p=folder/"SmartFallbackPolicy.kt"
+s=p.read_text(encoding="utf-8")
+s=s.replace("private fun names(values: List<String>)","internal fun names(values: List<String>)",1)
+# Use the same canonical representation for compound genres and numeric ids.
+p.write_text(s,encoding="utf-8")
+p=folder/"TmdbCollectionSourceResolver.kt" if mobile else ui/"core/tmdb/TmdbCollectionSourceResolver.kt"
+s=p.read_text(encoding="utf-8")
+a=s.index("    private suspend fun discoveryCatalogs(")
+b=s.index("    internal suspend fun metadataTags(",a)
+block=s[a:b]
+block=block.replace("genreExpression: String? = null)", "genreExpression: String? = null, offset: Int = 0)",1)
+policy="DiscoveryPolicy" if mobile else "com.nuvio.tv.ui.screens.collection.DiscoveryPolicy"
+fallback="SmartFallbackPolicy" if mobile else "com.nuvio.tv.ui.screens.collection.SmartFallbackPolicy"
+block=block.replace(policy+".genre(it) in wanted",fallback+".names(listOf(it)).any(wanted::contains)")
+type_field="catalog.type" if mobile else "catalog.apiType"
+kind=fallback+".kind("+type_field+") == "+fallback+".kind(type)" if mobile else "policy.kind(catalog.apiType) == policy.kind(type)"
+block=block.replace(kind+" &&",kind+" && (offset == 0 || catalog.extra.any { it.name == \"skip\" }) &&",1)
+block=block.replace(".take(if (query == null) 10 else 4)",".take(if (offset > 0) 4 else if (query == null) 8 else 3)",1)
+if mobile:
+    block=block.replace("genre = genre, search = query, maxItems = 100","genre = genre, search = query, skip = offset.takeIf { it > 0 }, maxItems = 100",1)
+    block=block.replace("                        ).items\n","                        ).items.map { item ->\n                            if (item.genres.isEmpty() && genre != null && "+fallback+".names(listOf(genre)).any(wanted::contains))\n                                item.copy(genres = "+fallback+".names(listOf(genre)).toList()) else item\n                        }\n",1)
+else:
+    block=block.replace("extraArgs = args, supportsSkip = false","extraArgs = args, skip = offset, supportsSkip = catalog.extra.any { it.name == \"skip\" }",1)
+    block=block.replace("when (result) { is NetworkResult.Success -> result.data.items; else -> emptyList() }","when (result) { is NetworkResult.Success -> result.data.items.map { item ->\n                            if (item.genres.isEmpty() && genre != null && "+fallback+".names(listOf(genre)).any(wanted::contains))\n                                item.copy(genres = "+fallback+".names(listOf(genre)).toList()) else item\n                        }; else -> emptyList() }",1)
+s=s[:a]+block+s[b:]
+# Collect completed source batches before deadline; a slow source must not
+# discard other successful candidates or turn a network error into no results.
+a=s.index("    internal suspend fun smartCatalogPool(")
+b=s.index("    internal fun buildDiscoverQuery(" if mobile else "    private suspend fun resolveDiscover(",a)
+smart="SmartQueryPolicy" if mobile else "com.nuvio.tv.ui.screens.collection.SmartQueryPolicy"
+cache='''        val cached = com.nuvio.app.features.home.discoveryCandidates(com.nuvio.app.features.home.HomeRepository.uiState.value.sections.take(24))
+            .filter { SmartFallbackPolicy.kind(it.type) == SmartFallbackPolicy.kind(type) }
+''' if mobile else "        val cached = emptyList<MetaPreview>()\n"
+s=s[:a]+'''    internal suspend fun smartCatalogPool(type: String, genreExpression: String? = null): List<MetaPreview> = kotlinx.coroutines.supervisorScope {
+        val ids = genreExpression.orEmpty().split(',', '|').mapNotNull { it.toIntOrNull() }.distinct()
+        val genreNames = ids.mapNotNull { id ->
+            '''+smart+'''.genres.firstOrNull { it.id('''+fallback+'''.kind(type) == "series") == id }?.ru
+        }.distinct().take(3)
+        val loaders: List<suspend () -> List<MetaPreview>> = listOf(
+            suspend { discoveryCatalogs(type, genreExpression = genreExpression) },
+            suspend { discoveryCatalogs(type, genreExpression = genreExpression, offset = 20) }
+        ) + genreNames.map { genre -> suspend { discoveryCatalogs(type, query = genre) } }
+        val channel = kotlinx.coroutines.channels.Channel<List<MetaPreview>>(loaders.size)
+        val jobs = loaders.map { loader -> async {
+            val result = try { kotlinx.coroutines.withTimeoutOrNull(9000) { loader() }.orEmpty() }
+                catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+                catch (_: Exception) { emptyList() }
+            channel.trySend(result)
+        } }
+        val remote = mutableListOf<MetaPreview>()
+        try {
+            kotlinx.coroutines.withTimeoutOrNull(9500) {
+                repeat(loaders.size) { remote.addAll(channel.receive()) }
+            }
+        } finally { jobs.forEach { it.cancel() }; channel.close() }
+'''+cache+'''        (remote + cached).groupBy { it.id }.values.map { group ->
+            val first = group.first()
+            first.copy(genres = group.flatMap { it.genres }.distinct(),
+                description = group.firstNotNullOfOrNull { it.description } ?: first.description,
+                runtime = group.firstNotNullOfOrNull { it.runtime } ?: first.runtime,
+                language = group.firstNotNullOfOrNull { it.language } ?: first.language)
+        }.take(1000)
+    }
+
+'''+s[b:]
+# A successful remote page is authoritative. Local selection is a fallback,
+# and the preview's successful first page is reused when opening the saved list.
+p.write_text(s,encoding="utf-8")
+pkg="com.nuvio.app.features.collection" if mobile else "com.nuvio.tv.ui.screens.collection"
+(folder/"SmartPreviewCache.kt").write_text("package "+pkg+'''
+
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlin.time.TimeSource
+
+internal class SmartPreviewCache<K,V> {
+    private data class Entry<V>(val value: V, val at: TimeSource.Monotonic.ValueTimeMark)
+    private val lock = Mutex()
+    private val entries = linkedMapOf<K,Entry<V>>()
+    suspend fun get(key: K): V? = lock.withLock {
+        val entry = entries[key] ?: return@withLock null
+        if (entry.at.elapsedNow().inWholeMilliseconds > 90_000) {
+            entries.remove(key)
+            null
+        } else entry.value
+    }
+    suspend fun put(key: K, value: V) = lock.withLock {
+        entries.remove(key)
+        entries[key] = Entry(value, TimeSource.Monotonic.markNow())
+        while (entries.size > 12) entries.remove(entries.keys.first())
+    }
+}
+''',encoding="utf-8")
+if mobile:
+    p=folder/"TmdbCollectionSourceResolver.kt"
+    edit(p,"    private val log = Logger.withTag",'''    private val smartPreviewCache = SmartPreviewCache<Pair<Int, CollectionSource>, CatalogPage>()
+    private val log = Logger.withTag''')
+    edit(p,'''            TmdbCollectionSourceType.NETWORK,
+            TmdbCollectionSourceType.DISCOVER -> resolveDiscover(source, apiKey, language, page)''','''            TmdbCollectionSourceType.NETWORK -> resolveDiscover(source, apiKey, language, page)
+            TmdbCollectionSourceType.DISCOVER -> {
+                val key = com.nuvio.app.features.profiles.ProfileRepository.activeProfileId to source
+                val cached = if (page == 1) smartPreviewCache.get(key) else null
+                cached ?: resolveDiscover(source, apiKey, language, page).also {
+                    if (page == 1 && it.items.isNotEmpty() &&
+                        com.nuvio.app.features.profiles.ProfileRepository.activeProfileId == key.first) smartPreviewCache.put(key, it)
+                }
+            }''')
+else:
+    p=ui/"core/tmdb/TmdbCollectionSourceResolver.kt"
+    edit(p,"    private val smartMeta: dagger.Lazy<com.nuvio.tv.domain.repository.MetaRepository>\n)",'''    private val smartMeta: dagger.Lazy<com.nuvio.tv.domain.repository.MetaRepository>,
+    private val smartProfiles: dagger.Lazy<com.nuvio.tv.core.profile.ProfileManager>
+)''')
+    edit(p,"    private fun string(resId: Int)",'''    private val smartPreviewCache = com.nuvio.tv.ui.screens.collection.SmartPreviewCache<Pair<Int, TmdbCollectionSource>, CatalogRow>()
+    private fun string(resId: Int)''')
+    edit(p,'''                    TmdbCollectionSourceType.NETWORK,
+                    TmdbCollectionSourceType.DISCOVER -> resolveDiscover(source, language, page)''','''                    TmdbCollectionSourceType.NETWORK -> resolveDiscover(source, language, page)
+                    TmdbCollectionSourceType.DISCOVER -> {
+                        val key = smartProfiles.get().activeProfileId.value to source
+                        val cached = if (page == 1) smartPreviewCache.get(key) else null
+                        cached ?: resolveDiscover(source, language, page).also {
+                            if (page == 1 && it.items.isNotEmpty() &&
+                                smartProfiles.get().activeProfileId.value == key.first) smartPreviewCache.put(key, it)
+                        }
+                    }''')
+    p=root/"app/src/test/java/com/nuvio/tv/core/tmdb/TmdbCollectionSourceResolverTest.kt"
+    s=p.read_text(encoding="utf-8")
+    s=s.replace("TmdbCollectionSourceResolver(context, mockk(relaxed = true), settings)",
+                "TmdbCollectionSourceResolver(context, mockk(relaxed = true), settings, mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true), testProfiles)")
+    s=s.replace("TmdbCollectionSourceResolver(context, api, settings)",
+                "TmdbCollectionSourceResolver(context, api, settings, mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true), testProfiles)")
+    s=s.replace("class TmdbCollectionSourceResolverTest {",'''class TmdbCollectionSourceResolverTest {
+    private val testProfiles = dagger.Lazy {
+        mockk<com.nuvio.tv.core.profile.ProfileManager> {
+            every { activeProfileId } returns MutableStateFlow(1)
+        }
+    }''')
+    p.write_text(s,encoding="utf-8")
+# A genuinely redesigned editor: filter cards, short labels, collapsible genre
+# picker, natural genre input, explicit result mode, and a multi-column preview.
+p=folder/"SmartCollectionsScreen.kt"
+s=p.read_text(encoding="utf-8")
+r="Res.string." if mobile else "R.string."
+button="androidx.compose.material3.Button" if mobile else "androidx.tv.material3.Button"
+surface="MaterialTheme.colorScheme.surfaceContainer" if mobile else "MaterialTheme.colorScheme.surface"
+a=s.index("        SmartField(draft.title,")
+b=s.index("        val sortOptions =",a)
+advanced=s[s.index("        if (advanced) {",a):b]
+# Keep proven advanced metadata fields and keyword selection, but not the old
+# always-visible wall of fields.
+editor=f'''        Column(Modifier.fillMaxWidth().background({surface}, androidx.compose.foundation.shape.RoundedCornerShape(18.dp)).padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)) {{
+            Text(stringResource({r}pcore_builder_format), style = MaterialTheme.typography.titleMedium)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {{
+                SmartChoice(stringResource({r}pcore_smart_movies), !draft.series) {{
+                    if (draft.series) update(draft.copy(series = false, genres = "", exclude = "", sort = "popularity.desc"))
+                }}
+                SmartChoice(stringResource({r}pcore_smart_series), draft.series) {{
+                    if (!draft.series) update(draft.copy(series = true, genres = "", exclude = "", sort = "popularity.desc"))
+                }}
+            }}
+            Text(stringResource({r}pcore_builder_genres), style = MaterialTheme.typography.titleMedium)
+            val chosen = SmartQueryPolicy.genres.filter {{ it.id(draft.series) in selectedIds }}.distinctBy {{ it.id(draft.series) }}
+            Text(if (chosen.isEmpty()) stringResource({r}pcore_builder_any_genre) else
+                chosen.joinToString(" · ") {{ if (russian) it.ru else it.en }}, style = MaterialTheme.typography.bodyMedium)
+            var showGenres by remember {{ mutableStateOf(false) }}
+            {button}(onClick = {{ showGenres = !showGenres }}, modifier = Modifier.fillMaxWidth()) {{
+                Text(stringResource(if (showGenres) {r}pcore_builder_close_genres else {r}pcore_builder_choose_genres))
+            }}
+            if (showGenres) {{
+                SmartField(draft.genres, stringResource({r}pcore_smart_genres)) {{ update(draft.copy(genres = it)) }}
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {{
+                    SmartQueryPolicy.genres.filter {{ it.id(draft.series) != null }}.distinctBy {{ it.id(draft.series) }}.forEach {{ g ->
+                        val id = g.id(draft.series) ?: return@forEach
+                        SmartChoice(if (russian) g.ru else g.en, id in selectedIds) {{
+                            val next = selectedIds.toMutableSet()
+                            if (!next.remove(id)) next.add(id)
+                            update(draft.copy(genres = next.joinToString(",")))
+                        }}
+                    }}
+                }}
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {{
+                    SmartChoice(stringResource({r}pcore_builder_all), !draft.anyGenre) {{ update(draft.copy(anyGenre = false)) }}
+                    SmartChoice(stringResource({r}pcore_builder_any), draft.anyGenre) {{ update(draft.copy(anyGenre = true)) }}
+                    SmartChoice(stringResource({r}pcore_builder_clear), false) {{ update(draft.copy(genres = "")) }}
+                }}
+            }}
+        }}
+        Column(Modifier.fillMaxWidth().background({surface}, androidx.compose.foundation.shape.RoundedCornerShape(18.dp)).padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)) {{
+            Text(stringResource({r}pcore_builder_limits), style = MaterialTheme.typography.titleMedium)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {{
+                SmartChoice(stringResource({r}pcore_builder_any_rating), draft.rating.isBlank()) {{ update(draft.copy(rating = "")) }}
+                SmartChoice("7+", draft.rating == "7") {{ update(draft.copy(rating = "7")) }}
+                SmartChoice("8+", draft.rating == "8") {{ update(draft.copy(rating = "8")) }}
+            }}
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {{
+                SmartChoice(stringResource({r}pcore_builder_any_year), draft.fromYear.isBlank() && draft.toYear.isBlank()) {{ update(draft.copy(fromYear = "", toYear = "")) }}
+                SmartChoice("2020+", draft.fromYear == "2020" && draft.toYear.isBlank()) {{ update(draft.copy(fromYear = "2020", toYear = "")) }}
+                SmartChoice("2010+", draft.fromYear == "2010" && draft.toYear.isBlank()) {{ update(draft.copy(fromYear = "2010", toYear = "")) }}
+            }}
+            {button}(onClick = {{ advanced = !advanced }}, modifier = Modifier.fillMaxWidth()) {{
+                Text(stringResource(if (advanced) {r}pcore_smart_hide_advanced else {r}pcore_smart_advanced))
+            }}
+'''+advanced+'''        }
+        Text(stringResource('''+r+'''pcore_builder_sort), style = MaterialTheme.typography.titleMedium)
+'''
+s=s[:a]+editor+s[b:]
+# Naming a saved collection is optional; the main editor is about conditions.
+a=s.index("        val sortOptions =")
+b=s.index("\n    }\n}\n@Composable\nprivate fun SmartField",a)
+s=s[:b]+"\n        SmartField(draft.title, stringResource("+r+"pcore_builder_name_optional)) { update(draft.copy(title = it)) }\n"+s[b:]
+# Keep current filters intact while showing a real results screen.
+old="            item {\n                SmartEditor(current,"
+assert old in s
+s=s.replace(old,"            if (checkedDraft != current || preview.isNullOrEmpty()) item {\n                SmartEditor(current,",1)
+a=s.index("                    if (checkedDraft == current) {")
+b=s.index("                    "+button+"(modifier = Modifier.fillMaxWidth(), enabled = !saving, onClick",a)
+s=s[:a]+f'''                    if (checkedDraft == current) {{
+                        val hits = preview.orEmpty()
+                        Text(stringResource({r}pcore_smart_found, hits.size), style = MaterialTheme.typography.titleLarge)
+                        if (hits.isEmpty()) Text(stringResource({r}pcore_smart_no_matches))
+                        else {{
+                            {button}(modifier = Modifier.fillMaxWidth(), enabled = !saving, onClick = {{ checkedDraft = null; preview = null }}) {{
+                                Text(stringResource({r}pcore_builder_edit_conditions))
+                            }}
+                        }}
+                    }}
+'''+s[b:]
+s=s.replace("                    "+button+"(modifier = Modifier.fillMaxWidth(), enabled = !saving, onClick = {","                    if (checkedDraft != current || preview.isNullOrEmpty()) "+button+"(modifier = Modifier.fillMaxWidth(), enabled = !saving, onClick = {",1)
+# Put results in the outer lazy list so posters are virtualized.
+anchor="                    "+button+"(onClick = { draft = null }, enabled = !saving)"
+a=s.index(anchor)
+b=s.index("\n            }",a)+len("\n            }")
+cols=3 if mobile else 6
+s=s[:b]+f'''
+            if (checkedDraft == current && !preview.isNullOrEmpty()) {{
+                items(preview.orEmpty().chunked({cols})) {{ row ->
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {{
+                        row.forEach {{ hit ->
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {{
+                                coil3.compose.AsyncImage(model = hit.poster, contentDescription = hit.name,
+                                    modifier = Modifier.fillMaxWidth().aspectRatio(2f/3f),
+                                    contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+                                Text(hit.name, maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                                hit.releaseInfo?.let {{ Text(it, style = MaterialTheme.typography.bodySmall) }}
+                            }}
+                        }}
+                        repeat({cols} - row.size) {{ Spacer(Modifier.weight(1f)) }}
+                    }}
+                }}
+            }}
+'''+s[b:]
+s=s.replace("withTimeoutOrNull(32_000)","withTimeoutOrNull(35_000)")
+p.write_text(s,encoding="utf-8")
+labels={
+"pcore_builder_format":("Content type","Тип контента"),
+"pcore_builder_genres":("Genres and themes","Жанры и тематика"),
+"pcore_builder_any_genre":("Any genre","Без ограничения жанров"),
+"pcore_builder_choose_genres":("Choose genres","Выбрать жанры"),
+"pcore_builder_close_genres":("Done","Готово"),
+"pcore_builder_all":("Match all","Все"),
+"pcore_builder_any":("Match any","Любой"),
+"pcore_builder_clear":("Clear","Сброс"),
+"pcore_builder_limits":("Rating and release year","Оценка и год выпуска"),
+"pcore_builder_any_rating":("Any rating","Любая"),
+"pcore_builder_any_year":("Any year","Любой год"),
+"pcore_builder_sort":("Sort results","Сортировка"),
+"pcore_builder_name_optional":("Collection name (optional)","Название (необязательно)"),
+"pcore_builder_edit_conditions":("Change filters","Изменить условия")
+}
+for ix,lang in enumerate(["values","values-ru"]):
+    p=res/lang/"strings.xml"
+    edit(p,"</resources>","\n"+"".join(f'    <string name="{k}">{v[ix]}</string>\n' for k,v in labels.items())+"</resources>")
+    ET.parse(p)
+# Fix pre-existing test compiler errors, keeping the real tests enabled.
+p=tests/"DiscoveryPolicyTest.kt"
+s=p.read_text(encoding="utf-8").replace("p.Profile(","DiscoveryPolicy.Profile(")
+a=s.rindex("}")
+s=s[:a]+'''    @org.junit.Test fun closestUsesContentInsteadOfTitleAndDeduplicates() {
+        val p = DiscoveryPolicy
+        val current = setOf("movie:current")
+        val profile = DiscoveryPolicy.Profile("100 min", "Detective mystery", tags = listOf("mystery"))
+        fun c(id: String, genres: List<String>, runtime: String) =
+            DiscoveryPolicy.Candidate(setOf("movie:" + id), genres, profile = DiscoveryPolicy.Profile(runtime))
+        val explicit = listOf(c("current", listOf("Mystery"), "100 min"), c("sequel", listOf("Mystery"), "105 min"))
+        val related = listOf(c("sequel", listOf("Mystery"), "105 min"), c("different", listOf("Comedy"), "100 min"),
+            c("close", listOf("Mystery"), "101 min"))
+        org.junit.Assert.assertEquals(listOf(1,4),p.closest(current, listOf("Mystery"), profile, explicit, related))
+    }
+'''+s[a:]
+p.write_text(s,encoding="utf-8")
+print("Pcore discovery redesign: metadata relationships, independent query batches, profile-scoped preview cache, new editor and virtualized results")
