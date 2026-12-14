@@ -813,3 +813,193 @@ s=s[:a]+'''    @org.junit.Test fun profileRankingUsesActualMetadata() {
 '''+s[a:]
 p.write_text(s,encoding="utf-8")
 print("Pcore discovery v2: independent title search, richer ranking, live catalog fallback")
+
+
+# Use the same search aggregation on mobile, not a second search engine.
+if mobile:
+    p=ui/"features/search/SearchRepository.kt"
+    edit(p,"    fun search(\n",'''    internal suspend fun searchTitleForDiscovery(query: String): List<MetaPreview> = kotlinx.coroutines.supervisorScope {
+        val clean = query.trim()
+        if (clean.isBlank()) return@supervisorScope emptyList()
+        val repo = com.nuvio.app.features.addons.AddonRepository
+        repo.initialize()
+        kotlinx.coroutines.withTimeoutOrNull(1500) { repo.awaitManifestsLoaded() }
+        val requests = buildSearchRequests(repo.uiState.value.addons.enabledAddons(), clean)
+        val loaders: List<suspend () -> HomeCatalogSection> = requests.map { request ->
+            suspend { request.toSection(forceRefresh = false) }
+        } + ServerCatalog.searchTargets().map { ref ->
+            suspend { ServerCatalog.searchSection(ref, clean) }
+        }
+        val results = arrayOfNulls<IndexedSearchResult>(loaders.size)
+        val limiter = kotlinx.coroutines.sync.Semaphore(4)
+        loaders.mapIndexed { index, load -> async {
+            limiter.withPermit {
+                val section = kotlinx.coroutines.withTimeoutOrNull(4500) {
+                    try { load() } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+                    catch (_: Exception) { null }
+                }
+                IndexedSearchResult(index, section)
+            }
+        } }.map { it.await() }.forEach { results[it.index] = it }
+        results.orderedSections(clean).flatMap { it.items }.distinctBy { it.type + ":" + it.id }
+    }
+
+    fun search(
+''')
+    s=p.read_text(encoding="utf-8")
+    for imp in ["kotlinx.coroutines.async","kotlinx.coroutines.sync.withPermit"]:
+        if "import "+imp+"\n" not in s: s=s.replace("\n\nimport ","\n\nimport "+imp+"\nimport ",1)
+    p.write_text(s,encoding="utf-8")
+    p=folder/"TmdbCollectionSourceResolver.kt"
+    edit(p,'''    internal suspend fun searchSimilar(type: String, title: String): List<MetaPreview> =
+        if (title.isBlank()) emptyList() else discoveryCatalogs(type, query = title.trim())''','''    internal suspend fun searchSimilar(type: String, title: String): List<MetaPreview> =
+        com.nuvio.app.features.search.SearchRepository.searchTitleForDiscovery(title)''')
+else:
+    p=ui/"core/tmdb/TmdbCollectionSourceResolver.kt"
+    edit(p,'''    internal suspend fun searchSimilar(type: String, title: String): List<MetaPreview> =
+        if (title.isBlank()) emptyList() else discoveryCatalogs(type, query = title.trim())''','''    internal suspend fun searchSimilar(type: String, title: String): List<MetaPreview> = kotlinx.coroutines.supervisorScope {
+        if (title.isBlank()) return@supervisorScope emptyList()
+        val movies = async { discoveryCatalogs("movie", query = title.trim()) }
+        val series = async { discoveryCatalogs("series", query = title.trim()) }
+        val queryWords = title.lowercase().replace('ё','е').split(Regex("[^\\\\p{L}\\\\p{N}]+")).filter { it.length >= 2 }
+        (movies.await() + series.await()).distinctBy { it.apiType + ":" + it.id }
+            .sortedWith(compareByDescending<MetaPreview> { item ->
+                val name = item.name.lowercase().replace('ё','е')
+                (if (name == title.lowercase().replace('ё','е')) 100 else 0) + queryWords.count { name.contains(it) } * 4
+            }.thenByDescending { it.imdbRating ?: 0f })
+    }''')
+# Metadata provider tags are real keywords, not ratings invented from title text.
+if mobile:
+    p=folder/"TmdbCollectionSourceResolver.kt"
+    edit(p,"    internal suspend fun searchSimilar(",'''    @kotlinx.serialization.Serializable
+    private data class PcoreKeyword(val name: String? = null)
+    @kotlinx.serialization.Serializable
+    private data class PcoreKeywords(val keywords: List<PcoreKeyword>? = null, val results: List<PcoreKeyword>? = null)
+    @kotlinx.serialization.Serializable
+    private data class PcoreId(val id: Int)
+    @kotlinx.serialization.Serializable
+    private data class PcoreFind(
+        @kotlinx.serialization.SerialName("movie_results") val movies: List<PcoreId> = emptyList(),
+        @kotlinx.serialization.SerialName("tv_results") val series: List<PcoreId> = emptyList()
+    )
+    internal suspend fun metadataTags(type: String, id: String, imdb: String?): List<String> {
+        val key = TmdbSettingsRepository.effectiveApiKey()
+        if (key.isBlank()) return emptyList()
+        val kind = if (SmartFallbackPolicy.kind(type) == "series") "tv" else "movie"
+        val numeric = id.takeIf { it.startsWith("tmdb:") }?.substringAfter(':')?.toIntOrNull()
+            ?: (imdb ?: id).takeIf { it.startsWith("tt") }?.let {
+                val found = fetch<PcoreFind>("find/" + it, key, mapOf("external_source" to "imdb_id"))
+                (if (kind == "tv") found?.series else found?.movies)?.firstOrNull()?.id
+            } ?: return emptyList()
+        val body = fetch<PcoreKeywords>(kind + "/" + numeric + "/keywords", key)
+        return (body?.keywords.orEmpty() + body?.results.orEmpty()).mapNotNull { it.name }.distinct().take(40)
+    }
+
+    internal suspend fun searchSimilar(''')
+else:
+    p=ui/"data/remote/api/TmdbApi.kt"
+    edit(p,'''    @GET("search/keyword")''','''    @GET("{kind}/{id}/keywords")
+    suspend fun pcoreKeywords(
+        @Path("kind") kind: String,
+        @Path("id") id: Int,
+        @Query("api_key") apiKey: String
+    ): Response<TmdbKeywordSearchResponse>
+
+    @GET("search/keyword")''')
+    s=p.read_text(encoding="utf-8")
+    a=s.index("data class TmdbKeywordSearchResponse(")
+    b=s.index("\n)",a)
+    s=s[:b]+',\n    @Json(name = "keywords") val keywords: List<TmdbKeywordSearchResult>? = null'+s[b:]
+    p.write_text(s,encoding="utf-8")
+    p=ui/"core/tmdb/TmdbCollectionSourceResolver.kt"
+    edit(p,"    internal suspend fun searchSimilar(",'''    internal suspend fun metadataTags(type: String, id: String, imdb: String?): List<String> {
+        val key = BuildConfig.TMDB_API_KEY
+        if (key.isBlank()) return emptyList()
+        val kind = if (com.nuvio.tv.ui.screens.collection.SmartFallbackPolicy.kind(type) == "series") "tv" else "movie"
+        return try {
+            val numeric = id.takeIf { it.startsWith("tmdb:") }?.substringAfter(':')?.toIntOrNull()
+                ?: (imdb ?: id).takeIf { it.startsWith("tt") }?.let {
+                    val found = tmdbApi.findByExternalId(it, key).body()
+                    (if (kind == "tv") found?.tvResults else found?.movieResults)?.firstOrNull()?.id
+                } ?: return emptyList()
+            val body = tmdbApi.pcoreKeywords(kind, numeric, key).body()
+            (body?.keywords.orEmpty() + body?.results.orEmpty()).mapNotNull { it.name }.distinct().take(40)
+        } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+        catch (_: Exception) { emptyList() }
+    }
+
+    internal suspend fun searchSimilar(''')
+# Limit query fan-out and handle genre menus whose values are IDs instead of names.
+p=folder/"TmdbCollectionSourceResolver.kt" if mobile else ui/"core/tmdb/TmdbCollectionSourceResolver.kt"
+s=p.read_text(encoding="utf-8")
+s=s.replace("genre.options.take(2)", "genre?.options.orEmpty().take(2)").replace("genre.options.orEmpty().take(2)", "genre?.options.orEmpty().take(2)")
+match="DiscoveryPolicy.genre(it) in wanted" if mobile else "com.nuvio.tv.ui.screens.collection.DiscoveryPolicy.genre(it) in wanted"
+policy="DiscoveryPolicy" if mobile else "com.nuvio.tv.ui.screens.collection.DiscoveryPolicy"
+s=s.replace(match, match+" || it.toIntOrNull()?.let { id -> "+policy+".tmdbGenres(listOf(id)).any(wanted::contains) } == true")
+s=s.replace(".take(10)\n        val limiter", ".take(if (query == null) 10 else 4)\n        val limiter",1)
+if mobile:
+    s=s.replace("requireNotNull(body?.results)", "requireNotNull(requireNotNull(body).results)",1)
+else:
+    s=s.replace("requireNotNull(response?.results)", "requireNotNull(requireNotNull(response).results)",1)
+p.write_text(s,encoding="utf-8")
+if mobile:
+    p=ui/"features/details/MetaDetailsScreen.kt"
+    s=p.read_text(encoding="utf-8")
+    anchor="                    val details by androidx.compose.runtime.produceState("
+    idx=s.index(anchor)
+    s=s[:idx]+'''                    val targetTags by androidx.compose.runtime.produceState(emptyList<String>(), meta.id, meta.type, meta.imdbId) {
+                        value = emptyList()
+                        value = kotlinx.coroutines.withTimeoutOrNull(2500) {
+                            com.nuvio.app.features.collection.TmdbCollectionSourceResolver.metadataTags(meta.type, meta.id, meta.imdbId)
+                        }.orEmpty()
+                    }
+'''+s[idx:]
+    s=s.replace("meta.id, meta.type, meta.name) {\n                        value =", "meta.id, meta.type, meta.name) {\n                        value = emptyList()\n                        value =",1)
+    s=s.replace("meta.id, meta.moreLikeThis) {\n                        value = kotlinx.coroutines.supervisorScope {\n                            meta.moreLikeThis.take(12).map { item ->",
+                "meta.id, meta.moreLikeThis) {\n                        value = emptyMap()\n                        value = kotlinx.coroutines.supervisorScope {\n                            val limiter = kotlinx.coroutines.sync.Semaphore(3)\n                            meta.moreLikeThis.take(8).map { item ->",1)
+    s=s.replace("                                async {\n                                    val detail =", "                                async { limiter.withPermit {\n                                    val detail =",1)
+    s=s.replace('''                                    item.id to DiscoveryPolicy.Profile(detail?.runtime ?: item.runtime, detail?.description ?: item.description,
+                                        detail?.ageRating ?: item.ageRating, detail?.cast.orEmpty().map { it.name }, detail?.genres.orEmpty())
+                                }''','''                                    val tags = kotlinx.coroutines.withTimeoutOrNull(1800) {
+                                        com.nuvio.app.features.collection.TmdbCollectionSourceResolver.metadataTags(item.type, item.id, item.imdbId)
+                                    }.orEmpty()
+                                    item.id to DiscoveryPolicy.Profile(detail?.runtime ?: item.runtime, detail?.description ?: item.description,
+                                        detail?.ageRating ?: item.ageRating, detail?.cast.orEmpty().map { it.name }, item.genres + detail?.genres.orEmpty() + tags)
+                                } }''',1)
+    s=s.replace("home.sections, titleHits, details) {","home.sections, titleHits, details, targetTags) {",1)
+    s=s.replace("meta.cast.map { it.name }, meta.genres))","meta.cast.map { it.name }, meta.genres + targetTags))",1)
+    if "import kotlinx.coroutines.sync.withPermit\n" not in s: s=s.replace("\n\nimport ","\n\nimport kotlinx.coroutines.sync.withPermit\nimport ",1)
+    p.write_text(s,encoding="utf-8")
+else:
+    p=ui/"ui/screens/detail/MetaDetailsViewModel.kt"
+    edit(p,"    internal suspend fun discoveryProfiles(",'''    internal suspend fun discoveryTags(type: String, id: String, imdb: String?): List<String> =
+        smartDiscoveryResolver.get().metadataTags(type, id, imdb)
+
+    internal suspend fun discoveryProfiles(''')
+    s=p.read_text(encoding="utf-8")
+    s=s.replace("items.take(12).map { item -> async {","val limiter = kotlinx.coroutines.sync.Semaphore(3)\n            items.take(8).map { item -> async { limiter.withPermit {",1)
+    s=s.replace('''                item.id to com.nuvio.tv.ui.screens.collection.DiscoveryPolicy.Profile(
+                    detail?.runtime ?: item.runtime, detail?.description ?: item.description, detail?.ageRating ?: item.ageRating,
+                    detail?.cast.orEmpty(), detail?.genres.orEmpty())
+            } }.map { it.await() }.toMap()''','''                val tags = kotlinx.coroutines.withTimeoutOrNull(1800) { discoveryTags(item.apiType, item.id, item.imdbId) }.orEmpty()
+                item.id to com.nuvio.tv.ui.screens.collection.DiscoveryPolicy.Profile(
+                    detail?.runtime ?: item.runtime, detail?.description ?: item.description, detail?.ageRating ?: item.ageRating,
+                    detail?.cast.orEmpty(), item.genres + detail?.genres.orEmpty() + tags)
+            } } }.map { it.await() }.toMap()''',1)
+    if "import kotlinx.coroutines.sync.withPermit\n" not in s: s=s.replace("\n\nimport ","\n\nimport kotlinx.coroutines.sync.withPermit\nimport ",1)
+    p.write_text(s,encoding="utf-8")
+    p=ui/"ui/screens/detail/MetaDetailsScreen.kt"
+    edit(p,"                    discoveryProfiles = viewModel::discoveryProfiles,","                    discoveryProfiles = viewModel::discoveryProfiles,\n                    discoveryTags = viewModel::discoveryTags,")
+    edit(p,"    discoveryProfiles: suspend (List<MetaPreview>) -> Map<String, DiscoveryPolicy.Profile> = { emptyMap() },","    discoveryProfiles: suspend (List<MetaPreview>) -> Map<String, DiscoveryPolicy.Profile> = { emptyMap() },\n    discoveryTags: suspend (String, String, String?) -> List<String> = { _, _, _ -> emptyList() },")
+    edit(p,"    val profiles by androidx.compose.runtime.produceState(",'''    val targetTags by androidx.compose.runtime.produceState(emptyList<String>(), meta.id, meta.apiType, meta.imdbId) {
+        value = emptyList()
+        value = kotlinx.coroutines.withTimeoutOrNull(2500) { discoveryTags(meta.apiType, meta.id, meta.imdbId) }.orEmpty()
+    }
+    val profiles by androidx.compose.runtime.produceState(''')
+    s=p.read_text(encoding="utf-8")
+    s=s.replace("meta.id, meta.apiType, meta.name) {\n        value =", "meta.id, meta.apiType, meta.name) {\n        value = emptyList()\n        value =",1)
+    s=s.replace("meta.id, moreLikeThis) {\n        value = discoveryProfiles", "meta.id, moreLikeThis) {\n        value = emptyMap()\n        value = discoveryProfiles",1)
+    s=s.replace("recommendationTasteGenres, profiles) {","recommendationTasteGenres, profiles, targetTags) {",1)
+    s=s.replace("meta.cast, meta.genres))","meta.cast, meta.genres + targetTags))",1)
+    p.write_text(s,encoding="utf-8")
+print("Existing search pipeline on mobile; both content types on TV; bounded real keyword enrichment")
