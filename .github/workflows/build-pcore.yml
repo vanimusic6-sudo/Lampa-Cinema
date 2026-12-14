@@ -123,6 +123,9 @@ jobs:
       - name: Validate public trailer HTTP response before playback
         if: steps.parts.outputs.ready == 'true'
         run: python3 "$GITHUB_WORKSPACE/ci/trailer-http-review.py" source mobile
+      - name: Separate franchise results and verify smart collection queries
+        if: steps.parts.outputs.ready == 'true'
+        run: python3 "$GITHUB_WORKSPACE/ci/discovery-correctness.py" source mobile
       - uses: actions/setup-java@v4
         if: steps.parts.outputs.ready == 'true'
         with:
