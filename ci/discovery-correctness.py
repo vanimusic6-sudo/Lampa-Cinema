@@ -531,3 +531,5 @@ s=s[:a]+'''    @org.junit.Test fun smartFallbackPreservesGenreConditions() {
 '''+s[a:]
 p.write_text(s,encoding="utf-8")
 print("Smart catalog fallback, independent recommendations and responsive filters")
+
+# CI: fresh release build after runner startup failure.
