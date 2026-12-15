@@ -6424,8 +6424,10 @@ if mobile:
     s=s.replace(old,'''                    if(searchDone && capsule403 && !refreshed) {
                         refreshed=true
                         PlayerStreamsRepository.loadSources(type=contentType ?: parentMetaType,videoId=videoId,
-                            season=season,episode=episode,forceRefresh=true)
-                    } else if (searchDone || polls >= SOURCE_FALLBACK_POLL_COUNT) break''',1)
+                            season=season,episode=episode,forceRefresh=true,manualSelection=true)
+                        polls=0
+                        kotlinx.coroutines.delay(350)
+                    } else if (searchDone || polls >= (if(refreshed) 120 else SOURCE_FALLBACK_POLL_COUNT)) break''',1)
     # Remove any failed cached link, keep native source replacement/resume.
     s=s.replace("    errorMessage = null\n\n    sourceFallbackJob", "    if(capsule403) removeFailedStreamFromCache()\n    errorMessage = null\n\n    sourceFallbackJob",1)
     p.write_text(s,encoding="utf-8")
@@ -6464,12 +6466,18 @@ internal fun PlayerRuntimeController.tryPcore403SourceRecovery(): Boolean {
             }
             loadSourceStreams(forceRefresh=false)
             var next=alternative()
-            if(next==null && !_uiState.value.isLoadingSourceStreams) loadSourceStreams(forceRefresh=true)
-            repeat(24) {
-                if(next==null) {
-                    kotlinx.coroutines.delay(350)
-                    next=alternative()
+            var expanded=false
+            var polls=0
+            while(next==null && polls < (if(expanded) 90 else 24)) {
+                if(currentStreamUrl!=failed || (currentVideoId ?: contentId)!=identity) return@launch
+                if(!expanded && (!_uiState.value.isLoadingSourceStreams || polls>=16)) {
+                    expanded=true
+                    polls=0
+                    loadSourceStreams(forceRefresh=true,manualSelection=true)
                 }
+                kotlinx.coroutines.delay(350)
+                polls++
+                next=alternative()
             }
             if(currentStreamUrl!=failed || (currentVideoId ?: contentId)!=identity) return@launch
             val selected=next
@@ -6499,3 +6507,48 @@ internal fun PlayerRuntimeController.tryPcore403SourceRecovery(): Boolean {
     p.write_text(s,encoding="utf-8")
 
 print("Pcore: centered backgrounds, smooth title fade, independent public title search, bounded catalogue retry and Capsule alternate-source recovery")
+
+# When the initial authorized source list is exhausted, explicitly ask the
+# existing manual-source resolver for its full list instead of repeating the
+# automatic winner. Keep normal and expanded requests in separate caches.
+if mobile:
+    p=ui/"features/player/PlayerStreamsRepository.kt"
+    s=p.read_text(encoding="utf-8")
+    a=s.index("fun loadSources(")
+    b=s.index("    )",a)
+    h=s[a:b]
+    assert "forceRefresh: Boolean = false" in h
+    h=h.rstrip()
+    if not h.endswith(","): h+=","
+    h+="\n        manualSelection: Boolean = false,\n"
+    s=s[:a]+h+s[b:]
+    a=s.index("fun loadSources(")
+    b=s.index("fetchStreams(",a)
+    c=s.index("forceRefresh = forceRefresh,",b)
+    s=s[:c]+s[c:].replace("forceRefresh = forceRefresh,","forceRefresh = forceRefresh,\n            manualSelection = manualSelection,",1)
+    a=s.index("fun fetchStreams(")
+    b=s.index("    )",a)
+    h=s[a:b].rstrip()
+    if not h.endswith(","): h+=","
+    h+="\n        manualSelection: Boolean = false,\n"
+    s=s[:a]+h+s[b:]
+    old="StreamSearchTargets("
+    assert s.count(old)==1
+    s=s.replace(old,old+"\n                    manualSelection = manualSelection,",1)
+    old='pluginsGrouped=\${pluginUiState.groupStreamsByRepository}"'
+    # Python does not interpret Kotlin's dollar interpolation.
+    old=old.replace("\\$","$")
+    assert s.count(old)==1
+    s=s.replace(old,old[:-1]+'::manual=$manualSelection"',1)
+    p.write_text(s,encoding="utf-8")
+else:
+    p=ui/"ui/screens/player/PlayerRuntimeControllerStreams.kt"
+    s=p.read_text(encoding="utf-8")
+    old="loadSourceStreams(forceRefresh: Boolean)"
+    assert s.count(old)==1
+    s=s.replace(old,"loadSourceStreams(forceRefresh: Boolean, manualSelection: Boolean = false)",1)
+    a=s.index("loadSourceStreams(forceRefresh: Boolean,")
+    b=s.index("priorityBingeGroup = currentStreamBingeGroup",a)
+    s=s[:b]+s[b:].replace("priorityBingeGroup = currentStreamBingeGroup","priorityBingeGroup = currentStreamBingeGroup,\n                    manualSelection = manualSelection",1)
+    p.write_text(s,encoding="utf-8")
+print("Pcore: expanded authorized source recovery")
