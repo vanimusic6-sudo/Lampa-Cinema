@@ -4026,3 +4026,186 @@ s=s[:a]+'''    @org.junit.Test fun curatedBrowseHasRealFiltersAndUniqueKeys() {
 '''+s[a:]
 p.write_text(s,encoding="utf-8")
 print("Pcore compact image-led browsing: eight directions, expanded real catalog filters, paginated results")
+
+
+# Keep verified franchise members chronological, regardless of source order.
+p=ui/("features/details/MetaDetailsScreen.kt" if mobile else "ui/screens/detail/MetaDetailsScreen.kt")
+s=p.read_text(encoding="utf-8")
+old="val nearItems = (verifiedParts + "
+assert s.count(old)==1
+s=s.replace(old,"val nearItems = (verifiedParts.sortedWith(compareBy<MetaPreview> { it.releaseInfo.orEmpty().take(4).toIntOrNull() ?: Int.MAX_VALUE }.thenBy { it.releaseInfo.orEmpty() }) + ",1)
+p.write_text(s,encoding="utf-8")
+# Prefer the dated seed entry when a verified relationship is missing its date.
+p=folder/"TmdbCollectionSourceResolver.kt" if mobile else ui/"core/tmdb/TmdbCollectionSourceResolver.kt"
+s=p.read_text(encoding="utf-8")
+s=s.replace("(primary + seed + secondary).distinctBy { it.id }",
+'''(primary + seed + secondary).groupBy { it.id }.values.map { group ->
+            group.first().let { item -> item.copy(releaseInfo = item.releaseInfo?.takeIf { it.isNotBlank() }
+                ?: group.firstNotNullOfOrNull { it.releaseInfo }) }
+        }.sortedBy { it.releaseInfo.orEmpty().take(4).toIntOrNull() ?: Int.MAX_VALUE }''',1)
+# Reserve more catalog pages for genre/era collections when primary metadata
+# requests fail. Keep partial results instead of cancelling the entire batch.
+s=s.replace('suspend { discoveryCatalogs(type, genreExpression = genreExpression, offset = 20) }',
+'''suspend { discoveryCatalogs(type, genreExpression = genreExpression, offset = 20) },
+            suspend { discoveryCatalogs(type, genreExpression = genreExpression, offset = 40) },
+            suspend { discoveryCatalogs(type, genreExpression = genreExpression, offset = 60) }''',1)
+p.write_text(s,encoding="utf-8")
+# Initial collection page: fetch 3 pages, retaining each successful response.
+# Page 1's broad fallback can already contain many entries; do not repeat it.
+p=folder/"SmartCollectionsScreen.kt"
+s=p.read_text(encoding="utf-8")
+a=s.index("            val (items,more) = kotlinx.coroutines.withTimeoutOrNull(22_000)")
+b=s.index("\n        } catch (cancelled:",a)
+s=s[:a]+'''            val existing = results[shelf.key].orEmpty()
+            val initial = requestPage == 1
+            val batch = if (initial) (1..3).toList() else listOf(requestPage)
+            val fetched = supervisorScope {
+                batch.map { page -> async {
+                    val response = try {
+                        kotlinx.coroutines.withTimeoutOrNull(21_000) { load(shelf,page) }
+                    } catch (cancelled: CancellationException) { throw cancelled }
+                    catch (_: Exception) { null }
+                    page to response
+                } }.awaitAll()
+            }
+            val successful = fetched.filter { it.second != null }
+            val merged = (existing + successful.flatMap { it.second!!.first }).distinctBy { it.id }
+            if (successful.isEmpty() || merged.isEmpty() && initial) {
+                failures[shelf.key] = true
+            } else {
+                results[shelf.key] = merged
+                // A failed intermediate page is retried rather than silently skipped.
+                val firstFailure = fetched.firstOrNull { it.second == null }?.first
+                val last = if (firstFailure == null) batch.last() else (firstFailure-1).coerceAtLeast(requestPage)
+                loadedPages[shelf.key] = last
+                hasMore[shelf.key] = successful.any { it.second!!.second } &&
+                    (merged.size > existing.size || initial)
+            }'''+s[b:]
+# Preserve one-line headings: long names get a full-width tile on mobile;
+# TV uses a generous two-column layout. Art has its own vertical band.
+if mobile:
+    a=s.index("    val themes = directions.firstOrNull")
+    b=s.index("\n",a)
+    s=s[:b]+'''
+    val themeLabels = themes.map { shelfTitle(it.key) }
+    val directionLabels = directions.map { directionTitle(it.key) }
+    val themeRows = curatedTileRows(themes,themeLabels)
+    val directionRows = curatedTileRows(directions,directionLabels)'''+s[b:]
+    s=s.replace("items(directions.chunked(2), key = { it.first().key })","items(directionRows, key = { it.first().key })",1)
+    s=s.replace("items(themes.chunked(2), key = { it.first().key })","items(themeRows, key = { it.first().key })",1)
+    # Do not add half-width spacers to deliberately full-width cards.
+    s=s.replace("repeat(2 - row.size) { Spacer(Modifier.weight(1f)) }","",2)
+    s+='''
+private fun <T> curatedTileRows(items: List<T>, labels: List<String>): List<List<T>> {
+    val rows = mutableListOf<List<T>>()
+    var pending: T? = null
+    for ((index,item) in items.withIndex()) {
+        if (labels[index].length > 15) {
+            pending?.let { rows.add(listOf(it)) }; pending = null
+            rows.add(listOf(item))
+        } else {
+            val previous = pending
+            if (previous == null) pending = item else { rows.add(listOf(previous,item)); pending = null }
+        }
+    }
+    pending?.let { rows.add(listOf(it)) }
+    return rows
+}
+'''
+else:
+    s=s.replace("items(directions.chunked(3)","items(directions.chunked(2)",1)
+    s=s.replace("items(themes.chunked(3)","items(themes.chunked(2)",1)
+    s=s.replace("repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }","repeat(2 - row.size) { Spacer(Modifier.weight(1f)) }",2)
+a=s.index("private fun DirectionTile(")
+block=s[a:]
+block=block.replace("Alignment.CenterEnd).padding(end = 10.dp)","Alignment.TopEnd).padding(top = 8.dp, end = 10.dp)",1)
+block=block.replace(".size(60.dp)",".size(53.dp)",1).replace(".size(88.dp)",".size(72.dp)",1)
+block=block.replace(".padding(start = 13.dp, end = 78.dp, bottom = 14.dp)",".padding(start = 13.dp, end = 12.dp, bottom = 12.dp)",1)
+block=block.replace(".padding(start = 13.dp, end = 112.dp, bottom = 14.dp)",".padding(start = 16.dp, end = 16.dp, bottom = 14.dp)",1)
+block=block.replace("fontWeight = androidx.compose.ui.text.font.FontWeight.Bold, maxLines = 3,","fontWeight = androidx.compose.ui.text.font.FontWeight.Bold, maxLines = 1,",1)
+block=block.replace("style = MaterialTheme.typography.bodySmall,maxLines=2,","style = MaterialTheme.typography.bodySmall,maxLines=1,",1)
+# Keep the art above the title; subtitles on direction cards may share the
+# lower band but must not overlap the representative cover.
+block=block.replace("if (subtitle.isBlank()) 108.dp else 126.dp","if (subtitle.isBlank()) 108.dp else 134.dp",1)
+block=block.replace("if (subtitle.isBlank()) 132.dp else 150.dp","if (subtitle.isBlank()) 132.dp else 160.dp",1)
+s=s[:a]+block
+p.write_text(s,encoding="utf-8")
+# Search variants: do not stop at the original series if the sequel or
+# subtitle was requested. CUB and TMDB both get punctuation-aware variants.
+base=root/("composeApp/src/androidMain/kotlin/com/nuvio/capsule" if mobile else "app/src/main/java/com/nuvio/capsule")
+p=base/"CapsuleSources.kt"
+s=p.read_text(encoding="utf-8")
+a=s.index("        val fallback = if (direct.isEmpty() && extended.isEmpty()")
+b=s.index("        val combined = mergeTitleHits",a)
+s=s[:a]+'''        val fullMatch = direct.any { hit ->
+            listOf(hit.name,hit.originalName,hit.originalTitle).filterNotNull().any { label ->
+                val names = searchWords(label)
+                keywords.isNotEmpty() && keywords.all { it in names }
+            }
+        }
+        val fallback = if (!fullMatch && keywords.isNotEmpty()) {
+            val variants = PcoreTitleQuery.variants(clean,keywords).filter { it != clean }.take(4)
+            variants.map { term -> async {
+                searchLimiter.withPermit {
+                    withTimeoutOrNull(3600) {
+                        supervisorScope {
+                            val cubResult = async { withTimeoutOrNull(2500) { optional { cub.search(type,term,1) } }.orEmpty() }
+                            val tmdbResult = async { withTimeoutOrNull(2400) {
+                                titleHits(type,tmdb("search/$type",mapOf("query" to term))?.rows("results").orEmpty())
+                            }.orEmpty() }
+                            cubResult.await()+tmdbResult.await()
+                        }
+                    }.orEmpty()
+                }
+            } }.flatMap { it.await() }.filter { hit ->
+                val names = searchWords(listOf(hit.name,hit.originalName,hit.originalTitle).filterNotNull().joinToString(" "))
+                keywords.count { token -> names.any { it == token || token.length >= 4 && it.startsWith(token) } } >=
+                    (keywords.size-1).coerceAtLeast(1)
+            }
+        } else emptyList()
+'''+s[b:]
+s=s.replace("titleSearchCache.put(key, SearchCache(ranked, android.os.SystemClock.elapsedRealtime()))",
+            "if (ranked.isNotEmpty()) titleSearchCache.put(key, SearchCache(ranked, android.os.SystemClock.elapsedRealtime()))",1)
+p.write_text(s,encoding="utf-8")
+(base/"PcoreTitleQuery.kt").write_text('''package com.nuvio.capsule
+
+internal object PcoreTitleQuery {
+    fun variants(original: String,words: List<String>): List<String> {
+        val clean = words.joinToString(" ")
+        val prefix = words.dropLast(1).joinToString(" ")
+        val suffix = words.lastOrNull().orEmpty()
+        return buildList {
+            if (words.size >= 2) {
+                add("$prefix. $suffix")
+                add("$prefix: $suffix")
+            }
+            add(clean)
+            if (words.size >= 3) add(prefix)
+            if (words.size == 2) add(words.first())
+        }.filter { it.isNotBlank() && !it.equals(original,ignoreCase=true) }.distinct()
+    }
+}
+''',encoding="utf-8")
+# Keep punctuation variants equivalent in result ranking, but not distinct
+# reboots/sequels with their own canonical IDs.
+p=ui/("features/search/SearchRepository.kt" if mobile else "ui/screens/search/SearchViewModel.kt")
+s=p.read_text(encoding="utf-8")
+# Use source spelling with literal Kotlin character quotes.
+old="(if (name == query.lowercase().replace('ё', 'е')) 100 else 0) + words.count { name.contains(it) } * 4"
+new='''val nameWords = name.split(Regex("[^\\\\p{L}\\\\p{N}]+")).filter { it.length > 1 }
+            (if (nameWords == words) 100 else 0) + words.count { it in nameWords } * 6'''
+assert s.count(old)==1
+s=s.replace(old,new,1)
+p.write_text(s,encoding="utf-8")
+p=tests/"DiscoveryPolicyTest.kt"
+s=p.read_text(encoding="utf-8")
+a=s.rindex("}")
+s=s[:a]+'''    @org.junit.Test fun russianSequelQueryKeepsFullSubtitle() {
+        val variants = com.nuvio.capsule.PcoreTitleQuery.variants("папины дочки новые",listOf("папины","дочки","новые"))
+        org.junit.Assert.assertTrue("папины дочки. новые" in variants)
+        org.junit.Assert.assertTrue("папины дочки: новые" in variants)
+        org.junit.Assert.assertTrue("папины дочки" in variants)
+    }
+'''+s[a:]
+p.write_text(s,encoding="utf-8")
+print("Chronological franchise, larger initial catalogue batches, one-line tiles, Russian subtitle-aware search")
