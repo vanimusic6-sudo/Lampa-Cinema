@@ -6106,3 +6106,408 @@ for lang in ["values","values-ru"]:
     p.write_text(s,encoding="utf-8")
     ET.parse(p)
 print("Collection backgrounds separated from movie cards; service ranking and fallback quality corrected")
+
+
+# Fix collection surface only: centered branding and continuous title fade.
+p=folder/"SmartCollectionsScreen.kt"
+s=p.read_text(encoding="utf-8")
+collection_replace("        if(direction!=null) Box(Modifier.matchParentSize().collectionResultsBackdrop(backdropKey,wallpaperAccent,screenBase))",'''        if(direction!=null) Box(Modifier.matchParentSize().collectionResultsBackdrop(backdropKey,wallpaperAccent,screenBase)) {
+            Text(collectionWallpaperLabel(backdropKey),color=wallpaperAccent.copy(alpha=.20f),
+                fontWeight=androidx.compose.ui.text.font.FontWeight.Bold,
+                fontSize='''+("44.sp" if mobile else "76.sp")+''',
+                maxLines=1,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                modifier=Modifier.align(Alignment.Center).padding(horizontal=12.dp))
+        }''')
+# Sample a smoothstep mask over a continuous feather, with no flat hard band.
+old="val feather=(22.dp.toPx()/size.height.coerceAtLeast(1f)).coerceAtMost(start)"
+assert s.count(old)==2
+s=s.replace(old,"val feather=(38.dp.toPx()/size.height.coerceAtLeast(1f)).coerceAtMost(start)")
+old='''drawRect(Brush.verticalGradient(0f to Color.Transparent,
+                        (start-feather) to Color.Transparent,start to Color.Black,
+                        1f to Color.Black),blendMode=BlendMode.DstIn)'''
+assert s.count(old)==1
+s=s.replace(old,'''val stops=(0..8).map { i ->
+                        val t=i/8f
+                        (start-feather+feather*t) to Color.Black.copy(alpha=t*t*(3f-2f*t))
+                    }
+                    drawRect(Brush.verticalGradient(*(listOf(0f to Color.Transparent)+stops+
+                        listOf(1f to Color.Black)).toTypedArray()),blendMode=BlendMode.DstIn)''',1)
+old='''drawRect(Brush.verticalGradient(0f to Color.Transparent,
+                    (start-feather) to Color.Transparent,start to Color.Black.copy(alpha=0.24f),
+                    1f to Color.Black.copy(alpha=0.57f)))'''
+assert s.count(old)==1
+s=s.replace(old,'''val stops=(0..8).map { i ->
+                    val t=i/8f
+                    (start-feather+feather*t) to Color.Black.copy(alpha=.32f*t*t*(3f-2f*t))
+                }
+                drawRect(Brush.verticalGradient(*(listOf(0f to Color.Transparent)+stops+
+                    listOf(1f to Color.Black.copy(alpha=.60f))).toTypedArray()))''',1)
+# Prefetch while the first few rows are visible; keep previous pages on error.
+s=s.replace("nearEnd,currentCount)) {","(nearEnd || currentCount<48),currentCount)) {",1)
+s=s.replace("kotlinx.coroutines.delay(100)\n            requestedPages[key]","kotlinx.coroutines.delay(40)\n            requestedPages[key]",1)
+# One bounded automatic retry per failed page, retaining the explicit Retry action.
+old="    val failures = remember { mutableStateMapOf<String, Boolean>() }"
+assert s.count(old)==1
+s=s.replace(old,old+"\n    val automaticRetries = remember { mutableStateMapOf<Pair<String,Int>,Int>() }",1)
+old='''catch (_: Exception) {
+            failures[shelf.key] = true
+        }'''
+assert s.count(old)==1
+s=s.replace(old,'''catch (_: Exception) {
+            val retryKey=shelf.key to requestPage
+            if((automaticRetries[retryKey] ?: 0)<1) {
+                automaticRetries[retryKey]=1
+                kotlinx.coroutines.delay(300)
+                revision++
+            } else failures[shelf.key] = true
+        }''',1)
+p.write_text(s,encoding="utf-8")
+
+p=folder/"CuratedArtwork.kt"
+s=p.read_text(encoding="utf-8")
+a=s.index("internal fun Modifier.collectionResultsBackdrop(")
+s=s[:a]+'''
+internal fun collectionWallpaperLabel(key: String): String = when {
+    key.startsWith("netflix") -> "NETFLIX"
+    key.startsWith("apple") -> "Apple TV"
+    key.startsWith("disney") -> "Disney+"
+    key.startsWith("prime") -> "prime video"
+    key=="hbo" -> "HBO"
+    key=="max" -> "max"
+    key=="hulu" -> "hulu"
+    key=="paramount" -> "Paramount+"
+    key=="crunchy" -> "Crunchyroll"
+    key=="world" || key in setOf("russian","korean","japanese","french","spanish","italian","indian","korean_shows","turkish") -> "🌐"
+    key=="moods" || key in setOf("comfort","laugh","dark","date","tears","tension","scary","mind") -> "✨"
+    key=="family_group" || key in setOf("family","animation","anime","kids_series") -> "⭐"
+    key=="eras" || key=="classic" || key.startsWith("era") -> "🎞"
+    key=="genres" -> "🎭"
+    else -> "🎬"
+}
+internal fun Modifier.collectionResultsBackdrop(key: String,accent: Color,base: Color): Modifier =
+    drawWithCache {
+        val span=minOf(size.width,size.height)
+        val glow=Brush.radialGradient(
+            listOf(lerp(base,accent,.32f),lerp(base,accent,.13f),base),
+            center=Offset(size.width*.50f,size.height*.38f),radius=span*1.35f)
+        val vignette=Brush.verticalGradient(0f to base.copy(alpha=.16f),.22f to Color.Transparent,
+            .72f to Color.Transparent,1f to base.copy(alpha=.82f))
+        onDrawBehind { drawRect(glow); drawRect(vignette) }
+    }
+'''
+p.write_text(s,encoding="utf-8")
+
+# Catalogue latency: race independent routes and retain the first complete
+# page; only wait for the second route if the first was empty or sparse.
+p=folder/"TmdbCollectionSourceResolver.kt" if mobile else ui/"core/tmdb/TmdbCollectionSourceResolver.kt"
+s=p.read_text(encoding="utf-8")
+old='''            val first = primary.await()
+            val second = nativeRoute.await()
+            val response = if(second?.results.orEmpty().size>first?.results.orEmpty().size) second
+                else first?.takeIf { it.results!=null } ?: second'''
+assert s.count(old)==1
+s=s.replace(old,'''            val (fastest,other) = kotlinx.coroutines.selects.select<Pair<TmdbDiscoverResponse?,kotlinx.coroutines.Deferred<TmdbDiscoverResponse?>>> {
+                primary.onAwait { it to nativeRoute }
+                nativeRoute.onAwait { it to primary }
+            }
+            val response = if(fastest?.results.orEmpty().size>=16) {
+                other.cancel()
+                fastest
+            } else {
+                val second=other.await()
+                if(second?.results.orEmpty().size>fastest?.results.orEmpty().size) second
+                    else fastest?.takeIf { it.results!=null } ?: second
+            }''',1)
+# A usable service page must not be discarded due to a missing decoded vote
+# count if the upstream query already specified that limit. Still reject known
+# low counts/ratings, and never substitute an unrelated catalogue.
+s=s.replace("(it.voteCount ?: 0)>=filters.voteCountGte","(it.voteCount==null || it.voteCount>=filters.voteCountGte)",1)
+p.write_text(s,encoding="utf-8")
+
+# Search real public title identities; no fixed special-case result.
+base=root/("composeApp/src/androidMain/kotlin/com/nuvio/capsule" if mobile else "app/src/main/java/com/nuvio/capsule")
+(base/"PcorePublicTitleSearch.kt").write_text('''package com.nuvio.capsule
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
+
+internal object PcorePublicTitleSearch {
+    data class Entry(val tmdb: Int,val name: String,val imdb: String?)
+    private fun get(params: Map<String,String>): JSONObject? {
+        val encoded=params.entries.joinToString("&") { (k,v) ->
+            URLEncoder.encode(k,"UTF-8")+"="+URLEncoder.encode(v,"UTF-8")
+        }
+        val connection=URL("https://www.wikidata.org/w/api.php?format=json&"+encoded).openConnection() as HttpURLConnection
+        try {
+            connection.connectTimeout=1400
+            connection.readTimeout=2300
+            connection.instanceFollowRedirects=false
+            connection.setRequestProperty("Accept","application/json")
+            connection.setRequestProperty("User-Agent","Pcore/1.0 (public title metadata)")
+            if(connection.responseCode!=200) return null
+            val raw=connection.inputStream.bufferedReader(Charsets.UTF_8).use { reader ->
+                val out=StringBuilder()
+                val buffer=CharArray(4096)
+                while(true) {
+                    val count=reader.read(buffer)
+                    if(count<0) break
+                    out.append(buffer,0,count)
+                    if(out.length>750_000) return null
+                }
+                out.toString()
+            }
+            return JSONObject(raw)
+        } finally { connection.disconnect() }
+    }
+    suspend fun find(kind:String,query:String): List<Entry> = withContext(Dispatchers.IO) {
+        val terms=SearchQueryPlanner.keywords(query)
+        if(kind !in setOf("movie","tv") || terms.isEmpty()) return@withContext emptyList()
+        val phrase=terms.joinToString(" ")
+        val ids=linkedSetOf<String>()
+        val queries=listOf(phrase,terms.take(2).joinToString(" ")).distinct()
+        for(term in queries) {
+            val result=try { get(mapOf("action" to "wbsearchentities","search" to term,
+                "language" to "ru","uselang" to "ru","type" to "item","limit" to "12")) }
+            catch (_: java.io.IOException) { null }
+            val rows=result?.optJSONArray("search") ?: continue
+            for(i in 0 until rows.length()) {
+                val id=rows.optJSONObject(i)?.optString("id").orEmpty()
+                if(id.matches(Regex("Q[0-9]+"))) ids.add(id)
+            }
+            if(ids.size>=12) break
+        }
+        if(ids.isEmpty()) return@withContext emptyList()
+        val entities=get(mapOf("action" to "wbgetentities","ids" to ids.take(20).joinToString("|"),
+            "props" to "labels|aliases|claims","languages" to "ru|en"))?.optJSONObject("entities")
+            ?: return@withContext emptyList()
+        val property=if(kind=="tv") "P4983" else "P4947"
+        ids.mapNotNull { id ->
+            val item=entities.optJSONObject(id) ?: return@mapNotNull null
+            val claims=item.optJSONObject("claims") ?: return@mapNotNull null
+            fun claim(key:String): String? {
+                val rows=claims.optJSONArray(key) ?: return null
+                return (0 until rows.length()).mapNotNull { i ->
+                    rows.optJSONObject(i)?.optJSONObject("mainsnak")?.optJSONObject("datavalue")
+                        ?.optString("value")?.takeIf(String::isNotBlank)
+                }.distinct().singleOrNull()
+            }
+            val tmdb=claim(property)?.toIntOrNull()?.takeIf { it>0 } ?: return@mapNotNull null
+            val ru=item.optJSONObject("labels")?.optJSONObject("ru")?.optString("value").orEmpty()
+            val en=item.optJSONObject("labels")?.optJSONObject("en")?.optString("value").orEmpty()
+            val aliases=item.optJSONObject("aliases")?.optJSONArray("ru")
+            val names=listOf(ru,en)+(0 until (aliases?.length() ?: 0)).mapNotNull {
+                aliases?.optJSONObject(it)?.optString("value")
+            }
+            val score=names.maxOfOrNull { SearchQueryPlanner.score(query,it) } ?: 0
+            if(score < (terms.size.coerceAtMost(4)*12)) return@mapNotNull null
+            val name=ru.ifBlank { en }.takeIf(String::isNotBlank) ?: return@mapNotNull null
+            Entry(tmdb,name,claim("P345")?.takeIf { it.matches(Regex("tt[0-9]+")) })
+        }.distinctBy { it.tmdb }
+    }
+}
+''',encoding="utf-8")
+p=base/"CapsuleSources.kt"
+s=p.read_text(encoding="utf-8")
+a=s.index("        val verified = if (type == \"tv\" && PcoreTitleQuery.matchesNewDaughters(words))")
+b=s.index("        val ranked =",a)
+s=s[:a]+'''        val publicMatches = publicTitles.await()
+        val combined = mergeTitleHits(direct + extended + fallback + publicMatches)
+'''+s[b:]
+old="        val clean = query.trim().take(180)"
+assert s.count(old)==1
+s=s.replace(old,old+'''
+        val publicTitles=async {
+            withTimeoutOrNull(6500) {
+                optional { PcorePublicTitleSearch.find(type,clean) }.orEmpty().flatMap { entry ->
+                    val row=buildJsonObject {
+                        put("id",entry.tmdb)
+                        put(if(type=="tv") "name" else "title",entry.name)
+                        put("media_type",type)
+                        entry.imdb?.let { put("imdb_id",it) }
+                        put("adult",false)
+                    }
+                    rememberCredit(if(type=="tv") "series" else "movie","tmdb:"+entry.tmdb,entry.imdb,entry.name)
+                    titleHits(type,listOf(row))
+                }
+            }.orEmpty()
+        }''',1)
+# Don't let a nonempty but wrong regional result suppress TMDB phrase search.
+old='''                            val cubHits = withTimeoutOrNull(6_500) { optional { cub.search(type, term, 1) } }.orEmpty()
+                            val result = if (cubHits.isNotEmpty()) cubHits else withTimeoutOrNull(2_000) {
+                                titleHits(type, tmdb("search/$type", mapOf("query" to term))?.rows("results").orEmpty())
+                            }.orEmpty()
+                            hits.addAll(result)'''
+assert s.count(old)==1
+s=s.replace(old,'''                            val regional=async { withTimeoutOrNull(4000) { optional { cub.search(type,term,1) } }.orEmpty() }
+                            val international=async { withTimeoutOrNull(3000) {
+                                titleHits(type,tmdb("search/$type",mapOf("query" to term))?.rows("results").orEmpty())
+                            }.orEmpty() }
+                            hits.addAll(regional.await())
+                            hits.addAll(international.await())''',1)
+# An actor search must never remove a matching title or delay an exact match.
+s=s.replace("if (actorRows.isNotEmpty()) actorRows else titleRows","(titleRows + actorRows).distinctBy { it.str(\"id\") }")
+p.write_text(s,encoding="utf-8")
+
+# Keep a small reserve of authorized playable streams when automatic
+# resolution succeeds. Don't retry a denied request or change credentials.
+p=base/"SkazPlayback.kt"
+s=p.read_text(encoding="utf-8")
+a=s.index("        private suspend fun trySources(")
+b=s.index("        private suspend fun highestQuality(",a)
+s=s[:a]+'''        private suspend fun trySources(origin: HttpUrl, sources: List<Source>): List<VideoServer> {
+            for(batch in sources.chunked(if(series) 4 else 2)) {
+                val found=coroutineScope {
+                    val jobs=batch.map { source -> async { sourceVideos(origin,source,if(series) 8200 else 7500) } }
+                    try {
+                        var winner=emptyList<VideoServer>()
+                        for(job in jobs) {
+                            winner=job.await()
+                            if(winner.isNotEmpty()) break
+                        }
+                        if(winner.isEmpty()) emptyList() else {
+                            val alternatives=withTimeoutOrNull(600) {
+                                jobs.filter { !it.isCancelled }.flatMap { it.await() }
+                            }.orEmpty()
+                            (winner+alternatives).distinctBy { it.url }
+                        }
+                    } finally { jobs.forEach { it.cancel() } }
+                }
+                if(found.isNotEmpty()) return found
+            }
+            return emptyList()
+        }
+
+'''+s[b:]
+# Store all successful completed results from the quality race, while keeping
+# the winning quality and the provider priority first.
+old="            var best = emptyList<VideoServer>()"
+assert s.count(old)==1
+s=s.replace(old,old+"\n            val reserves=mutableListOf<VideoServer>()",1)
+old="                        val (index, videos) = candidate"
+assert s.count(old)==1
+s=s.replace(old,old+"\n                        reserves.addAll(videos)",1)
+old="            return best.ifEmpty { trySources(origin, sources.drop(8)) }"
+assert s.count(old)==1
+s=s.replace(old,"            return if(best.isNotEmpty()) (best+reserves).distinctBy { it.url } else trySources(origin,sources.drop(8))",1)
+s=s.replace("return if (later.firstOrNull().rank() > videos.firstOrNull().rank()) later else videos",
+'''return (if (later.firstOrNull().rank() > videos.firstOrNull().rank()) later+videos else videos+later).distinctBy { it.url }''',1)
+p.write_text(s,encoding="utf-8")
+
+# Playback recovery: use existing source-switch path with the same episode
+# and position. Restrict forced recovery to alternate already authorized
+# Capsule streams on a 403, not arbitrary add-ons or repeated forbidden URLs.
+if mobile:
+    p=ui/"features/player/PlayerScreenRuntimeSourceFallback.kt"
+    s=p.read_text(encoding="utf-8")
+    old='''    val settings = playerSettingsUiState
+    if (!settings.streamAutoPlayFallbackActive) return false
+    if (!isIos && settings.autoSwitchPlaybackEngineOnError) return false
+    if (initialLoadCompleted) return false
+    val failedUrl = activeSourceUrl
+    if (failedUrl.isBlank() || failedUrl != autoSelectedSourceUrl) return false
+    if (sourceFallbackAttempts >= settings.streamAutoPlayFallbackMaxSources) return false'''
+    assert s.count(old)==1
+    s=s.replace(old,'''    val settings = playerSettingsUiState
+    val capsule403=message.orEmpty().contains(Regex("(?<![0-9])403(?![0-9])")) &&
+        (activeProviderName.contains("Capsule",true) || activeStreamTitle.contains("Capsule",true) ||
+            activeStream?.addonName.orEmpty().contains("Capsule",true))
+    if (!capsule403 && !settings.streamAutoPlayFallbackActive) return false
+    if (!capsule403 && !isIos && settings.autoSwitchPlaybackEngineOnError) return false
+    if (!capsule403 && initialLoadCompleted) return false
+    val failedUrl = activeSourceUrl
+    if (failedUrl.isBlank() || (!capsule403 && failedUrl != autoSelectedSourceUrl)) return false
+    val maxAttempts=if(capsule403) 4 else settings.streamAutoPlayFallbackMaxSources
+    if (sourceFallbackAttempts >= maxAttempts) return false''',1)
+    s=s.replace("while (sourceFallbackAttempts < playerSettingsUiState.streamAutoPlayFallbackMaxSources) {",
+                "while (sourceFallbackAttempts < maxAttempts) {",1)
+    s=s.replace("                val next = nextSourceFallbackCandidate(",
+'''                val next = if(capsule403) state.groups.flatMap { it.streams }.firstOrNull { stream ->
+                    (stream.addonName.contains("Capsule",true) || stream.streamLabel.contains("Capsule",true)) &&
+                        stream.playableDirectUrl?.let { it!=failedUrl && it.isNotBlank() }==true &&
+                        stream.playerSourceIdentityKey()?.let { it !in sourceFallbackTriedKeys }==true
+                } else nextSourceFallbackCandidate(''',1)
+    s=s.replace("            var polls = 0","            var polls = 0\n            var refreshed=false",1)
+    old="                    if (searchDone || polls >= SOURCE_FALLBACK_POLL_COUNT) break"
+    assert s.count(old)==1
+    s=s.replace(old,'''                    if(searchDone && capsule403 && !refreshed) {
+                        refreshed=true
+                        PlayerStreamsRepository.loadSources(type=contentType ?: parentMetaType,videoId=videoId,
+                            season=season,episode=episode,forceRefresh=true)
+                    } else if (searchDone || polls >= SOURCE_FALLBACK_POLL_COUNT) break''',1)
+    # Remove any failed cached link, keep native source replacement/resume.
+    s=s.replace("    errorMessage = null\n\n    sourceFallbackJob", "    if(capsule403) removeFailedStreamFromCache()\n    errorMessage = null\n\n    sourceFallbackJob",1)
+    p.write_text(s,encoding="utf-8")
+else:
+    p=ui/"ui/screens/player/PlayerRuntimeController.kt"
+    s=p.read_text(encoding="utf-8")
+    old="    internal var sourceStreamsJob: Job? = null"
+    assert s.count(old)==1
+    s=s.replace(old,old+'''
+    internal var pcoreRecoveryJob: Job? = null
+    internal var pcoreRecoveryVideo: String? = null
+    internal val pcoreFailedSourceUrls = linkedSetOf<String>()
+''',1)
+    p.write_text(s,encoding="utf-8")
+    p=ui/"ui/screens/player/PlayerRuntimeControllerStreams.kt"
+    s=p.read_text(encoding="utf-8")
+    s+='''
+internal fun PlayerRuntimeController.tryPcore403SourceRecovery(): Boolean {
+    val state=_uiState.value
+    if(!state.currentStreamAddonName.orEmpty().contains("Capsule",true) &&
+        !state.currentStreamName.orEmpty().contains("Capsule",true)) return false
+    if(pcoreRecoveryJob?.isActive==true) return true
+    val identity=currentVideoId ?: contentId ?: return false
+    if(pcoreRecoveryVideo!=identity) {
+        pcoreRecoveryVideo=identity
+        pcoreFailedSourceUrls.clear()
+    }
+    if(pcoreFailedSourceUrls.size>=4 || !pcoreFailedSourceUrls.add(currentStreamUrl)) return false
+    val failed=currentStreamUrl
+    pcoreRecoveryJob=scope.launch {
+        try {
+            showRecoveryOverlay()
+            fun alternative() = _uiState.value.sourceAllStreams.firstOrNull { stream ->
+                (stream.addonName.contains("Capsule",true) || stream.name.orEmpty().contains("Capsule",true)) &&
+                    stream.getStreamUrl()?.let { it.isNotBlank() && it !in pcoreFailedSourceUrls }==true
+            }
+            loadSourceStreams(forceRefresh=false)
+            var next=alternative()
+            if(next==null && !_uiState.value.isLoadingSourceStreams) loadSourceStreams(forceRefresh=true)
+            repeat(24) {
+                if(next==null) {
+                    kotlinx.coroutines.delay(350)
+                    next=alternative()
+                }
+            }
+            if(currentStreamUrl!=failed || (currentVideoId ?: contentId)!=identity) return@launch
+            val selected=next
+            if(selected!=null) {
+                pcoreRecoveryJob=null
+                switchToSourceStream(selected)
+            } else _uiState.update { it.copy(error="HTTP 403 — Capsule Online: no alternative source",isBuffering=false) }
+        } finally { pcoreRecoveryJob=null }
+    }
+    return true
+}
+'''
+    p.write_text(s,encoding="utf-8")
+    p=ui/"ui/screens/player/PlayerRuntimeControllerInitialization.kt"
+    s=p.read_text(encoding="utf-8")
+    old="                        if (responseCode == 416 && !hasRetriedCurrentStreamAfter416) {"
+    assert s.count(old)==1
+    s=s.replace(old,'''                        if (error.findInvalidResponseCodeException()?.responseCode==403 && tryPcore403SourceRecovery()) return
+'''+old,1)
+    p.write_text(s,encoding="utf-8")
+    p=ui/"ui/screens/player/PlayerRuntimeControllerMpvEvents.kt"
+    s=p.read_text(encoding="utf-8")
+    old="        val startupFailed = !hasRenderedFirstFrame"
+    assert s.count(old)==1
+    s=s.replace(old,'''        if(httpCode==403 && tryPcore403SourceRecovery()) return
+'''+old,1)
+    p.write_text(s,encoding="utf-8")
+
+print("Pcore: centered backgrounds, smooth title fade, independent public title search, bounded catalogue retry and Capsule alternate-source recovery")
