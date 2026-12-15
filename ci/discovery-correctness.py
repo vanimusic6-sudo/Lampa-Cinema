@@ -2315,3 +2315,155 @@ s=s[:a]+'''    @org.junit.Test fun naturalLanguageConditionsAndThemes() {
 '''+s[a:]
 p.write_text(s,encoding="utf-8")
 print("Pcore natural-language discovery, native clickable poster cards, screen-owned mobile related state")
+
+
+# Follow-up: preserve builder navigation state, use provider keyword lookup for
+# themes, and avoid silently imposing minimum vote counts.
+p=folder/"SmartQueryPolicy.kt"
+s=p.read_text(encoding="utf-8").replace('val votes: String = "20"', 'val votes: String = ""',1)
+p.write_text(s,encoding="utf-8")
+p=folder/"SmartWordsPolicy.kt"
+s=p.read_text(encoding="utf-8")
+s=s.replace('for (word in normalize(prompt).split(Regex("\\\\s+"))) {', '''val words = normalize(prompt).split(Regex("\\\\s+"))
+        for ((index, word) in words.withIndex()) {
+            if (word == "не" && words.getOrNull(index + 1) in setOf("ниже","выше","менее","более")) {
+                if (excluded) neg.add(word) else pos.add(word)
+                continue
+            }''',1)
+s=s.replace('val score = Regex("(?:рейтинг\\\\w*|оценк\\\\w*|rating)\\\\s*(?:от|выше|не ниже|at least|>=)?\\\\s*([0-9](?:[.,][0-9])?|10)")',
+            'val score = Regex("(?:рейтинг[\\\\p{L}]*|оценк[\\\\p{L}]*|rating)\\\\s*(?:от|выше|не ниже|at least|>=)?\\\\s*(10|[0-9](?:[.,][0-9])?)")')
+s=s.replace('if (draft.prompt.isBlank()) return draft','if (draft.prompt.isBlank()) return draft',1)
+s=s.replace('"подбор", "какие", "чтобы", "котор",','"подбор", "какие", "чтобы", "котор", "главн", "геро", "событ", "сюжет", "интерес", "хорош", "высок", "низк", "лучши", "качеств", "смотр", "вроде", "стил", "подоб", "похож", "слишком",')
+s=s.replace('val known = themes.filter { group -> words.any { w -> group.any { match(w,it) } } }',
+'''val known = themes.filter { group -> words.any { w ->
+            group.any { match(w,it) } && (genreRoots.none { (_, roots) -> roots.any { match(w,it) } } ||
+                w.startsWith("страшн"))
+        } }''',1)
+# Known themes are resolved through real keyword records, rather than treating
+# arbitrary search results as proof that a film has that theme.
+a=s.index("    fun needsText(")
+s=s[:a]+'''    internal fun keywordQueries(prompt: String): List<String> {
+        val labels = listOf("space", "magic", "school", "survival", "zombie", "vampire",
+            "journey", "psychology", "family", "friendship", "love", "investigation",
+            "heist", "superhero", "time travel", "violence", "heartwarming", "dark", "suspense", "horror")
+        val groups = groups(split(prompt).positive)
+        return themes.indices.filter { themes[it] in groups }.map { labels[it] }.take(4)
+    }
+
+    internal fun pack(d: SmartDraft): List<String> = listOf(d.prompt, d.title, d.series.toString(), d.genres,
+        d.exclude, d.anyGenre.toString(), d.fromYear, d.toYear, d.rating, d.votes, d.language, d.country, d.keywords, d.sort)
+
+    internal fun unpack(values: List<String>): SmartDraft? {
+        if (values.size != 14) return null
+        return SmartDraft(prompt=values[0],title=values[1],series=values[2].toBoolean(),genres=values[3],
+            exclude=values[4],anyGenre=values[5].toBoolean(),fromYear=values[6],toYear=values[7],rating=values[8],
+            votes=values[9],language=values[10],country=values[11],keywords=values[12],sort=values[13])
+    }
+
+'''+s[a:]
+s=s.replace('runtime: String?): Int? {','runtime: String?, evidence: List<String> = emptyList()): Int? {',1)
+s=s.replace('val content = tokens(name+" "+description.orEmpty()+" "+genres.joinToString(" "))','val content = tokens(name+" "+description.orEmpty()+" "+genres.joinToString(" ")+" "+evidence.joinToString(" "))',1)
+p.write_text(s,encoding="utf-8")
+# Preserve a preview when visiting a film and returning to the builder. The
+# saved state is scoped to the navigation entry, not a global profile cache.
+p=folder/"SmartCollectionsScreen.kt"
+s=p.read_text(encoding="utf-8")
+s=s.replace('    var draft by remember { mutableStateOf<SmartDraft?>(null) }\n    var editingId by remember { mutableStateOf<String?>(null) }',
+'''    var savedDraft by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(emptyList<String>()) }
+    var savedEditingId by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
+    var draft by remember { mutableStateOf(SmartWordsPolicy.unpack(savedDraft)) }
+    var editingId by remember { mutableStateOf(savedEditingId) }''',1)
+s=s.replace("fun openDraft(value: SmartDraft, id: String? = null) {","fun openDraft(value: SmartDraft, id: String? = null) {\n        savedDraft = emptyList(); savedEditingId = null",1)
+s=s.replace("onClick = { onOpenMeta(hit) }","onClick = { savedDraft = SmartWordsPolicy.pack(current); savedEditingId = editingId; onOpenMeta(hit) }",1)
+r="Res.string." if mobile else "R.string."
+anchor='    val russianLabels = stringResource('+r+'pcore_smart_collections) == "Умные подборки"'
+assert s.count(anchor)==1
+source='''CollectionSource(provider = "tmdb", tmdbSourceType = "DISCOVER", title = title,
+            mediaType = if (SmartWordsPolicy.apply(restored).series) "tv" else "movie", sortBy = restored.sort, filters = f)''' if mobile else '''TmdbCollectionSource(sourceType = TmdbCollectionSourceType.DISCOVER, title = title,
+            mediaType = if (SmartWordsPolicy.apply(restored).series) TmdbCollectionMediaType.TV else TmdbCollectionMediaType.MOVIE,
+            sortBy = restored.sort, filters = f)'''
+resolve="TmdbCollectionSourceResolver.resolve(source, 1).items" if mobile else "viewModel.previewSmartCollection(source)"
+s=s.replace(anchor,anchor+'''
+    LaunchedEffect(draft) {
+        if (draft == null) { savedDraft = emptyList(); savedEditingId = null }
+    }
+    LaunchedEffect(Unit) {
+        val restored = SmartWordsPolicy.unpack(savedDraft) ?: return@LaunchedEffect
+        val f = SmartQueryPolicy.filters(restored) ?: return@LaunchedEffect
+        val title = restored.title.trim().ifBlank { restored.prompt.trim().take(100).ifBlank {
+            restored.genres.trim().take(100).ifBlank { if (russianLabels) "Моя подборка" else "My collection" }
+        } }
+        val source = '''+source+'''
+        saving = true
+        try {
+            val result = kotlinx.coroutines.withTimeoutOrNull(40_000) { '''+resolve+''' }
+                ?: error("CATALOG_TIMEOUT")
+            if (draft == restored) { preview = result; checkedDraft = restored }
+        } catch (cancelled: CancellationException) { throw cancelled }
+        catch (_: Exception) { if (draft == restored) previewError = true }
+        finally { saving = false }
+    }''',1)
+# When editing a saved natural-language query, do not keep the old automatically
+# inferred genres/years/rating as invisible constraints on the new query.
+s=s.replace("genres = f.withGenres.orEmpty(), exclude = f.withoutGenres.orEmpty(),",
+            "genres = if (f.smartText.isNullOrBlank()) f.withGenres.orEmpty() else \"\", exclude = if (f.smartText.isNullOrBlank()) f.withoutGenres.orEmpty() else \"\",",1)
+s=s.replace("fromYear = f.releaseDateGte.orEmpty().take(4), toYear = f.releaseDateLte.orEmpty().take(4),",
+            "fromYear = if (f.smartText.isNullOrBlank()) f.releaseDateGte.orEmpty().take(4) else \"\", toYear = if (f.smartText.isNullOrBlank()) f.releaseDateLte.orEmpty().take(4) else \"\",",1)
+s=s.replace("rating = f.voteAverageGte?.toString().orEmpty(), votes = f.voteCountGte?.toString().orEmpty(),",
+            "rating = if (f.smartText.isNullOrBlank()) f.voteAverageGte?.toString().orEmpty() else \"\", votes = f.voteCountGte?.toString().orEmpty(),",1)
+p.write_text(s,encoding="utf-8")
+# Fetch actual TMDB keyword catalog pages in parallel with the local catalogue.
+p=folder/"TmdbCollectionSourceResolver.kt" if mobile else ui/"core/tmdb/TmdbCollectionSourceResolver.kt"
+s=p.read_text(encoding="utf-8")
+a=s.index("    private suspend fun resolveSmartWords(")
+b=s.index("    private suspend fun resolveDiscover(",a)
+block=s[a:b]
+policy="SmartWordsPolicy" if mobile else "words"
+resolve="resolveDiscover(keywordSource, apiKey, language, 1).items" if mobile else "resolveDiscover(keywordSource, language, 1).items"
+block=block.replace("val candidates = kotlinx.coroutines.supervisorScope {",'''val (candidates, keywordEvidence) = kotlinx.coroutines.supervisorScope {''',1)
+anchor="            val thematic = "
+i=block.index(anchor)
+block=block[:i]+'''            val keywordHits = async {
+                if (!filters.withKeywords.isNullOrBlank()) return@async emptyList<MetaPreview>() to emptyList<String>()
+                val labels = '''+policy+'''.keywordQueries(prompt)
+                if (labels.isEmpty()) return@async emptyList<MetaPreview>() to emptyList<String>()
+                val found = labels.map { label -> async {
+                    val entries = kotlinx.coroutines.withTimeoutOrNull(1600) {
+                        try { searchKeywords(label) }
+                        catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+                        catch (_: Exception) { emptyMap() }
+                    }.orEmpty()
+                    entries.entries.firstOrNull { it.value.equals(label, ignoreCase = true) }
+                        ?.let { it.key to it.value }
+                } }.awaitAll().filterNotNull()
+                // Only use complete, exact keyword matches as evidence.
+                if (found.size != labels.size) return@async emptyList<MetaPreview>() to emptyList<String>()
+                val keywordSource = base.copy(filters = filters.copy(smartText = null,
+                    withKeywords = found.joinToString(",") { it.first.toString() }))
+                val hits = try { '''+resolve+''' }
+                    catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+                    catch (_: Exception) { emptyList() }
+                hits to found.map { it.second }
+            }
+'''+block[i:]
+block=block.replace("(remote.await() + checked).distinctBy { it.id }",'''val (themeHits, verifiedTerms) = keywordHits.await()
+            val evidence = themeHits.associate { it.id to verifiedTerms }
+            (themeHits + remote.await() + checked).distinctBy { it.id } to evidence''',1)
+block=block.replace("item.genres, item.runtime)?.let", "item.genres, item.runtime, keywordEvidence[item.id].orEmpty())?.let",1)
+s=s[:a]+block+s[b:]
+p.write_text(s,encoding="utf-8")
+p=tests/"SmartQueryPolicyTest.kt"
+s=p.read_text(encoding="utf-8")
+a=s.rindex("}")
+s=s[:a]+'''    @org.junit.Test fun naturalLanguageUnderstandsRatingAndKeepsDraft() {
+        val d = SmartDraft(prompt = "Фильмы с рейтингом не ниже 8")
+        val f = SmartQueryPolicy.filters(d)!!
+        org.junit.Assert.assertEquals(8.0, f.voteAverageGte!!, 0.001)
+        org.junit.Assert.assertEquals(d, SmartWordsPolicy.unpack(SmartWordsPolicy.pack(d)))
+        org.junit.Assert.assertNull(f.voteCountGte)
+        org.junit.Assert.assertEquals(listOf("space"), SmartWordsPolicy.keywordQueries("Фильмы про космос"))
+        org.junit.Assert.assertNotNull(SmartWordsPolicy.score("Фильмы про космос", "Без названия", "", emptyList(), null, listOf("space")))
+    }
+'''+s[a:]
+p.write_text(s,encoding="utf-8")
+print("Smart builder navigation restoration and exact metadata keyword queries")
