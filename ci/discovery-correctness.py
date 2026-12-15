@@ -2467,3 +2467,319 @@ s=s[:a]+'''    @org.junit.Test fun naturalLanguageUnderstandsRatingAndKeepsDraft
 '''+s[a:]
 p.write_text(s,encoding="utf-8")
 print("Smart builder navigation restoration and exact metadata keyword queries")
+
+
+# Pcore: selectable condition chips, metadata-first thematic queries, explicit
+# franchise parts, and one physical TV press = one playback command.
+p=folder/"SmartWordsPolicy.kt"
+s=p.read_text(encoding="utf-8")
+a=s.index("    internal fun keywordQueries(")
+b=s.index("    internal fun pack(",a)
+s=s[:a]+'''    internal fun conditions(prompt: String): List<String> = prompt.split(Regex(",(?![0-9])|;"))
+        .map { it.trim() }.filter { it.isNotBlank() }.distinctBy { normalize(it) }
+    internal fun toggleCondition(prompt: String, label: String): String {
+        val values = conditions(prompt).toMutableList()
+        val index = values.indexOfFirst { normalize(it) == normalize(label) }
+        if (index >= 0) values.removeAt(index) else values.add(label)
+        return values.joinToString(", ")
+    }
+    internal fun keywordQueries(prompt: String): List<String> {
+        val labels = listOf("space", "magic", "school", "survival", "zombie", "vampire",
+            "journey", "psychology", "family", "friendship", "love", "investigation",
+            "heist", "superhero", "time travel", "violence", "heartwarming", "dark", "suspense", "horror")
+        val positive = split(prompt).positive
+        val required = groups(positive)
+        val known = themes.indices.filter { themes[it] in required }.map { labels[it] }
+        val custom = queries(prompt).filter { word -> themes.none { group -> group.any { match(word,it) } } }
+        return (known + custom).distinct().take(6)
+    }
+    internal fun keywordAliases(label: String): List<String> = when (label) {
+        "space" -> listOf("space", "outer space", "space travel", "space exploration")
+        "magic" -> listOf("magic", "wizard", "witchcraft")
+        "school" -> listOf("school", "high school", "school life")
+        "survival" -> listOf("survival", "survival horror")
+        "journey" -> listOf("journey", "road trip", "travel")
+        "psychology" -> listOf("psychology", "psychological thriller")
+        "investigation" -> listOf("investigation", "criminal investigation", "detective")
+        "dark" -> listOf("dark", "dark atmosphere", "dark fantasy")
+        "violence" -> listOf("violence", "graphic violence")
+        "heartwarming" -> listOf("heartwarming", "feel good")
+        else -> listOf(label)
+    }
+
+'''+s[b:]
+# A title hit alone must never qualify as thematic evidence. Existing genre,
+# duration and metadata checks remain strict for requested positive conditions.
+s=s.replace('val content = tokens(name+" "+description.orEmpty()+" "+genres.joinToString(" ")+" "+evidence.joinToString(" "))',
+            'val content = tokens(description.orEmpty()+" "+genres.joinToString(" ")+" "+evidence.joinToString(" "))',1)
+p.write_text(s,encoding="utf-8")
+# Replace mutually exclusive example buttons with independent selectable tags.
+p=folder/"SmartCollectionsScreen.kt"
+s=p.read_text(encoding="utf-8")
+r="Res.string." if mobile else "R.string."
+a=s.index("        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {",s.index("private fun SmartEditor("))
+b=s.index("        val russian = ",a)
+names=["space","magic","mystery","comedy","adventure","horror","survival","school","friendship","no_animation","recent","high_rating","short"]
+s=s[:a]+'''        Text(stringResource('''+r+'''pcore_tag_presets), style = MaterialTheme.typography.titleMedium)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            listOf('''+", ".join(r+"pcore_tag_"+n for n in names)+''').forEach { label ->
+                val tag = stringResource(label)
+                SmartChoice(tag, SmartWordsPolicy.conditions(draft.prompt).any { it.equals(tag, ignoreCase = true) }) {
+                    update(draft.copy(prompt = SmartWordsPolicy.toggleCondition(draft.prompt, tag)))
+                }
+            }
+        }
+'''+s[b:]
+s=s.replace("Text(stringResource("+r+"pcore_words_hint), style = MaterialTheme.typography.bodyMedium)","Text(stringResource("+r+"pcore_tag_hint), style = MaterialTheme.typography.bodyMedium)",1)
+p.write_text(s,encoding="utf-8")
+# Query keyword catalogues independently. A failed keyword lookup must not
+# erase other successful batches. Combine exact provider keyword evidence.
+p=folder/"TmdbCollectionSourceResolver.kt" if mobile else ui/"core/tmdb/TmdbCollectionSourceResolver.kt"
+s=p.read_text(encoding="utf-8")
+a=s.index("    private suspend fun resolveSmartWords(")
+b=s.index("    private suspend fun resolveDiscover(",a)
+block=s[a:b]
+policy="SmartWordsPolicy" if mobile else "words"
+resolve="resolveDiscover(keywordSource, apiKey, language, pageNumber).items" if mobile else "resolveDiscover(keywordSource, language, pageNumber).items"
+remote="resolveDiscover(base, apiKey, language, pageNumber).items" if mobile else "resolveDiscover(base, language, pageNumber).items"
+a1=block.index("            val remote = async {")
+b1=block.index("            val extra = async",a1)
+block=block[:a1]+'''            val remote = async {
+                (1..3).map { pageNumber -> async {
+                    try { '''+remote+''' }
+                    catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+                    catch (_: Exception) { emptyList() }
+                } }.awaitAll().flatten().distinctBy { it.id }
+            }
+            val keywordHits = async {
+                val labels = '''+policy+'''.keywordQueries(prompt)
+                val limiter = kotlinx.coroutines.sync.Semaphore(3)
+                val found = labels.map { label -> async { limiter.withPermit {
+                    val aliases = '''+policy+'''.keywordAliases(label)
+                    val entries = kotlinx.coroutines.withTimeoutOrNull(2200) {
+                        try { searchKeywords(label) }
+                        catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+                        catch (_: Exception) { emptyMap() }
+                    }.orEmpty()
+                    val ids = entries.filterValues { value -> aliases.any { it.equals(value, ignoreCase = true) } }.keys.take(4)
+                    label to ids
+                } } }.awaitAll().filter { it.second.isNotEmpty() }
+                if (found.isEmpty()) return@async emptyList<Pair<MetaPreview,List<String>>>()
+                val batches = found.map { (label, ids) -> listOf(label) to ids.joinToString("|") }.toMutableList()
+                if (found.size > 1) {
+                    // AND one verified id per condition as an additional targeted query.
+                    batches.add(0, found.map { it.first } to found.joinToString(",") { it.second.first().toString() })
+                }
+                batches.take(7).map { (evidence, expression) -> async { limiter.withPermit {
+                    val keywordSource = base.copy(filters = filters.copy(smartText = null,
+                        withKeywords = listOfNotNull(filters.withKeywords?.takeIf { it.isNotBlank() }, expression).joinToString(",")))
+                    val pageNumber = 1
+                    val hits = try { '''+resolve+''' }
+                        catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+                        catch (_: Exception) { emptyList() }
+                    hits.map { it to evidence }
+                } } }.awaitAll().flatten()
+            }
+'''+block[b1:]
+block=block.replace("val local = (thematic.awaitAll().flatten() + extra.await()).distinctBy { it.id }","val local = extra.await().distinctBy { it.id }",1)
+block=block.replace("val (themeHits, verifiedTerms) = keywordHits.await()\n            val evidence = themeHits.associate { it.id to verifiedTerms }\n            (themeHits + remote.await() + checked).distinctBy { it.id } to evidence",
+'''val themeHits = keywordHits.await()
+            val evidence = themeHits.groupBy { it.first.id }.mapValues { (_, hits) -> hits.flatMap { it.second }.distinct() }
+            (themeHits.map { it.first } + remote.await() + checked).distinctBy { it.id } to evidence''',1)
+# Supplement a bounded set of otherwise unresolved candidates with actual
+# provider tags. No name-only acceptance and no unbounded metadata fan-out.
+needle="        val ranked = enriched.mapNotNull"
+i=block.index(needle)
+typefield="item.type" if mobile else "item.apiType"
+block=block[:i]+'''        val verifiedTags = kotlinx.coroutines.supervisorScope {
+            val limiter = kotlinx.coroutines.sync.Semaphore(4)
+            enriched.asSequence().filter { item ->
+                '''+policy+'''.score(prompt, item.name, item.description, item.genres, item.runtime, keywordEvidence[item.id].orEmpty()) == null
+            }.take(16).toList().map { item -> async { limiter.withPermit {
+                val tags = kotlinx.coroutines.withTimeoutOrNull(1600) {
+                    metadataTags('''+typefield+''', item.id, item.imdbId)
+                }.orEmpty()
+                item.id to tags
+            } } }.awaitAll().toMap()
+        }
+'''+block[i:]
+block=block.replace("item.runtime, keywordEvidence[item.id].orEmpty())?.let","item.runtime, keywordEvidence[item.id].orEmpty() + verifiedTags[item.id].orEmpty())?.let",1)
+s=s[:a]+block+s[b:]
+p.write_text(s,encoding="utf-8")
+# Fetch belongs_to_collection independently from recommendations. These are
+# explicit movie relationships, not a genre guess.
+if mobile:
+    fun='''    @kotlinx.serialization.Serializable
+    private data class PcoreMovieCollection(
+        @kotlinx.serialization.SerialName("belongs_to_collection") val collection: PcoreId? = null
+    )
+    internal suspend fun catalogFranchise(type: String, id: String, imdb: String?): List<MetaPreview> =
+        withContext(Dispatchers.Default) {
+            if (SmartFallbackPolicy.kind(type) != "movie") return@withContext emptyList()
+            val key = TmdbSettingsRepository.effectiveApiKey()
+            if (key.isBlank()) return@withContext emptyList()
+            kotlinx.coroutines.withTimeoutOrNull(4500) {
+                val numeric = id.takeIf { it.startsWith("tmdb:") }?.substringAfter(':')?.toIntOrNull()
+                    ?: (imdb ?: id).takeIf { it.startsWith("tt") }?.let {
+                        fetch<PcoreFind>("find/" + it, key, mapOf("external_source" to "imdb_id"))?.movies?.firstOrNull()?.id
+                    } ?: return@withTimeoutOrNull emptyList()
+                val collection = fetch<PcoreMovieCollection>("movie/" + numeric, key)?.collection?.id
+                    ?: return@withTimeoutOrNull emptyList()
+                val language = normalizeTmdbLanguage(TmdbSettingsRepository.snapshot().language)
+                resolveCollection(CollectionSource(provider = "tmdb", tmdbSourceType = "COLLECTION", tmdbId = collection,
+                    mediaType = "movie", sortBy = "original"), key, language).items
+                    .filterNot { it.id == "tmdb:" + numeric }.sortedBy { it.releaseInfo.orEmpty() }
+            }.orEmpty()
+        }
+
+'''
+else:
+    fun='''    internal suspend fun catalogFranchise(type: String, id: String, imdb: String?): List<MetaPreview> =
+        withContext(Dispatchers.IO) {
+            if (com.nuvio.tv.ui.screens.collection.SmartFallbackPolicy.kind(type) != "movie") return@withContext emptyList()
+            val key = BuildConfig.TMDB_API_KEY
+            if (key.isBlank()) return@withContext emptyList()
+            kotlinx.coroutines.withTimeoutOrNull(4500) {
+                try {
+                    val numeric = id.takeIf { it.startsWith("tmdb:") }?.substringAfter(':')?.toIntOrNull()
+                        ?: (imdb ?: id).takeIf { it.startsWith("tt") }?.let {
+                            tmdbApi.findByExternalId(it, key).body()?.movieResults?.firstOrNull()?.id
+                        } ?: return@withTimeoutOrNull emptyList()
+                    val language = tmdbSettingsDataStore.settings.first().language
+                    val collection = tmdbApi.getMovieDetails(numeric, key, language).body()?.belongsToCollection?.id
+                        ?: return@withTimeoutOrNull emptyList()
+                    resolveCollection(TmdbCollectionSource(sourceType = TmdbCollectionSourceType.COLLECTION, title = "",
+                        tmdbId = collection, mediaType = TmdbCollectionMediaType.MOVIE, sortBy = "original"), language).items
+                        .filterNot { it.id == "tmdb:" + numeric }.sortedBy { it.releaseInfo.orEmpty() }
+                } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+                catch (_: Exception) { emptyList() }
+            }.orEmpty()
+        }
+
+'''
+edit(p,"    internal suspend fun catalogSimilar(",fun+"    internal suspend fun catalogSimilar(")
+p=folder/"DiscoveryPolicy.kt"
+s=p.read_text(encoding="utf-8")
+s=s.replace("item.aliases.isNotEmpty() && item.aliases.none(current::contains) &&\n                SmartFallbackPolicy.names(item.genres).any(target::contains)",
+'''item.aliases.isNotEmpty() && item.aliases.none(current::contains) &&
+                (index < explicit.size || SmartFallbackPolicy.names(item.genres).any(target::contains))''',1)
+s=s.replace("val limit = (explicit.size + (related.size / 3).coerceIn(1,8)).coerceAtMost(12)",
+            "val limit = (explicit.size + (related.size / 3).coerceIn(1,8)).coerceAtMost(32)",1)
+p.write_text(s,encoding="utf-8")
+p=ui/("features/details/MetaDetailsScreen.kt" if mobile else "ui/screens/detail/MetaDetailsScreen.kt")
+s=p.read_text(encoding="utf-8")
+if mobile:
+    a=s.index("val titleHits = remember(meta.collectionItems, providerSimilar)")
+    b=s.index("}",s.index("distinctBy { it.id }",a)+len("distinctBy { it.id }"))+1
+    s=s[:a]+'''val franchise by androidx.compose.runtime.produceState(emptyList<MetaPreview>(), meta.id, meta.type, meta.imdbId) {
+        value = try { com.nuvio.app.features.collection.TmdbCollectionSourceResolver.catalogFranchise(meta.type, meta.id, meta.imdbId) }
+        catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+        catch (_: Exception) { emptyList() }
+    }
+    val titleHits = remember(meta.collectionItems, franchise) {
+        (meta.collectionItems + franchise).distinctBy { it.id }
+    }'''+s[b:]
+    s=s.replace("home.sections, titleHits, details, targetTags\n","home.sections, titleHits, providerSimilar, details, targetTags\n",1)
+    s=s.replace("val explicit = titleHits.filter(::compatible)","val explicit = titleHits.filter { DiscoveryPolicy.mediaKind(it.type) == DiscoveryPolicy.mediaKind(meta.type) }",1)
+    s=s.replace("val provider = (meta.moreLikeThis + reserve).filter(::compatible)","val provider = (providerSimilar + meta.moreLikeThis + reserve).filter(::compatible)",1)
+else:
+    s=s.replace("                    catalogSimilar = viewModel::catalogSimilar,","                    catalogSimilar = viewModel::catalogSimilar,\n                    catalogFranchise = viewModel::catalogFranchise,",1)
+    s=s.replace('    catalogSimilar: suspend (String, String, String?, List<String>) -> List<MetaPreview> = { _, _, _, _ -> emptyList() },',
+'''    catalogSimilar: suspend (String, String, String?, List<String>) -> List<MetaPreview> = { _, _, _, _ -> emptyList() },
+    catalogFranchise: suspend (String, String, String?) -> List<MetaPreview> = { _, _, _ -> emptyList() },''',1)
+    s=s.replace("val titleHits = remember(collection, providerSimilar) { (collection + providerSimilar).distinctBy { it.id } }",
+'''val franchise by androidx.compose.runtime.produceState(emptyList<MetaPreview>(), meta.id, meta.apiType, meta.imdbId) {
+        value = catalogFranchise(meta.apiType, meta.id, meta.imdbId)
+    }
+    val titleHits = remember(collection, franchise) { (collection + franchise).distinctBy { it.id } }''',1)
+    s=s.replace("meta, titleHits, moreLikeThis, relatedWatchedStatus, recommendationTasteGenres, profiles, targetTags\n",
+                "meta, titleHits, providerSimilar, moreLikeThis, relatedWatchedStatus, recommendationTasteGenres, profiles, targetTags\n",1)
+    s=s.replace("val explicit = titleHits.filter(::compatible)","val explicit = titleHits.filter { DiscoveryPolicy.mediaKind(it.apiType) == DiscoveryPolicy.mediaKind(meta.apiType) }",1)
+    s=s.replace("val provider = moreLikeThis.filter(::compatible)","val provider = (providerSimilar + moreLikeThis).filter(::compatible)",1)
+p.write_text(s,encoding="utf-8")
+if not mobile:
+    p=ui/"ui/screens/detail/MetaDetailsViewModel.kt"
+    edit(p,"    internal suspend fun catalogSimilar(",'''    internal suspend fun catalogFranchise(type: String, id: String, imdb: String?): List<MetaPreview> =
+        smartDiscoveryResolver.get().catalogFranchise(type, id, imdb)
+
+    internal suspend fun catalogSimilar(''')
+    # A DPAD down can change focus to the newly visible play button. Consume
+    # the matching up in the parent preview handler, and ignore repeats.
+    p=ui/"ui/screens/player/PlayerScreen.kt"
+    edit(p,"    val playPauseFocusRequester = remember { FocusRequester() }",
+'''    val playPauseFocusRequester = remember { FocusRequester() }
+    val directPlaybackPress = remember { intArrayOf(-1) }''')
+    edit(p,"            .onPreviewKeyEvent { keyEvent ->\n                // Consume the confirm KEY_UP",
+'''            .onPreviewKeyEvent { keyEvent ->
+                val playbackKey = keyEvent.nativeKeyEvent
+                if (directPlaybackPress[0] == playbackKey.keyCode) {
+                    if (playbackKey.action == KeyEvent.ACTION_UP) {
+                        directPlaybackPress[0] = -1
+                        return@onPreviewKeyEvent true
+                    }
+                    if (playbackKey.action == KeyEvent.ACTION_DOWN && playbackKey.repeatCount > 0)
+                        return@onPreviewKeyEvent true
+                }
+                // Consume the confirm KEY_UP''')
+    edit(p,"                                // Resume directly from pause overlay in one click.",
+'''                                if (keyEvent.nativeKeyEvent.repeatCount > 0) return@onKeyEvent true
+                                directPlaybackPress[0] = keyEvent.nativeKeyEvent.keyCode
+                                // Resume directly from pause overlay in one click.''')
+    edit(p,'''                            if (!uiState.showControls) {
+                                viewModel.onEvent(PlayerEvent.OnPlayPause)
+                                true''','''                            if (!uiState.showControls) {
+                                if (keyEvent.nativeKeyEvent.repeatCount > 0) return@onKeyEvent true
+                                directPlaybackPress[0] = keyEvent.nativeKeyEvent.keyCode
+                                viewModel.onEvent(PlayerEvent.OnPlayPause)
+                                true''')
+    for key,cmd in [("KEYCODE_MEDIA_PLAY_PAUSE","PlayerEvent.OnPlayPause"),("KEYCODE_MEDIA_PLAY","PlayerEvent.OnSetPlaybackPaused(paused = false)"),("KEYCODE_MEDIA_PAUSE","PlayerEvent.OnSetPlaybackPaused(paused = true)")]:
+        edit(p,"                        KeyEvent."+key+" -> {\n                            viewModel.onEvent("+cmd+")",
+             "                        KeyEvent."+key+" -> {\n                            if (keyEvent.nativeKeyEvent.repeatCount > 0) return@onKeyEvent true\n                            directPlaybackPress[0] = keyEvent.nativeKeyEvent.keyCode\n                            viewModel.onEvent("+cmd+")")
+    p=ui/"ui/screens/player/PlayerRuntimeControllerPlaybackEvents.kt"
+    edit(p,"                else -> player?.isPlaying == true || bufferingWithPlayIntent",
+           "                else -> player?.playWhenReady == true")
+labels={
+"pcore_tag_presets":("Ready-made conditions","Готовые условия"),
+"pcore_tag_hint":("Select several tags or add your own, separated by commas.","Выбирай несколько условий или добавляй свои через запятую."),
+"pcore_tag_space":("Space","Космос"),
+"pcore_tag_magic":("Magic","Магия"),
+"pcore_tag_mystery":("Mystery","Детективы"),
+"pcore_tag_comedy":("Comedy","Комедии"),
+"pcore_tag_adventure":("Adventure","Приключения"),
+"pcore_tag_horror":("Horror","Ужасы"),
+"pcore_tag_survival":("Survival","Выживание"),
+"pcore_tag_school":("School","Школа"),
+"pcore_tag_friendship":("Friendship","Дружба"),
+"pcore_tag_no_animation":("Without animation","Без мультфильмов"),
+"pcore_tag_recent":("After 2020","После 2020"),
+"pcore_tag_high_rating":("Rating 7+","Рейтинг 7+"),
+"pcore_tag_short":("Under 100 minutes","До 100 минут")
+}
+for ix,lang in enumerate(["values","values-ru"]):
+    p=res/lang/"strings.xml"
+    edit(p,"</resources>","\n"+"".join(f'    <string name="{k}">{v[ix]}</string>\n' for k,v in labels.items())+"</resources>")
+    ET.parse(p)
+p=tests/"SmartQueryPolicyTest.kt"
+s=p.read_text(encoding="utf-8")
+a=s.rindex("}")
+s=s[:a]+'''    @org.junit.Test fun tagSelectionAndMetadataNotTitle() {
+        val words = SmartWordsPolicy
+        val prompt = words.toggleCondition("Космос", "Магия")
+        org.junit.Assert.assertEquals(listOf("Космос","Магия"), words.conditions(prompt))
+        org.junit.Assert.assertEquals("Магия", words.toggleCondition(prompt,"Космос"))
+        org.junit.Assert.assertNull(words.score("Космос", "Космос", "Семейная история", emptyList(), null))
+        org.junit.Assert.assertNotNull(words.score("Космос", "Другой заголовок", "Космическая экспедиция", emptyList(), null))
+    }
+'''+s[a:]
+p.write_text(s,encoding="utf-8")
+p=tests/"DiscoveryPolicyTest.kt"
+s=p.read_text(encoding="utf-8")
+a=s.rindex("}")
+s=s[:a]+'''    @org.junit.Test fun confirmedFranchiseDoesNotRequireGenreMetadata() {
+        val p = DiscoveryPolicy
+        val part = DiscoveryPolicy.Candidate(setOf("movie:part"), emptyList())
+        org.junit.Assert.assertEquals(listOf(0), p.closest(setOf("movie:current"), listOf("Action"), DiscoveryPolicy.Profile(), listOf(part), emptyList()))
+    }
+'''+s[a:]
+p.write_text(s,encoding="utf-8")
+print("Preset tag selection, metadata-first search, verified franchise parts, TV key press guard")
