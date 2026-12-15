@@ -3370,7 +3370,7 @@ cache='''    private val franchisePreload = '''+prefix+'''DiscoveryPreloadCache<
             try {
                 kotlinx.coroutines.supervisorScope {
                     val first = async { runCatching { catalogFranchise(type,id,imdb) } }
-                    val second = async { if (genres.isNotEmpty()) runCatching { catalogSimilar(type,id,imdb,genres) } }
+                    val second = async { if (genres.isNotEmpty()) { runCatching { catalogSimilar(type,id,imdb,genres) } }; Unit }
                     first.await(); second.await()
                 }
             } finally { warmGate.release() }
@@ -3404,8 +3404,16 @@ if mobile:
         }
     }''')
     p=ui/"DetailsDestinations.kt"
-    edit(p,"    if (isShowingDetailFor(preview)) return",'''    if (isShowingDetailFor(preview)) return
-    com.nuvio.app.features.collection.TmdbCollectionSourceResolver.prefetchRelated(preview.type,preview.id,preview.imdbId,preview.genres)''')
+    body=p.read_text(encoding="utf-8")
+    # The archived mobile version predates the newer detail-route guard.
+    # Start at the common rememberOpenMeta callback when available.
+    old="scope.launch { navController.openMeta(preview) }"
+    new="com.nuvio.app.features.collection.TmdbCollectionSourceResolver.prefetchRelated(preview.type,preview.id,preview.imdbId,preview.genres)\n        "+old
+    if old in body: body=body.replace(old,new,1)
+    elif "    if (isShowingDetailFor(preview)) return" in body:
+        body=body.replace("    if (isShowingDetailFor(preview)) return","    if (isShowingDetailFor(preview)) return\n    com.nuvio.app.features.collection.TmdbCollectionSourceResolver.prefetchRelated(preview.type,preview.id,preview.imdbId,preview.genres)",1)
+    else: print("Mobile navigation variant: use existing shelf prefetch")
+    p.write_text(body,encoding="utf-8")
 else:
     # Hilt singleton shares the cache with the details ViewModel.
     (ui/"core/tmdb/DiscoveryPrefetchEntryPoint.kt").write_text('''package com.nuvio.tv.core.tmdb
