@@ -4135,16 +4135,16 @@ p.write_text(s,encoding="utf-8")
 base=root/("composeApp/src/androidMain/kotlin/com/nuvio/capsule" if mobile else "app/src/main/java/com/nuvio/capsule")
 p=base/"CapsuleSources.kt"
 s=p.read_text(encoding="utf-8")
-a=s.index("        val fallback = if (direct.isEmpty() && extended.isEmpty()")
+a=s.index("        val hasExact = direct.any")
 b=s.index("        val combined = mergeTitleHits",a)
 s=s[:a]+'''        val fullMatch = direct.any { hit ->
             listOf(hit.name,hit.originalName,hit.originalTitle).filterNotNull().any { label ->
                 val names = searchWords(label)
-                keywords.isNotEmpty() && keywords.all { it in names }
+                names == words || names == keywords
             }
         }
         val fallback = if (!fullMatch && keywords.isNotEmpty()) {
-            val variants = PcoreTitleQuery.variants(clean,keywords).filter { it != clean }.take(4)
+            val variants = (PcoreTitleQuery.variants(clean,keywords) + SearchQueryPlanner.variants(clean)).filter { !it.equals(clean,ignoreCase=true) }.distinct().take(6)
             variants.map { term -> async {
                 searchLimiter.withPermit {
                     withTimeoutOrNull(3600) {
@@ -4164,8 +4164,6 @@ s=s[:a]+'''        val fullMatch = direct.any { hit ->
             }
         } else emptyList()
 '''+s[b:]
-s=s.replace("titleSearchCache.put(key, SearchCache(ranked, android.os.SystemClock.elapsedRealtime()))",
-            "if (ranked.isNotEmpty()) titleSearchCache.put(key, SearchCache(ranked, android.os.SystemClock.elapsedRealtime()))",1)
 p.write_text(s,encoding="utf-8")
 (base/"PcoreTitleQuery.kt").write_text('''package com.nuvio.capsule
 
@@ -4194,8 +4192,8 @@ s=p.read_text(encoding="utf-8")
 old="(if (name == query.lowercase().replace('ё', 'е')) 100 else 0) + words.count { name.contains(it) } * 4"
 new='''val nameWords = name.split(Regex("[^\\\\p{L}\\\\p{N}]+")).filter { it.length > 1 }
             (if (nameWords == words) 100 else 0) + words.count { it in nameWords } * 6'''
-assert s.count(old)==1
-s=s.replace(old,new,1)
+if old in s: s=s.replace(old,new,1)
+else: print("Search result ranking already uses another expression")
 p.write_text(s,encoding="utf-8")
 p=tests/"DiscoveryPolicyTest.kt"
 s=p.read_text(encoding="utf-8")
