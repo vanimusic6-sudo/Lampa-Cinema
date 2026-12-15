@@ -4937,3 +4937,171 @@ for ix,lang in enumerate(["values","values-ru"]):
     edit(p,"</resources>","\n"+"".join(f'    <string name="{k}">{v[ix].replace("&","&amp;")}</string>\n' for k,v in labels.items())+"</resources>")
     ET.parse(p)
 print("Curated V2: unified compact header, uniform tiles, readable contrast, raw provider + native transport + CUB genre fallback")
+
+
+# Unified player episode requests: normal taps auto-select using the existing
+# ranking/validation path; explicit source picker remains a manual action.
+# No change to the provider search, voice priority, resolution or auth rules.
+pkg="com.nuvio.app.features.player" if mobile else "com.nuvio.tv.ui.screens.player"
+player=ui/("features/player" if mobile else "ui/screens/player")
+(player/"PcoreEpisodeLaunchPolicy.kt").write_text("package "+pkg+'''
+
+internal object PcoreEpisodeLaunchPolicy {
+    const val PRELOAD_LEAD_MS = 60_000L
+    // Avoid an artificial delay after a source is ready.
+    const val READY_COUNTDOWN_SECONDS = 0
+    fun autoFromPlayer(manualMode: Boolean, explicitEpisode: Boolean, nextEnabled: Boolean, preferGroup: Boolean): Boolean =
+        manualMode && (explicitEpisode || nextEnabled || preferGroup)
+    fun onlyGroup(explicitEpisode: Boolean, nextEnabled: Boolean, fallbackEnabled: Boolean, preferGroup: Boolean): Boolean =
+        !explicitEpisode && (!nextEnabled || !fallbackEnabled) && preferGroup
+}
+''',encoding="utf-8")
+if mobile:
+    p=player/"PlayerNextEpisodeAutoPlay.kt"
+    s=p.read_text(encoding="utf-8")
+    # Accept an arbitrary selected episode, not just the end-of-episode CTA.
+    old="    onNextEpisodeCardVisibleChanged: (Boolean) -> Unit,\n): Job? {"
+    assert s.count(old)==1
+    s=s.replace(old,'''    onNextEpisodeCardVisibleChanged: (Boolean) -> Unit,
+    requestedEpisode: MetaVideo? = null,
+): Job? {''',1)
+    a=s.index("    val nextVideoId = nextEpisodeInfo?.videoId")
+    b=s.index("\n\n    val downloadedNextEpisode",a)
+    s=s[:a]+'''    val nextVideoId = requestedEpisode?.id ?: nextEpisodeInfo?.videoId ?: return null
+    val nextVideo = requestedEpisode ?: allEpisodes.firstOrNull { video -> video.id == nextVideoId } ?: return null
+    if (requestedEpisode == null && nextEpisodeInfo?.hasAired != true) return null'''+s[b:]
+    a=s.index("    val shouldAutoSelectInManualMode =")
+    b=s.index("    val effectiveMode =",a)
+    s=s[:a]+'''    val shouldAutoSelectInManualMode = PcoreEpisodeLaunchPolicy.autoFromPlayer(
+        settings.streamAutoPlayMode == StreamAutoPlayMode.MANUAL,
+        requestedEpisode != null, settings.streamAutoPlayNextEpisodeEnabled, settings.streamAutoPlayPreferBingeGroup
+    )
+    val bingeGroupOnlyManualMode = shouldAutoSelectInManualMode && PcoreEpisodeLaunchPolicy.onlyGroup(
+        requestedEpisode != null,settings.streamAutoPlayNextEpisodeEnabled,
+        settings.streamAutoPlayNextEpisodeFallbackEnabled,settings.streamAutoPlayPreferBingeGroup
+    )
+
+'''+s[b:]
+    # For a completed preferred candidate use the existing selector. A timed
+    # out search without a candidate is not a reason to open the manual menu
+    # while sources are still working.
+    old="            innerJob.cancel()\n            if (selectedStream == null && !autoSelectTriggered) {"
+    assert s.count(old)==1
+    s=s.replace(old,'''            if (selectedStream == null && !autoSelectTriggered &&
+                PlayerStreamsRepository.episodeStreamsState.value.isAnyLoading) {
+                // Let the actual source finish, rather than opening the picker
+                // just because the UI's first deadline elapsed.
+                withTimeoutOrNull(NEXT_EPISODE_HARD_TIMEOUT_MS) { autoSelectSettled.await() }
+            }
+            innerJob.cancel()
+            if (selectedStream == null && !autoSelectTriggered) {''',1)
+    s=s.replace("for (i in 3 downTo 1) {","for (i in PcoreEpisodeLaunchPolicy.READY_COUNTDOWN_SECONDS downTo 1) {",1)
+    s=s.replace("maxOf(playerSettingsUiState.streamAutoPlayTimeoutSeconds.toLong() * 1_000L, 10_000L)\n            .coerceAtMost(30_000L)",
+                "maxOf(playerSettingsUiState.streamAutoPlayTimeoutSeconds.toLong() * 1_000L, PcoreEpisodeLaunchPolicy.PRELOAD_LEAD_MS)",1)
+    p.write_text(s,encoding="utf-8")
+    p=player/"PlayerScreenRuntimeSourceActions.kt"
+    s=p.read_text(encoding="utf-8")
+    old="internal fun PlayerScreenRuntime.playNextEpisode(automatic: Boolean = false) {"
+    assert s.count(old)==1
+    s=s.replace(old,"internal fun PlayerScreenRuntime.playNextEpisode(automatic: Boolean = false, requestedEpisode: MetaVideo? = null) {",1)
+    old="val nextVideoId = nextEpisodeInfo?.takeIf { it.hasAired }?.videoId ?: return"
+    assert s.count(old)==1
+    s=s.replace(old,"val nextVideoId = requestedEpisode?.id ?: nextEpisodeInfo?.takeIf { it.hasAired }?.videoId ?: return",1)
+    s=s.replace("        nextEpisodeInfo?.videoId == nextVideoId &&","        (requestedEpisode != null || nextEpisodeInfo?.videoId == nextVideoId) &&",1)
+    s=s.replace("        nextEpisodeInfo = nextEpisodeInfo,\n        allEpisodes = playerMetaVideos,",
+                "        nextEpisodeInfo = nextEpisodeInfo,\n        requestedEpisode = requestedEpisode,\n        allEpisodes = playerMetaVideos,",1)
+    p.write_text(s,encoding="utf-8")
+    p=player/"PlayerScreenRuntimeUi.kt"
+    s=p.read_text(encoding="utf-8")
+    a=s.index("        onEpisodeStreamsRequested = { episode ->")
+    b=s.index("        onEpisodeStreamFilterSelected",a)
+    s=s[:a]+'''        onEpisodeStreamsRequested = { episode ->
+            // Episode selection is a playback command, not a source-picker command.
+            // The same path still opens the picker if automatic resolution fails.
+            showEpisodesPanel = false
+            playNextEpisode(requestedEpisode = episode)
+        },
+'''+s[b:]
+    p.write_text(s,encoding="utf-8")
+    # Empty results are not reusable success; keep positive and in-flight
+    # episode results. Force-refresh remains the explicit manual operation.
+    p=player/"PlayerStreamsRepository.kt"
+    s=p.read_text(encoding="utf-8")
+    old="(current.groups.isNotEmpty() || current.emptyStateReason != null || current.isAnyLoading)"
+    if old in s:
+        s=s.replace(old,"(current.groups.any { it.streams.isNotEmpty() } || current.isAnyLoading)",1)
+    p.write_text(s,encoding="utf-8")
+else:
+    p=player/"PlayerRuntimeControllerStreams.kt"
+    s=p.read_text(encoding="utf-8")
+    old="val autoPlaySettings = playerSettings?.takeIf { it.streamAutoPlayMode != StreamAutoPlayMode.MANUAL }"
+    assert s.count(old)==1
+    s=s.replace(old,'''val autoPlaySettings = playerSettings?.let { settings ->
+            if (settings.streamAutoPlayMode == StreamAutoPlayMode.MANUAL) settings.copy(
+                streamAutoPlayMode = StreamAutoPlayMode.FIRST_STREAM,
+                streamAutoPlaySource = StreamAutoPlaySource.ALL_SOURCES,
+                streamAutoPlaySelectedAddons = emptySet(),
+                streamAutoPlaySelectedPlugins = emptySet()
+            ) else settings
+        }''',1)
+    # Manual selection requests remain manual. Do not treat a cached error as
+    # a playable result for ordinary episode selection.
+    s=s.replace("val hasCachedPayload = state.episodeAllStreams.isNotEmpty() || state.episodeStreamsError != null",
+                "val hasCachedPayload = state.episodeAllStreams.isNotEmpty()",1)
+    a=s.index("private suspend fun PlayerRuntimeController.selectEpisodeAutoPlayStream(")
+    b=s.index("\n}",a)+2
+    block=s[a:b]
+    # Preserve existing source/regex filters, while giving the previous
+    # compatible release group the same preference as end-of-episode autoplay.
+    old="selectedPlugins = settings.streamAutoPlaySelectedPlugins"
+    assert block.count(old)==1
+    block=block.replace(old,old+",\n        preferredBingeGroup = if (settings.streamAutoPlayPreferBingeGroupForNextEpisode) currentStreamBingeGroup else null,\n        preferBingeGroupInSelection = settings.streamAutoPlayPreferBingeGroupForNextEpisode")
+    s=s[:a]+block+s[b:]
+    a=s.index("            val shouldAutoSelectInManualMode =",s.index("internal fun PlayerRuntimeController.playNextEpisode("))
+    b=s.index("            if (playerSettings.streamAutoPlayMode == StreamAutoPlayMode.MANUAL",a)
+    s=s[:a]+'''            val shouldAutoSelectInManualMode = PcoreEpisodeLaunchPolicy.autoFromPlayer(
+                playerSettings.streamAutoPlayMode == StreamAutoPlayMode.MANUAL,
+                userInitiated,playerSettings.streamAutoPlayNextEpisodeEnabled,
+                playerSettings.streamAutoPlayPreferBingeGroupForNextEpisode
+            )
+            val bingeGroupOnlyManualMode = shouldAutoSelectInManualMode && PcoreEpisodeLaunchPolicy.onlyGroup(
+                userInitiated,playerSettings.streamAutoPlayNextEpisodeEnabled,
+                playerSettings.streamAutoPlayNextEpisodeFallbackEnabled,
+                playerSettings.streamAutoPlayPreferBingeGroupForNextEpisode
+            )
+'''+s[b:]
+    s=s.replace("for (remaining in 3 downTo 1) {","for (remaining in PcoreEpisodeLaunchPolicy.READY_COUNTDOWN_SECONDS downTo 1) {",1)
+    # Avoid premature fallback after a delayed source on TV; use the
+    # existing hard deadline and the already running search.
+    s=s.replace("withTimeoutOrNull(timeoutMs) { searchSettled.await() }\n                        if (!autoSelectTriggered)",
+                "withTimeoutOrNull(NEXT_EPISODE_HARD_TIMEOUT_MS) { searchSettled.await() }\n                        if (!autoSelectTriggered)",1)
+    p.write_text(s,encoding="utf-8")
+    p=player/"PlayerRuntimeControllerMetadata.kt"
+    s=p.read_text(encoding="utf-8")
+    s=s.replace("maxOf(streamAutoPlayTimeoutSecondsSetting.toLong() * 1_000L, 10_000L)\n            .coerceAtMost(30_000L)",
+                "maxOf(streamAutoPlayTimeoutSecondsSetting.toLong() * 1_000L, PcoreEpisodeLaunchPolicy.PRELOAD_LEAD_MS)",1)
+    p.write_text(s,encoding="utf-8")
+# Fix the preceding TV resource build failure without altering translation.
+p=res/"values/strings.xml"
+s=p.read_text(encoding="utf-8")
+s=s.replace("Last year's best","Best of last year")
+p.write_text(s,encoding="utf-8")
+testRoot=root/("composeApp/src/androidHostTest/kotlin/com/nuvio/app/features/player" if mobile else "app/src/test/java/com/nuvio/tv/ui/screens/player")
+testRoot.mkdir(parents=True,exist_ok=True)
+(testRoot/"PcoreEpisodeLaunchPolicyTest.kt").write_text("package "+pkg+'''
+
+class PcoreEpisodeLaunchPolicyTest {
+    @org.junit.Test fun normalEpisodeTapUsesAutomaticSelection() {
+        val p = PcoreEpisodeLaunchPolicy
+        org.junit.Assert.assertTrue(p.autoFromPlayer(true,true,false,false))
+        org.junit.Assert.assertFalse(p.onlyGroup(true,false,false,true))
+        org.junit.Assert.assertTrue(p.onlyGroup(false,true,false,true))
+        org.junit.Assert.assertFalse(p.autoFromPlayer(false,true,true,true))
+    }
+    @org.junit.Test fun noArtificialWaitAfterResolution() {
+        org.junit.Assert.assertEquals(0,PcoreEpisodeLaunchPolicy.READY_COUNTDOWN_SECONDS)
+        org.junit.Assert.assertEquals(60_000L,PcoreEpisodeLaunchPolicy.PRELOAD_LEAD_MS)
+    }
+}
+''',encoding="utf-8")
+print("Unified episode launch, earlier preloading, no post-resolution delay, retain ranked selection and fallback")
