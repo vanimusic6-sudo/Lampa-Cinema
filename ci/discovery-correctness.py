@@ -5473,3 +5473,215 @@ s=s[:a]+'''    @org.junit.Test fun exactNewDaughtersIdentityDoesNotReplaceOrigin
 '''+s[a:]
 p.write_text(s,encoding="utf-8")
 print("Native episode blur, collection system back, regional poster repair, exact sequel identity")
+
+
+# Collection polish: native chrome, local editorial artwork and measured title mask.
+p=folder/"SmartCollectionsScreen.kt"
+s=p.read_text(encoding="utf-8")
+def collection_replace(old,new):
+    global s
+    assert s.count(old)==1, "Collection polish anchor: "+old[:100]
+    s=s.replace(old,new,1)
+if "import androidx.compose.ui.layout.onSizeChanged" not in s:
+    collection_replace("import androidx.compose.ui.unit.dp\n","import androidx.compose.ui.unit.dp\nimport androidx.compose.ui.layout.onSizeChanged\n")
+a=s.index("    Column(Modifier.fillMaxSize().background(Color(0xFF101116))",s.index("    val backdropKey ="))
+b=s.index("        LazyColumn(state=listState",a)
+if mobile:
+    chrome='''    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)
+        .statusBarsPadding().navigationBarsPadding()) {
+        NuvioScreenHeader(title=pageTitle,onBack=goBack)
+'''
+else:
+    chrome='''    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)
+        .padding(horizontal=26.dp,vertical=12.dp)) {
+        Row(Modifier.fillMaxWidth().padding(horizontal=8.dp,vertical=8.dp),
+            verticalAlignment=Alignment.CenterVertically,
+            horizontalArrangement=Arrangement.spacedBy(16.dp)) {
+            Button(onClick=goBack) { Text(stringResource(R.string.pcore_curated_back)) }
+            Text(pageTitle,style=MaterialTheme.typography.headlineMedium,maxLines=1,
+                overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+        }
+'''
+s=s[:a]+chrome+s[b:]
+# Native card press/focus behavior; no independent scaling or list-wide animation.
+a=s.index("private fun DirectionTile(")
+b=s.index("\n@Composable\nprivate fun shortCollectionLabel",a)
+s=s[:a]+'''private fun DirectionTile(title: String, subtitle: String, key: String, art: String, color: String?, onClick: () -> Unit) {
+    val accent=remember(key,color) { curatedAccent(key,color) }
+    var titleHeight by remember(key,title) { mutableStateOf(0) }
+    '''+('''androidx.compose.material3.Surface(onClick=onClick,shape=MaterialTheme.shapes.large,
+        modifier=Modifier.fillMaxWidth().height(144.dp)) {''' if mobile else '''androidx.tv.material3.Card(onClick=onClick,modifier=Modifier.fillMaxWidth().height(172.dp)) {''')+'''
+        Box(Modifier.fillMaxSize()) {
+            CollectionWallpaper(key,accent,titleHeight)
+            Text(title,color=Color.White,fontWeight=androidx.compose.ui.text.font.FontWeight.SemiBold,
+                style=MaterialTheme.typography.titleMedium,
+                maxLines=2,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                modifier=Modifier.align(Alignment.BottomStart).fillMaxWidth()
+                    .onSizeChanged { titleHeight=it.height }
+                    .padding(horizontal=14.dp,vertical=12.dp))
+        }
+    }
+}
+
+@Composable
+private fun CollectionWallpaper(key: String,accent: Color,titleHeight: Int) {
+    Box(Modifier.fillMaxSize()) {
+        Box(Modifier.fillMaxSize().editorialCollectionArt(key,accent))
+        // The opaque part of the mask is exactly the measured text + padding.
+        // Only a short feather above that boundary blends into the artwork.
+        if (titleHeight>0) {
+            Box(Modifier.fillMaxSize()
+                .graphicsLayer { compositingStrategy=CompositingStrategy.Offscreen }
+                .drawWithContent {
+                    drawContent()
+                    val start=(1f-titleHeight/size.height.coerceAtLeast(1f)).coerceIn(0f,1f)
+                    val feather=(12.dp.toPx()/size.height.coerceAtLeast(1f)).coerceAtMost(start)
+                    drawRect(Brush.verticalGradient(0f to Color.Transparent,
+                        (start-feather) to Color.Transparent,start to Color.Black,
+                        1f to Color.Black),blendMode=BlendMode.DstIn)
+                }) {
+                Box(Modifier.fillMaxSize().blur(18.dp).editorialCollectionArt(key,accent))
+            }
+            Box(Modifier.fillMaxSize().drawWithContent {
+                val start=(1f-titleHeight/size.height.coerceAtLeast(1f)).coerceIn(0f,1f)
+                val feather=(12.dp.toPx()/size.height.coerceAtLeast(1f)).coerceAtMost(start)
+                drawRect(Brush.verticalGradient(0f to Color.Transparent,
+                    (start-feather) to Color.Transparent,start to Color.Black.copy(alpha=0.46f),
+                    1f to Color.Black.copy(alpha=0.78f)))
+            })
+        }
+    }
+}
+'''+s[b:]
+# Use the same native poster card inputs as Home. Preserve existing good URLs;
+# carry raw artwork and exact identity fallback rather than a synthetic poster.
+if mobile:
+    collection_replace('''    val fallback = resolved.rawPosterUrl?.takeIf { it != resolved.poster }
+        ?: resolved.imdbId?.let { "https://images.metahub.space/poster/medium/"+it+"/img" }
+    NuvioPosterCard(title=resolved.name,imageUrl=resolved.poster ?: fallback,
+        fallbackImageUrl=fallback,shape=NuvioPosterShape.Poster,''',
+'''    val imdb = resolved.imdbId ?: resolved.id.takeIf { it.matches(Regex("tt[0-9]+")) }
+    val primary = resolved.poster?.takeIf { it.isNotBlank() }
+    val fallback = resolved.rawPosterUrl?.takeIf { it.isNotBlank() && it != primary }
+        ?: imdb?.let { "https://images.metahub.space/poster/medium/"+it+"/img" }?.takeIf { it != primary }
+    NuvioPosterCard(title=resolved.name,imageUrl=primary ?: fallback,
+        fallbackImageUrl=fallback?.takeIf { primary != null },shape=NuvioPosterShape.Poster,''')
+else:
+    collection_replace('''            if(credit!=null) value=item.copy(name=credit.name,poster=credit.poster ?: item.poster,
+                imdbId=credit.imdbId ?: item.imdbId)''',
+'''            if(credit!=null) value=item.copy(name=credit.name,poster=credit.poster ?: item.poster,
+                rawPosterUrl=item.rawPosterUrl ?: item.poster?.takeIf { it != credit.poster },
+                imdbId=credit.imdbId ?: item.imdbId)''')
+    collection_replace('''    val fallback=resolved.imdbId?.let { "https://images.metahub.space/poster/medium/"+it+"/img" }
+    GridContentCard(item=resolved.copy(poster=resolved.poster ?: fallback),''',
+'''    val imdb=resolved.imdbId ?: resolved.id.takeIf { it.matches(Regex("tt[0-9]+")) }
+    val primary=resolved.poster?.takeIf { it.isNotBlank() }
+    val fallback=resolved.rawPosterUrl?.takeIf { it.isNotBlank() && it != primary }
+        ?: imdb?.let { "https://images.metahub.space/poster/medium/"+it+"/img" }?.takeIf { it != primary }
+    GridContentCard(item=resolved.copy(poster=primary ?: fallback,rawPosterUrl=fallback?.takeIf { primary != null }),''')
+p.write_text(s,encoding="utf-8")
+
+# Offline hand-drawn artwork. All coordinates are relative to the tile,
+# so the same composition scales on phones and TV without bitmap requests.
+p=folder/"CuratedArtwork.kt"
+s=p.read_text(encoding="utf-8")
+s+='''
+internal fun Modifier.editorialCollectionArt(key: String,accent: Color): Modifier = drawWithCache {
+    val ink=Color(0xFF161825)
+    val cream=Color(0xFFFFE5B7)
+    val light=lerp(accent,cream,0.67f)
+    val shade=lerp(accent,ink,0.38f)
+    val kind=when(key) {
+        "genres" -> "film"
+        "moods","laugh","comfort" -> "smile"
+        "world","russian","korean","japanese","french","spanish","italian","indian","korean_shows","turkish" -> "globe"
+        "shows","series" -> "screen"
+        else -> glyphKind(key)
+    }
+    val side=minOf(size.width*0.53f,size.height*0.66f)
+    val ox=(size.width-side)*0.5f
+    val oy=size.height*0.075f
+    fun pt(x: Float,y: Float)=Offset(ox+side*x,oy+side*y)
+    val stroke=side*0.045f
+    val base=Brush.linearGradient(listOf(light,accent,shade),start=Offset.Zero,end=Offset(size.width,size.height))
+    val sparkle=Path().apply {
+        moveTo(0f,-1f);lineTo(.25f,-.25f);lineTo(1f,0f);lineTo(.25f,.25f)
+        lineTo(0f,1f);lineTo(-.25f,.25f);lineTo(-1f,0f);lineTo(-.25f,-.25f);close()
+    }
+    onDrawBehind {
+        drawRect(base)
+        drawCircle(cream.copy(alpha=.13f),size.width*.38f,Offset(size.width*.82f,size.height*.18f))
+        drawCircle(ink.copy(alpha=.12f),size.width*.34f,Offset(size.width*.1f,size.height*.83f))
+        drawCircle(cream.copy(alpha=.19f),side*.57f,pt(.5f,.5f))
+        // Small floating confetti accents, not platform-dependent emoji fonts.
+        for(i in 0..4) {
+            val x=size.width*(.09f+i*.19f)
+            val y=size.height*(if(i%2==0) .16f else .55f)
+            drawCircle(cream.copy(alpha=.65f),side*(if(i%2==0) .035f else .019f),Offset(x,y))
+        }
+        when(kind) {
+            "smile" -> {
+                drawCircle(ink,side*.43f,pt(.52f,.54f))
+                drawCircle(cream,side*.43f,pt(.47f,.48f))
+                drawCircle(ink,side*.045f,pt(.31f,.38f));drawCircle(ink,side*.045f,pt(.63f,.38f))
+                drawArc(ink,12f,156f,false,pt(.24f,.40f),Size(side*.46f,side*.30f),style=Stroke(stroke,cap=StrokeCap.Round))
+                drawCircle(Color(0xFFF08C86),side*.07f,pt(.22f,.52f));drawCircle(Color(0xFFF08C86),side*.07f,pt(.72f,.52f))
+            }
+            "globe","planet" -> {
+                drawCircle(ink,side*.43f,pt(.53f,.53f));drawCircle(light,side*.43f,pt(.47f,.47f))
+                drawOval(ink,pt(.25f,.04f),Size(side*.44f,side*.86f),style=Stroke(stroke))
+                drawLine(ink,pt(.07f,.47f),pt(.87f,.47f),stroke)
+                drawArc(ink,0f,180f,false,pt(.08f,.15f),Size(side*.78f,side*.45f),style=Stroke(stroke))
+                drawArc(ink,180f,180f,false,pt(.08f,.34f),Size(side*.78f,side*.45f),style=Stroke(stroke))
+            }
+            "screen","film","calendar" -> {
+                drawRoundRect(ink,pt(.06f,.19f),Size(side*.91f,side*.68f),CornerRadius(side*.12f))
+                drawRoundRect(cream,pt(.01f,.12f),Size(side*.91f,side*.68f),CornerRadius(side*.12f))
+                drawRoundRect(shade,pt(.09f,.23f),Size(side*.75f,side*.47f),CornerRadius(side*.055f))
+                if(kind=="calendar") {
+                    for(i in 0..2) for(j in 0..1) drawRoundRect(light,pt(.19f+i*.19f,.33f+j*.15f),Size(side*.1f,side*.075f),CornerRadius(side*.02f))
+                } else {
+                    val play=Path().apply { moveTo(pt(.38f,.32f).x,pt(.38f,.32f).y);lineTo(pt(.38f,.61f).x,pt(.38f,.61f).y);lineTo(pt(.63f,.465f).x,pt(.63f,.465f).y);close() }
+                    drawPath(play,cream)
+                    if(kind=="film") for(i in 0..4) drawCircle(ink,side*.022f,pt(.16f+i*.15f,.18f))
+                }
+            }
+            "search" -> {
+                drawLine(ink,pt(.57f,.57f),pt(.91f,.91f),side*.14f,StrokeCap.Round)
+                drawCircle(ink,side*.34f,pt(.40f,.40f))
+                drawCircle(light,side*.25f,pt(.40f,.40f))
+                drawArc(cream,195f,90f,false,pt(.21f,.21f),Size(side*.38f,side*.38f),style=Stroke(stroke,cap=StrokeCap.Round))
+            }
+            else -> {
+                val symbol=Path().apply {
+                    if(kind=="heart") {
+                        moveTo(pt(.50f,.88f).x,pt(.50f,.88f).y)
+                        cubicTo(pt(-.08f,.46f).x,pt(-.08f,.46f).y,pt(.12f,-.02f).x,pt(.12f,-.02f).y,pt(.50f,.28f).x,pt(.50f,.28f).y)
+                        cubicTo(pt(.88f,-.02f).x,pt(.88f,-.02f).y,pt(1.08f,.46f).x,pt(1.08f,.46f).y,pt(.50f,.88f).x,pt(.50f,.88f).y);close()
+                    } else if(kind=="bolt") {
+                        val points=listOf(pt(.55f,.03f),pt(.12f,.55f),pt(.47f,.55f),pt(.35f,.96f),pt(.88f,.35f),pt(.54f,.35f))
+                        moveTo(points[0].x,points[0].y);points.drop(1).forEach { lineTo(it.x,it.y) };close()
+                    } else {
+                        for(i in 0..9) {
+                            val a=i*kotlin.math.PI/5-kotlin.math.PI/2
+                            val r=if(i%2==0) .47f else .22f
+                            val q=pt(.5f+(kotlin.math.cos(a)*r).toFloat(),.5f+(kotlin.math.sin(a)*r).toFloat())
+                            if(i==0) moveTo(q.x,q.y) else lineTo(q.x,q.y)
+                        };close()
+                    }
+                }
+                drawPath(symbol,cream)
+                drawPath(symbol,ink,style=Stroke(stroke,cap=StrokeCap.Round))
+            }
+        }
+    }
+}
+'''
+# The unused path is not retained in the cached draw lambda.
+s=s.replace('''    val sparkle=Path().apply {
+        moveTo(0f,-1f);lineTo(.25f,-.25f);lineTo(1f,0f);lineTo(.25f,.25f)
+        lineTo(0f,1f);lineTo(-.25f,.25f);lineTo(-1f,0f);lineTo(-.25f,-.25f);close()
+    }
+''',"")
+p.write_text(s,encoding="utf-8")
+print("Collection polish: measured title blur, native navigation and cards, offline vector wallpaper, native poster fallback")
