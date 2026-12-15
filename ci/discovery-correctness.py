@@ -5108,3 +5108,248 @@ if not mobile:
     if imp not in s:
         s=s.replace("\n\nimport ","\n\n"+imp+"import ",1)
         p.write_text(s,encoding="utf-8")
+
+
+# Full-bleed artwork and a keyless, explicitly labelled service reserve.
+pkg="com.nuvio.app.features.collection" if mobile else "com.nuvio.tv.ui.screens.collection"
+base=root/("composeApp/src/androidMain/kotlin/com/nuvio/capsule" if mobile else "app/src/main/java/com/nuvio/capsule")
+(base/"PcoreServiceCatalogue.kt").write_text('''package com.nuvio.capsule
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
+
+internal object PcoreServiceCatalogue {
+    data class Entry(val tmdb: Int,val name: String,val imdb: String?)
+    private val networks=mapOf("213" to "Q907311","2552" to "Q62446736","2739" to "Q54958752","49" to "Q23633")
+    private val providers=mapOf("8" to "Q907311","1796" to "Q907311","350" to "Q62446736",
+        "337" to "Q54958752","9" to "Q4740856","15" to "Q1630304","2303" to "Q27903045",
+        "2616" to "Q27903045","1899" to "Q65359104","283" to "Q1142035")
+    suspend fun page(kind: String,network: String?,provider: String?,page: Int): Pair<List<Entry>,Boolean>? = withContext(Dispatchers.IO) {
+        if(kind !in setOf("movie","tv") || page !in 1..500) return@withContext null
+        val mapping=if(!network.isNullOrBlank()) networks else providers
+        val ids=(network ?: provider).orEmpty().split('|',',').mapNotNull { mapping[it.trim()] }.distinct()
+        if(ids.isEmpty()) return@withContext null
+        val property=if(kind=="tv") "P4983" else "P4947"
+        val values=ids.joinToString(" ") { "wd:"+it }
+        val relation=if(!network.isNullOrBlank()) "wdt:P449" else "(wdt:P449|wdt:P750)"
+        val offset=(page-1)*30
+        val query="""
+            SELECT ?tmdb ?imdb ?itemLabel WHERE {
+              { SELECT DISTINCT ?item ?tmdb WHERE {
+                  VALUES ?service { $values }
+                  ?item $relation ?service ; wdt:$property ?tmdb .
+              } ORDER BY ?tmdb LIMIT 30 OFFSET $offset }
+              OPTIONAL { ?item wdt:P345 ?imdb . }
+              SERVICE wikibase:label { bd:serviceParam wikibase:language "ru,en". }
+            }
+        """.trimIndent()
+        val url=URL("https://query.wikidata.org/sparql?format=json&query="+URLEncoder.encode(query,"UTF-8"))
+        val connection=url.openConnection() as HttpURLConnection
+        try {
+            connection.connectTimeout=4000
+            connection.readTimeout=9500
+            connection.instanceFollowRedirects=false
+            connection.setRequestProperty("Accept","application/sparql-results+json")
+            connection.setRequestProperty("User-Agent","Pcore/1.0 (https://github.com/vanimusic6-sudo/Lampa-Cinema; public catalogue)")
+            if(connection.responseCode!=200) return@withContext null
+            val raw=connection.inputStream.bufferedReader(Charsets.UTF_8).use { reader ->
+                val out=StringBuilder()
+                val buffer=CharArray(4096)
+                while(true) {
+                    val n=reader.read(buffer)
+                    if(n<0) break
+                    out.append(buffer,0,n)
+                    if(out.length>1_000_000) return@withContext null
+                }
+                out.toString()
+            }
+            val rows=JSONObject(raw).optJSONObject("results")?.optJSONArray("bindings") ?: return@withContext null
+            val items=(0 until rows.length()).mapNotNull { i ->
+                val row=rows.optJSONObject(i) ?: return@mapNotNull null
+                fun value(key:String)=row.optJSONObject(key)?.optString("value").orEmpty()
+                val id=value("tmdb").toIntOrNull()?.takeIf { it>0 } ?: return@mapNotNull null
+                val name=value("itemLabel").takeIf { it.isNotBlank() && !it.matches(Regex("Q[0-9]+")) } ?: return@mapNotNull null
+                Entry(id,name,value("imdb").takeIf { it.matches(Regex("tt[0-9]{5,12}")) })
+            }.distinctBy { it.tmdb }
+            items to (rows.length()>=30)
+        } finally { connection.disconnect() }
+    }
+}
+''',encoding="utf-8")
+if mobile:
+    p=folder/"PublicFranchise.kt"
+    with p.open("a",encoding="utf-8") as f:
+        f.write("\ninternal expect suspend fun curatedServiceReserve(kind: String,network: String?,provider: String?,page: Int): Pair<List<MetaPreview>,Boolean>?\n")
+    for platform in ["android","ios"]:
+        p=root/f"composeApp/src/{platform}Main/kotlin/com/nuvio/app/features/collection/PublicFranchise.{platform}.kt"
+        with p.open("a",encoding="utf-8") as f:
+            f.write('''
+internal actual suspend fun curatedServiceReserve(kind: String,network: String?,provider: String?,page: Int): Pair<List<MetaPreview>,Boolean>? {
+    val (items,more)=com.nuvio.capsule.PcoreServiceCatalogue.page(kind,network,provider,page) ?: return null
+    return items.map {
+        MetaPreview(id="tmdb:"+it.tmdb,type=if(kind=="tv") "series" else "movie",name=it.name,
+            poster=it.imdb?.let { id -> "https://images.metahub.space/poster/medium/"+id+"/img" },imdbId=it.imdb)
+    } to more
+}
+''' if platform=="android" else '''
+internal actual suspend fun curatedServiceReserve(kind: String,network: String?,provider: String?,page: Int): Pair<List<MetaPreview>,Boolean>? = null
+''')
+else:
+    p=folder/"PublicFranchise.kt"
+    with p.open("a",encoding="utf-8") as f:
+        f.write('''
+internal suspend fun curatedServiceReserve(kind: String,network: String?,provider: String?,page: Int): Pair<List<MetaPreview>,Boolean>? {
+    val (items,more)=com.nuvio.capsule.PcoreServiceCatalogue.page(kind,network,provider,page) ?: return null
+    return items.map {
+        MetaPreview(id="tmdb:"+it.tmdb,type=if(kind=="tv") ContentType.SERIES else ContentType.MOVIE,
+            rawType=if(kind=="tv") "series" else "movie",name=it.name,
+            poster=it.imdb?.let { id -> "https://images.metahub.space/poster/medium/"+id+"/img" },
+            posterShape=PosterShape.POSTER,background=null,logo=null,description=null,releaseInfo=null,
+            imdbRating=null,genres=emptyList(),imdbId=it.imdb)
+    } to more
+}
+''')
+# Return explicit provenance with each page. Do not silently turn a ranked
+# service collection into an official chart or an availability claim.
+p=folder/"TmdbCollectionSourceResolver.kt" if mobile else ui/"core/tmdb/TmdbCollectionSourceResolver.kt"
+s=p.read_text(encoding="utf-8")
+a=s.index("    internal suspend fun curatedBrowsePage(")
+b=s.index("    private suspend fun resolveSmartWords(",a)
+block=s[a:b]
+block=block.replace("Pair<List<MetaPreview>,Boolean>","Triple<List<MetaPreview>,Boolean,Boolean>",1)
+block=block.replace("return@supervisorScope remote to more","return@supervisorScope Triple(remote,more,false)")
+block=block.replace("combined to (more || pool.isNotEmpty())","Triple(combined,more || pool.isNotEmpty(),false)")
+i=block.index("            if (response?.results != null && (remote.size >= 16")
+reserve="curatedServiceReserve" if mobile else "com.nuvio.tv.ui.screens.collection.curatedServiceReserve"
+policy="SmartFallbackPolicy" if mobile else "com.nuvio.tv.ui.screens.collection.SmartFallbackPolicy"
+block=block[:i]+'''            val service = !filters.withNetworks.isNullOrBlank() || !filters.withWatchProviders.isNullOrBlank()
+            if (service && remote.isEmpty()) {
+                val reserve = try {
+                    kotlinx.coroutines.withTimeoutOrNull(15_000) {
+                        '''+reserve+'''(kind,filters.withNetworks,filters.withWatchProviders,page)
+                    }
+                } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+                catch (_: Exception) { null }
+                if (reserve != null) {
+                    val (verified,reserveMore)=reserve
+                    val localFilters=filters.copy(withNetworks=null,withWatchProviders=null,
+                        voteAverageGte=null,voteAverageLte=null,voteCountGte=null)
+                    val enriched=if(!localFilters.withGenres.isNullOrBlank() && verified.isNotEmpty()) {
+                        kotlinx.coroutines.withTimeoutOrNull(3500) {
+                            enrichSmartCandidates(verified,type,localFilters)
+                        } ?: verified
+                    } else verified
+                    val selected='''+policy+'''.select(enriched,type,localFilters,source.sortBy)
+                    if(selected.isNotEmpty() || reserveMore) return@supervisorScope Triple(selected,reserveMore,true)
+                    if(response?.results==null) return@supervisorScope Triple(emptyList(),false,true)
+                }
+            }
+'''+block[i:]
+# Genre-specific native catalogue responses provide evidence of the exact
+# requested genre even when individual records omit it.
+block=block.replace("?.results.orEmpty().mapNotNull { it.toPreview(mediaType) }\n                } }.awaitAll().flatten()",
+'''?.results.orEmpty().mapNotNull { it.toPreview(mediaType) }.map { item ->
+                        if(item.genres.isEmpty()) item.copy(genres=listOf(genre.toString())) else item
+                    }
+                } }.awaitAll().flatten()''',1)
+s=s[:a]+block+s[b:]
+p.write_text(s,encoding="utf-8")
+if not mobile:
+    p=ui/"ui/screens/collection/CollectionManagementViewModel.kt"
+    s=p.read_text(encoding="utf-8")
+    old="Pair<List<com.nuvio.tv.domain.model.MetaPreview>,Boolean> = smartResolver.curatedBrowsePage(source,page)"
+    assert s.count(old)==1
+    p.write_text(s.replace(old,"Triple<List<com.nuvio.tv.domain.model.MetaPreview>,Boolean,Boolean> = smartResolver.curatedBrowsePage(source,page)",1),encoding="utf-8")
+p=folder/"SmartCollectionsScreen.kt"
+s=p.read_text(encoding="utf-8")
+r="Res.string." if mobile else "R.string."
+old="suspend fun load(shelf: CuratedShelf, page: Int): Pair<List<MetaPreview>,Boolean>"
+assert s.count(old)==1
+s=s.replace(old,old.replace("Pair<List<MetaPreview>,Boolean>","Triple<List<MetaPreview>,Boolean,Boolean>"),1)
+s=s.replace("    val failures = remember { mutableStateMapOf<String, Boolean>() }",
+'''    val failures = remember { mutableStateMapOf<String, Boolean>() }
+    val reserveUsed = remember { mutableStateMapOf<String, Boolean>() }''',1)
+old="val (items,more) = kotlinx.coroutines.withTimeoutOrNull(30_000) { load(shelf,requestPage) }"
+assert s.count(old)==1
+s=s.replace(old,"val (items,more,reserve) = kotlinx.coroutines.withTimeoutOrNull(32_000) { load(shelf,requestPage) }",1)
+s=s.replace("            results[shelf.key] = merged\n            loadedPages[shelf.key] = requestPage",
+'''            results[shelf.key] = merged
+            reserveUsed[shelf.key] = reserveUsed[shelf.key] == true || reserve
+            loadedPages[shelf.key] = requestPage''',1)
+s=s.replace("Text(stringResource("+r+"pcore_catalog_source_note),color=Color(0xFFB9BDCB),",
+'''Text(stringResource(if(reserveUsed[active.key]==true) '''+r+'''pcore_service_reserve_note else '''+r+'''pcore_catalog_source_note),color=Color(0xFFB9BDCB),''',1)
+# Full cover, genuine blur on the lower half and a restrained fallback scrim.
+s=s.replace("import androidx.compose.ui.draw.clip\n","""import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.blur
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.graphicsLayer
+""",1)
+a=s.index("private fun DirectionTile(")
+b=s.index("\n@Composable\nprivate fun shortCollectionLabel",a)
+tile='''private fun DirectionTile(title: String, subtitle: String, key: String, art: String, color: String?, onClick: () -> Unit) {
+    val accent=remember(key,color) { curatedAccent(key,color) }
+    '''+('''androidx.compose.material3.Surface(onClick=onClick,shape=RoundedCornerShape(20.dp),
+        modifier=Modifier.fillMaxWidth().height(144.dp)) {''' if mobile else '''androidx.tv.material3.Card(onClick=onClick,modifier=Modifier.fillMaxWidth().height(172.dp)) {''')+'''
+        Box(Modifier.fillMaxSize().clip(RoundedCornerShape(20.dp))) {
+            CollectionCover(art,accent)
+            Text(title,color=Color.White,fontWeight=androidx.compose.ui.text.font.FontWeight.SemiBold,
+                fontSize='''+("if(title.length>16) 14.sp else 16.sp" if mobile else "if(title.length>20) 18.sp else 21.sp")+''',
+                maxLines=2,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                modifier=Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(horizontal=13.dp,vertical=13.dp))
+        }
+    }
+}
+
+@Composable
+private fun CollectionCover(art: String,accent: Color) {
+    val artwork=remember(art) { "https://images.metahub.space/poster/medium/"+art+"/img" }
+    Box(Modifier.fillMaxSize().background(accent)) {
+        coil3.compose.AsyncImage(model=artwork,contentDescription=null,contentScale=androidx.compose.ui.layout.ContentScale.Crop,
+            modifier=Modifier.fillMaxSize())
+        // Identical crop, blurred copy masked to lower half. No animation.
+        coil3.compose.AsyncImage(model=artwork,contentDescription=null,contentScale=androidx.compose.ui.layout.ContentScale.Crop,
+            modifier=Modifier.fillMaxSize()
+                .graphicsLayer { compositingStrategy=CompositingStrategy.Offscreen }
+                .drawWithContent {
+                    drawContent()
+                    drawRect(Brush.verticalGradient(0f to Color.Transparent,0.39f to Color.Transparent,
+                        0.57f to Color.Black,1f to Color.Black),blendMode=BlendMode.DstIn)
+                }
+                .blur(24.dp))
+        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
+            0f to Color.Transparent,0.37f to Color.Transparent,
+            0.62f to accent.copy(alpha=0.48f),1f to Color(0xEE101116))))
+    }
+}
+'''
+s=s[:a]+tile+s[b:]
+# Use the same cover as the single header inside the opened collection.
+s=s.replace("    val pageTitle = active?.let { shelfTitle(it.key) }",
+'''    val headingArt = active?.art ?: directions.firstOrNull { it.key == direction }?.art
+    val pageTitle = active?.let { shelfTitle(it.key) }''',1)
+a=s.index("        Row(Modifier.fillMaxWidth().height(")
+b=s.index("        LazyColumn(state=listState",a)
+header=s[a:b]
+height="64.dp" if mobile else "84.dp"
+large="112.dp" if mobile else "136.dp"
+header=header.replace(".height("+height+")",".height(if(headingArt!=null) "+large+" else "+height+")",1)
+header=header.replace(".padding(horizontal=8.dp)\n            .clip(RoundedCornerShape(18.dp))\n            .background(backdropColor.copy(alpha=0.18f))\n            .curatedGlyph(backdropKey,Color.White.copy(alpha=0.09f),0.42f),",
+                      ".background(if(headingArt==null) backdropColor.copy(alpha=0.18f) else Color.Transparent),",1)
+header=header.replace("verticalAlignment=Alignment.CenterVertically)","verticalAlignment=if(headingArt!=null) Alignment.Bottom else Alignment.CenterVertically)",1)
+s=s[:a]+'''        Box(Modifier.fillMaxWidth().padding(horizontal=8.dp).clip(RoundedCornerShape(20.dp))) {
+            if(headingArt!=null) Box(Modifier.matchParentSize()) { CollectionCover(headingArt,backdropColor) }
+'''+header+'''        }
+'''+s[b:]
+p.write_text(s,encoding="utf-8")
+labels={"pcore_service_reserve_note":("Wikidata reserve: titles linked to the service. Current availability and ranking are not verified.","Резерв Wikidata: произведения связаны с сервисом. Доступность и рейтинг не подтверждены.")}
+for ix,lang in enumerate(["values","values-ru"]):
+    p=res/lang/"strings.xml"
+    edit(p,"</resources>","\n"+"".join(f'    <string name="{k}">{v[ix]}</string>\n' for k,v in labels.items())+"</resources>")
+    ET.parse(p)
+print("Full-bleed collection cover with masked blur and separately labelled service reserve")
