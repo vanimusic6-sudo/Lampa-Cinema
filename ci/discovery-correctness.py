@@ -1887,3 +1887,431 @@ s=s[:a]+'''    @org.junit.Test fun smartCollectionFiltersActualCandidateRecords(
 '''+s[a:]
 p.write_text(s,encoding="utf-8")
 print("Independent similar endpoint and local fallback; partial catalog batches; real candidate filtering regression test")
+
+
+# Natural-language collection builder: persisted query, real catalogue matching,
+# native poster interaction and discovery state owned by the details screen.
+pkg="com.nuvio.app.features.collection" if mobile else "com.nuvio.tv.ui.screens.collection"
+model=ui/("features/collection/CollectionModels.kt" if mobile else "domain/model/Collection.kt")
+edit(model,"data class TmdbCollectionFilters(\n","data class TmdbCollectionFilters(\n    val smartText: String? = null,\n")
+if not mobile:
+    p=ui/"data/local/CollectionsDataStore.kt"
+    edit(p,"private data class SerializableTmdbFilters(\n","private data class SerializableTmdbFilters(\n        val smartText: String? = null,\n")
+    edit(p,"private fun TmdbCollectionFilters.toSerializable() = SerializableTmdbFilters(\n","private fun TmdbCollectionFilters.toSerializable() = SerializableTmdbFilters(\n        smartText = smartText,\n")
+    edit(p,"private fun SerializableTmdbFilters.toDomain() = TmdbCollectionFilters(\n","private fun SerializableTmdbFilters.toDomain() = TmdbCollectionFilters(\n        smartText = smartText,\n")
+p=folder/"SmartQueryPolicy.kt"
+edit(p,'internal data class SmartDraft(\n','internal data class SmartDraft(\n    val prompt: String = "",\n')
+edit(p,'    fun filters(draft: SmartDraft): TmdbCollectionFilters? {','''    fun filters(input: SmartDraft): TmdbCollectionFilters? {
+        if (input.prompt.length > 500) return null
+        val draft = SmartWordsPolicy.apply(input)''')
+edit(p,"        return TmdbCollectionFilters(\n","        return TmdbCollectionFilters(\n            smartText = input.prompt.trim().ifBlank { null },\n")
+(folder/"SmartWordsPolicy.kt").write_text("package "+pkg+'''
+internal object SmartWordsPolicy {
+    private fun normalize(s: String) = s.lowercase().replace('ё','е')
+    private fun tokens(s: String) = normalize(s).split(Regex("[^\\\\p{L}\\\\p{N}]+")).filter { it.isNotBlank() }
+    private val genreRoots = listOf(
+        16 to listOf("мульт", "анимац", "рисован", "animation", "cartoon"),
+        9648 to listOf("детектив", "mystery"),
+        35 to listOf("комеди", "юмор", "смешн", "comedy", "funny"),
+        27 to listOf("ужас", "хоррор", "страшн", "horror"),
+        14 to listOf("фэнтези", "фентези", "fantasy"),
+        878 to listOf("фантастик", "scifi", "fiction"),
+        12 to listOf("приключ", "adventure"),
+        28 to listOf("боевик", "action"),
+        53 to listOf("триллер", "thriller"),
+        80 to listOf("криминал", "crime"),
+        10751 to listOf("семейн", "family"),
+        18 to listOf("драм", "drama"),
+        10749 to listOf("мелодрам", "романтич", "romance"),
+        99 to listOf("документал", "documentary"),
+        36 to listOf("историческ", "historical"),
+        10752 to listOf("военн", "war")
+    )
+    private val themes = listOf(
+        listOf("космос", "космич", "планет", "space", "planet", "alien", "инопланет"),
+        listOf("магия", "магии", "магическ", "волшеб", "magic", "wizard", "witch"),
+        listOf("школ", "school", "ученик", "студент", "student"),
+        listOf("выжив", "surviv", "апокалип", "apocalyp"),
+        listOf("зомби", "zombie"),
+        listOf("вампир", "vampire"),
+        listOf("путешеств", "travel", "journey", "экспедиц"),
+        listOf("психолог", "psycholog", "mind"),
+        listOf("семья", "семьи", "family", "родител", "parent"),
+        listOf("дружб", "friend"),
+        listOf("любов", "love", "romantic"),
+        listOf("расследован", "investigat", "detective", "детектив"),
+        listOf("ограблен", "heist", "robbery"),
+        listOf("супергер", "superhero"),
+        listOf("времени", "time travel", "прошлое", "будущее", "future"),
+        listOf("жесток", "насили", "кровав", "violent", "violence", "gore"),
+        listOf("уютн", "добры", "спокойн", "cozy", "gentle", "heartwarming"),
+        listOf("мрачн", "dark", "gloomy", "атмосфер"),
+        listOf("напряж", "suspense", "tense"),
+        listOf("страшн", "ужас", "horror", "scary", "fear")
+    )
+    private val stop = listOf("фильм", "кино", "сериал", "покаж", "найд", "хочу", "подбер", "подбор", "какие", "чтобы", "котор", "про", "для", "только", "желательно", "можно", "год", "нов", "стар", "рейтинг", "оценк", "выше", "ниже", "длин", "корот", "длитель", "минут", "час", "больше", "меньше", "от", "до", "после", "раньше", "выпущ", "снят", "film", "movie", "series", "show", "find", "with", "without", "rating", "year", "minute", "about", "any", "and", "not", "без", "кроме", "не")
+    private fun match(word: String, root: String) = word.startsWith(root)
+    private data class Split(val positive: String, val negative: String)
+    private fun split(prompt: String): Split {
+        val pos = mutableListOf<String>(); val neg = mutableListOf<String>()
+        var excluded = false
+        for (word in normalize(prompt).split(Regex("\\\\s+"))) {
+            if (word.trim(',', ';', '.') in setOf("без","кроме","without","не","not")) { excluded = true; continue }
+            if (excluded) neg.add(word) else pos.add(word)
+            if (word.endsWith(",") || word.endsWith(";") || word.endsWith(".")) excluded = false
+        }
+        return Split(pos.joinToString(" "), neg.joinToString(" "))
+    }
+    private fun genreIds(text: String, series: Boolean): Set<Int> {
+        val words = tokens(text)
+        return genreRoots.filter { (_, roots) -> words.any { w -> roots.any { match(w,it) } } }
+            .mapNotNull { (id, _) -> SmartQueryPolicy.genres.firstOrNull { it.movie == id }?.id(series) }.toSet()
+    }
+    fun apply(draft: SmartDraft): SmartDraft {
+        if (draft.prompt.isBlank()) return draft
+        val parts = split(draft.prompt)
+        val words = tokens(parts.positive)
+        val series = when {
+            words.any { it.startsWith("сериал") || it == "series" || it.startsWith("мультсериал") } -> true
+            words.any { it.startsWith("фильм") || it == "movie" || it == "film" || it == "кино" } -> false
+            else -> draft.series
+        }
+        val included = SmartQueryPolicy.genreIds(draft.genres,series).orEmpty() + genreIds(parts.positive,series)
+        val excluded = SmartQueryPolicy.genreIds(draft.exclude,series).orEmpty() + genreIds(parts.negative,series)
+        val yearRange = Regex("(18[7-9][0-9]|19[0-9]{2}|20[0-9]{2})\\\\s*[-–—]\\\\s*(18[7-9][0-9]|19[0-9]{2}|20[0-9]{2})").find(parts.positive)
+        val year = Regex("(?:после|от|с|from|since)\\\\s+(19[0-9]{2}|20[0-9]{2})").find(parts.positive)?.groupValues?.get(1)
+        val before = Regex("(?:до|before)\\\\s+(19[0-9]{2}|20[0-9]{2})").find(parts.positive)?.groupValues?.get(1)
+        val score = Regex("(?:рейтинг\\\\w*|оценк\\\\w*|rating)\\\\s*(?:от|выше|не ниже|at least|>=)?\\\\s*([0-9](?:[.,][0-9])?|10)").find(parts.positive)?.groupValues?.get(1)
+            ?: Regex("([0-9](?:[.,][0-9])?)\\\\+").find(parts.positive)?.groupValues?.get(1)
+        return draft.copy(series=series, genres=included.joinToString(","), exclude=excluded.joinToString(","),
+            anyGenre=draft.anyGenre || words.any { it == "или" || it == "or" },
+            fromYear=yearRange?.groupValues?.get(1) ?: year ?: draft.fromYear,
+            toYear=yearRange?.groupValues?.get(2) ?: before ?: draft.toYear,
+            rating=score ?: draft.rating)
+    }
+    private fun groups(text: String): List<List<String>> {
+        val words = tokens(text)
+        val known = themes.filter { group -> words.any { w -> group.any { match(w,it) } } }
+        val other = words.filter { w ->
+            w.length >= 4 && w.any(Char::isLetter) && stop.none { match(w,it) } &&
+                genreRoots.none { (_, roots) -> roots.any { match(w,it) } } &&
+                themes.none { group -> group.any { match(w,it) } }
+        }.distinct().take(6).map { listOf(it.take(6)) }
+        return known + other
+    }
+    internal fun queries(prompt: String): List<String> {
+        val positive = split(prompt).positive
+        val words = tokens(positive)
+        return groups(positive).mapNotNull { group -> words.firstOrNull { w -> group.any { match(w,it) } } }
+            .distinct().take(4)
+    }
+    fun needsText(prompt: String): Boolean {
+        val parts = split(prompt)
+        return groups(parts.positive).isNotEmpty() || groups(parts.negative).isNotEmpty() || durationLimit(prompt) != null
+    }
+    private fun durationLimit(prompt: String): Pair<Boolean,Int>? {
+        val m = Regex("(до|меньше|не более|от|больше|не менее|under|over)\\\\s*(\\\\d{1,3})\\\\s*(мин\\\\w*|час\\\\w*|min\\\\w*|hour\\\\w*)").find(normalize(prompt)) ?: return null
+        val n = m.groupValues[2].toIntOrNull() ?: return null
+        return (m.groupValues[1] in setOf("до","меньше","не более","under")) to
+            (if (m.groupValues[3].startsWith("час") || m.groupValues[3].startsWith("hour")) n * 60 else n)
+    }
+    private fun minutes(value: String?): Int? {
+        val s = value.orEmpty().lowercase()
+        val n = Regex("[0-9]+").findAll(s).mapNotNull { it.value.toIntOrNull() }.toList()
+        if (n.isEmpty()) return null
+        return if (s.contains("h") || s.contains("ч") || s.contains(":")) n[0]*60 + (n.getOrNull(1) ?: 0) else n[0]
+    }
+    // Null means an unmet constraint. Do not pass an unknown positive theme as a match.
+    fun score(prompt: String, name: String, description: String?, genres: List<String>, runtime: String?): Int? {
+        val parts = split(prompt)
+        val content = tokens(name+" "+description.orEmpty()+" "+genres.joinToString(" "))
+        fun hits(group: List<String>) = content.any { word -> group.any { match(word,it) } }
+        if (groups(parts.negative).any(::hits)) return null
+        val required = groups(parts.positive)
+        val count = required.count(::hits)
+        val any = tokens(parts.positive).any { it == "или" || it == "or" }
+        if (required.isNotEmpty() && (if (any) count == 0 else count != required.size)) return null
+        durationLimit(prompt)?.let { (upper, limit) ->
+            val actual = minutes(runtime) ?: return null
+            if (upper && actual > limit || !upper && actual < limit) return null
+        }
+        return count
+    }
+}
+''',encoding="utf-8")
+# Route directly into normal detail navigation; restore the builder after back.
+p=folder/"SmartCollectionsScreen.kt"
+s=p.read_text(encoding="utf-8")
+previewType="com.nuvio.app.features.home.MetaPreview" if mobile else "com.nuvio.tv.domain.model.MetaPreview"
+s=s.replace("    onOpenFolder: (String, String, String) -> Unit,","    onOpenFolder: (String, String, String) -> Unit,\n    onOpenMeta: ("+previewType+") -> Unit,",1)
+s=s.replace("title = collection.title, series =","title = collection.title, prompt = f.smartText.orEmpty(), series =",1)
+s=s.replace("current.title.trim().ifBlank { current.genres.trim().take(100)", "current.title.trim().ifBlank { current.prompt.trim().take(100).ifBlank { current.genres.trim().take(100)",2)
+# Close the extra ifBlank only if the earlier builder used the matching expression.
+s=s.replace('else "My collection" } }','else "My collection" } } }')
+s=s.replace('if (current.series) "tv" else "movie"','if (SmartWordsPolicy.apply(current).series) "tv" else "movie"')
+s=s.replace("if (current.series) TmdbCollectionMediaType.TV else TmdbCollectionMediaType.MOVIE","if (SmartWordsPolicy.apply(current).series) TmdbCollectionMediaType.TV else TmdbCollectionMediaType.MOVIE")
+r="Res.string." if mobile else "R.string."
+button="androidx.compose.material3.Button" if mobile else "androidx.tv.material3.Button"
+a=s.index("private fun SmartEditor(")
+b=s.index("\n@Composable\nprivate fun SmartField",a)
+s=s[:a]+f'''private fun SmartEditor(draft: SmartDraft, update: (SmartDraft) -> Unit, searchKeywords: suspend (String) -> Map<Int,String>) {{
+    val effective = remember(draft) {{ SmartWordsPolicy.apply(draft) }}
+    var advanced by remember {{ mutableStateOf(false) }}
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(14.dp)) {{
+        Text(stringResource({r}pcore_words_heading), style = MaterialTheme.typography.headlineSmall)
+        Text(stringResource({r}pcore_words_hint), style = MaterialTheme.typography.bodyMedium)
+'''+('''        androidx.compose.material3.OutlinedTextField(
+            value = draft.prompt, onValueChange = { if (it.length <= 500) update(draft.copy(prompt = it)) },
+            modifier = Modifier.fillMaxWidth(), minLines = 3, maxLines = 5,
+            placeholder = { Text(stringResource(Res.string.pcore_words_example)) },
+            shape = androidx.compose.foundation.shape.RoundedCornerShape(20.dp)
+        )
+''' if mobile else '''        SmartField(draft.prompt, stringResource(R.string.pcore_words_example)) { if (it.length <= 500) update(draft.copy(prompt = it)) }
+''')+f'''        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {{
+            listOf({r}pcore_words_space, {r}pcore_words_mystery, {r}pcore_words_comedy).forEach {{ label ->
+                val example = stringResource(label)
+                SmartChoice(example, draft.prompt == example) {{ update(draft.copy(prompt = example)) }}
+            }}
+        }}
+        val russian = stringResource({r}pcore_smart_collections) == "Умные подборки"
+        val ids = SmartQueryPolicy.genreIds(effective.genres, effective.series).orEmpty()
+        val names = SmartQueryPolicy.genres.filter {{ it.id(effective.series) in ids }}.distinctBy {{ it.id(effective.series) }}
+            .map {{ if (russian) it.ru else it.en }}
+        val summary = listOfNotNull(
+            stringResource(if (effective.series) {r}pcore_smart_series else {r}pcore_smart_movies),
+            names.joinToString(" · ").ifBlank {{ null }},
+            effective.fromYear.takeIf {{ it.isNotBlank() }}?.let {{ "$it+" }},
+            effective.rating.takeIf {{ it.isNotBlank() }}?.let {{ "★ $it+" }}
+        ).joinToString("  ·  ")
+        Text(summary, style = MaterialTheme.typography.bodyMedium)
+        {button}(onClick = {{ advanced = !advanced }}) {{
+            Text(stringResource(if (advanced) {r}pcore_smart_hide_advanced else {r}pcore_smart_advanced))
+        }}
+        if (advanced) {{
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {{
+                SmartChoice(stringResource({r}pcore_smart_movies), !draft.series) {{ update(draft.copy(series = false)) }}
+                SmartChoice(stringResource({r}pcore_smart_series), draft.series) {{ update(draft.copy(series = true)) }}
+                SmartChoice(stringResource({r}pcore_builder_all), !draft.anyGenre) {{ update(draft.copy(anyGenre = false)) }}
+                SmartChoice(stringResource({r}pcore_builder_any), draft.anyGenre) {{ update(draft.copy(anyGenre = true)) }}
+            }}
+            SmartField(draft.genres, stringResource({r}pcore_smart_genres)) {{ update(draft.copy(genres = it)) }}
+            SmartField(draft.exclude, stringResource({r}pcore_smart_exclude)) {{ update(draft.copy(exclude = it)) }}
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {{
+                SmartChoice("7+", draft.rating == "7") {{ update(draft.copy(rating = if (draft.rating == "7") "" else "7")) }}
+                SmartChoice("8+", draft.rating == "8") {{ update(draft.copy(rating = if (draft.rating == "8") "" else "8")) }}
+                SmartChoice("2020+", draft.fromYear == "2020") {{ update(draft.copy(fromYear = if (draft.fromYear == "2020") "" else "2020")) }}
+            }}
+            SmartField(draft.fromYear, stringResource({r}pcore_smart_from)) {{ update(draft.copy(fromYear = it)) }}
+            SmartField(draft.toYear, stringResource({r}pcore_smart_to)) {{ update(draft.copy(toYear = it)) }}
+            SmartField(draft.rating, stringResource({r}pcore_smart_rating)) {{ update(draft.copy(rating = it)) }}
+            SmartField(draft.title, stringResource({r}pcore_builder_name_optional)) {{ update(draft.copy(title = it)) }}
+        }}
+    }}
+}}
+'''+s[b:]
+# Normal poster cards, not passive image widgets. On TV reuse the focus-aware card.
+a=s.index("                        row.forEach { hit ->")
+b=s.index("                        repeat(",a)
+if mobile:
+    cards='''                        row.forEach { hit ->
+                            androidx.compose.runtime.key(hit.type, hit.id) {
+                                Box(Modifier.weight(1f)) {
+                                    com.nuvio.app.core.ui.NuvioPosterCard(
+                                        title = hit.name, imageUrl = hit.poster, fallbackImageUrl = hit.rawPosterUrl,
+                                        shape = com.nuvio.app.core.ui.NuvioPosterShape.Poster,
+                                        detailLine = hit.releaseInfo, onClick = { onOpenMeta(hit) }
+                                    )
+                                }
+                            }
+                        }
+'''
+else:
+    cards='''                        row.forEach { hit ->
+                            androidx.compose.runtime.key(hit.apiType, hit.id) {
+                                Box(Modifier.weight(1f)) {
+                                    com.nuvio.tv.ui.components.GridContentCard(
+                                        item = hit, showReleaseInfo = true, imageCrossfade = false,
+                                        onClick = { onOpenMeta(hit) }
+                                    )
+                                }
+                            }
+                        }
+'''
+s=s[:a]+cards+s[b:]
+s=s.replace("                    Text(stringResource("+r+"pcore_smart_catalog_note), style = MaterialTheme.typography.bodySmall)\n","")
+s=s.replace("withTimeoutOrNull(35_000)","withTimeoutOrNull(40_000)")
+# Retain draft and results for detail navigation (the back stack recreates composition).
+# Save only the request text in saveable state; keep preview in resolver cache and
+# use the same source on re-opening a saved list.
+p.write_text(s,encoding="utf-8")
+if mobile:
+    p=ui/"SettingsDestinations.kt"
+    edit(p,"        com.nuvio.app.features.collection.SmartCollectionsScreen(\n            onBack = onBack,","        com.nuvio.app.features.collection.SmartCollectionsScreen(\n            onBack = onBack,\n            onOpenMeta = rememberOpenMeta(navController),")
+else:
+    p=ui/"ui/navigation/NuvioNavHost.kt"
+    edit(p,"            com.nuvio.tv.ui.screens.collection.SmartCollectionsScreen(\n                onBack = { navController.popBackStack() },","""            com.nuvio.tv.ui.screens.collection.SmartCollectionsScreen(
+                onBack = { navController.popBackStack() },
+                onOpenMeta = { item ->
+                    HeroBackdropState.update(item.backdropUrl)
+                    navController.navigate(Screen.Detail.createRoute(item.id, item.apiType, "", heroBackdropUrl = HeroBackdropState.consumeAndClear()))
+                },""")
+# The natural-language resolver uses independently fetched candidates and real
+# local matching. Structured constraints are still handled by the existing resolver.
+p=folder/"TmdbCollectionSourceResolver.kt" if mobile else ui/"core/tmdb/TmdbCollectionSourceResolver.kt"
+s=p.read_text(encoding="utf-8")
+policy="SmartWordsPolicy" if mobile else "com.nuvio.tv.ui.screens.collection.SmartWordsPolicy"
+fallback="SmartFallbackPolicy" if mobile else "com.nuvio.tv.ui.screens.collection.SmartFallbackPolicy"
+if mobile:
+    needle="cached ?: resolveDiscover(source, apiKey, language, page).also {"
+    s=s.replace(needle,"cached ?: resolveSmartWords(source, apiKey, language, page).also {",1)
+    fun='''    private suspend fun resolveSmartWords(source: CollectionSource, apiKey: String, language: String, page: Int): CatalogPage {
+        val filters = source.filters ?: TmdbCollectionFilters()
+        val prompt = filters.smartText.orEmpty()
+        if (prompt.isBlank() || !SmartWordsPolicy.needsText(prompt)) return resolveDiscover(source, apiKey, language, page)
+        if (page > 1) return CatalogPage(items = emptyList(), rawItemCount = 0, nextSkip = null)
+        val type = if (source.mediaType == "tv") "series" else "movie"
+        val base = source.copy(filters = filters.copy(smartText = null))
+        val candidates = kotlinx.coroutines.supervisorScope {
+            val remote = async {
+                try { resolveDiscover(base, apiKey, language, 1).items }
+                catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+                catch (_: Exception) { emptyList() }
+            }
+            val thematic = SmartWordsPolicy.queries(prompt).map { q -> async {
+                discoveryCatalogs(type, query = q)
+            } }
+            val extra = async { smartCatalogPool(type, filters.withGenres) }
+            val local = (thematic.awaitAll().flatten() + extra.await()).distinctBy { it.id }
+            val checked = SmartFallbackPolicy.select(local, type, filters, source.sortBy)
+            (remote.await() + checked).distinctBy { it.id }
+        }
+        val enriched = enrichWordRuntime(candidates, prompt)
+        val ranked = enriched.mapNotNull { item ->
+            SmartWordsPolicy.score(prompt, item.name, item.description, item.genres, item.runtime)?.let { item to it }
+        }.sortedByDescending { it.second }.map { it.first }.take(120)
+        return CatalogPage(items = ranked, rawItemCount = ranked.size, nextSkip = null)
+    }
+
+    private suspend fun enrichWordRuntime(items: List<MetaPreview>, prompt: String): List<MetaPreview> = kotlinx.coroutines.supervisorScope {
+        val limit = kotlinx.coroutines.sync.Semaphore(4)
+        val enriched = items.filter { it.description.isNullOrBlank() || (it.runtime.isNullOrBlank() && (prompt.contains("мин") || prompt.contains("час") || prompt.contains("hour") || prompt.contains("min"))) }
+            .take(20).map { item -> async { limit.withPermit {
+                val detail = kotlinx.coroutines.withTimeoutOrNull(1600) {
+                    try { com.nuvio.app.features.details.MetaDetailsRepository.fetch(item.type, item.id) }
+                    catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+                    catch (_: Exception) { null }
+                }
+                item.copy(description = detail?.description ?: item.description, runtime = detail?.runtime ?: item.runtime)
+            } } }.awaitAll().associateBy { it.id }
+        items.map { enriched[it.id] ?: it }
+    }
+
+'''
+else:
+    needle="cached ?: resolveDiscover(source, language, page).also {"
+    s=s.replace(needle,"cached ?: resolveSmartWords(source, language, page).also {",1)
+    fun='''    private suspend fun resolveSmartWords(source: TmdbCollectionSource, language: String, page: Int): CatalogRow {
+        val filters = source.filters
+        val words = com.nuvio.tv.ui.screens.collection.SmartWordsPolicy
+        val fallback = com.nuvio.tv.ui.screens.collection.SmartFallbackPolicy
+        val prompt = filters.smartText.orEmpty()
+        if (prompt.isBlank() || !words.needsText(prompt)) return resolveDiscover(source, language, page)
+        if (page > 1) return row(source, page, false, emptyList())
+        val type = if (source.mediaType == TmdbCollectionMediaType.TV) "series" else "movie"
+        val base = source.copy(filters = filters.copy(smartText = null))
+        val candidates = kotlinx.coroutines.supervisorScope {
+            val remote = async {
+                try { resolveDiscover(base, language, 1).items }
+                catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+                catch (_: Exception) { emptyList() }
+            }
+            val thematic = words.queries(prompt).map { q -> async { discoveryCatalogs(type, query = q) } }
+            val extra = async { smartCatalogPool(type, filters.withGenres) }
+            val local = (thematic.awaitAll().flatten() + extra.await()).distinctBy { it.id }
+            val checked = fallback.select(local, type, filters, source.sortBy)
+            (remote.await() + checked).distinctBy { it.id }
+        }
+        val enriched = kotlinx.coroutines.supervisorScope {
+            val limit = kotlinx.coroutines.sync.Semaphore(4)
+            val details = candidates.filter { it.description.isNullOrBlank() || (it.runtime.isNullOrBlank() && (prompt.contains("мин") || prompt.contains("час") || prompt.contains("hour") || prompt.contains("min"))) }
+                .take(20).map { item -> async { limit.withPermit {
+                    val detail = kotlinx.coroutines.withTimeoutOrNull(1600) {
+                        try {
+                            val result = smartMeta.get().getMetaFromAllAddons(item.apiType, item.id).first { it !is NetworkResult.Loading }
+                            if (result is NetworkResult.Success) result.data else null
+                        } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+                        catch (_: Exception) { null }
+                    }
+                    item.copy(description = detail?.description ?: item.description, runtime = detail?.runtime ?: item.runtime)
+                } } }.awaitAll().associateBy { it.id }
+            candidates.map { details[it.id] ?: it }
+        }
+        val ranked = enriched.mapNotNull { item -> words.score(prompt, item.name, item.description, item.genres, item.runtime)?.let { item to it } }
+            .sortedByDescending { it.second }.map { it.first }.take(120)
+        return row(source, page, false, ranked)
+    }
+
+'''
+assert needle not in s
+a=s.index("    private suspend fun resolveDiscover(")
+s=s[:a]+fun+s[a:]
+p.write_text(s,encoding="utf-8")
+# Hoist mobile discovery from lazy row to the parent screen, which remains
+# composed while scrolling. All the existing ranking logic is preserved.
+if mobile:
+    p=ui/"features/details/MetaDetailsScreen.kt"
+    s=p.read_text(encoding="utf-8")
+    a=s.index("                    val library by LibraryRepository.uiState.collectAsStateWithLifecycle()",s.index("private fun ConfiguredMetaSections("))
+    b=s.index("                    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(24.dp))",a)
+    block=s[a:b]
+    assert "val rows by androidx.compose.runtime.produceState(" in block
+    block=block.replace("val rows by androidx.compose.runtime.produceState(","val rows = androidx.compose.runtime.produceState(",1)
+    block="\n".join(line[20:] if line.startswith(" "*20) else line for line in block.splitlines())
+    s=s[:a]+"                    val rows = discoveryRows.value\n"+s[b:]
+    anchor="private fun LazyListScope.configuredMetaSectionItems("
+    idx=s.index(anchor)
+    helper='''@Composable
+private fun rememberPcoreDiscoveryRows(meta: MetaDetails, watchedKeys: Set<String>, fullyWatchedSeriesKeys: Set<String>):
+    androidx.compose.runtime.State<Pair<List<MetaPreview>, List<MetaPreview>>> = androidx.compose.runtime.key(meta.id, meta.type) {
+'''+ "\n".join("    "+line for line in block.splitlines())+'''
+    rows
+}
+
+'''
+    s=s[:idx]+helper+s[idx:]
+    s=s.replace("private fun LazyListScope.configuredMetaSectionItems(\n","private fun LazyListScope.configuredMetaSectionItems(\n    discoveryRows: androidx.compose.runtime.State<Pair<List<MetaPreview>, List<MetaPreview>>>,\n",1)
+    s=s.replace("private fun ConfiguredMetaSections(\n","private fun ConfiguredMetaSections(\n    discoveryRows: androidx.compose.runtime.State<Pair<List<MetaPreview>, List<MetaPreview>>>,\n",1)
+    s=s.replace("                ConfiguredMetaSections(\n","                ConfiguredMetaSections(\n                    discoveryRows = discoveryRows,\n",1)
+    anchor="                val metaPreview = remember(meta) { meta.toMetaPreview() }"
+    assert s.count(anchor)==1
+    s=s.replace(anchor,anchor+"\n                val discoveryRows = rememberPcoreDiscoveryRows(meta, watchedUiState.watchedKeys, fullyWatchedSeriesKeys)",1)
+    s=s.replace("                                    configuredMetaSectionItems(\n","                                    configuredMetaSectionItems(\n                                        discoveryRows = discoveryRows,\n",1)
+    p.write_text(s,encoding="utf-8")
+labels={
+"pcore_words_heading":("What do you want to watch?","Что хочется посмотреть?"),
+"pcore_words_hint":("Describe the story, mood, genre or limits in your own words.","Опиши сюжет, настроение, жанр и ограничения своими словами."),
+"pcore_words_example":("For example: space movies after 2010, rating 7+","Например: фильмы про космос после 2010, рейтинг 7+"),
+"pcore_words_space":("Space adventures","Приключения в космосе"),
+"pcore_words_mystery":("Dark detective films","Мрачные детективы"),
+"pcore_words_comedy":("Comedies after 2020","Комедии после 2020")
+}
+for ix,lang in enumerate(["values","values-ru"]):
+    p=res/lang/"strings.xml"
+    edit(p,"</resources>","\n"+"".join(f'    <string name="{k}">{v[ix]}</string>\n' for k,v in labels.items())+"</resources>")
+    ET.parse(p)
+p=tests/"SmartQueryPolicyTest.kt"
+s=p.read_text(encoding="utf-8")
+a=s.rindex("}")
+s=s[:a]+'''    @org.junit.Test fun naturalLanguageConditionsAndThemes() {
+        val d = SmartDraft(prompt = "Фильмы про космос после 2010, рейтинг 7+")
+        val f = SmartQueryPolicy.filters(d)!!
+        org.junit.Assert.assertEquals("2010-01-01", f.releaseDateGte)
+        org.junit.Assert.assertEquals(7.0, f.voteAverageGte!!, 0.001)
+        org.junit.Assert.assertNotNull(SmartWordsPolicy.score(d.prompt,"Планета", "Космическая экспедиция", listOf("Adventure"), "100 min"))
+        org.junit.Assert.assertNull(SmartWordsPolicy.score(d.prompt,"Комедия", "Семья в городе", listOf("Comedy"), "100 min"))
+        org.junit.Assert.assertNull(SmartWordsPolicy.score("Фильмы про космос без зомби","Космос", "Зомби на планете", emptyList(), "100 min"))
+        org.junit.Assert.assertNull(SmartWordsPolicy.score("Фильмы до 90 минут","Фильм", "", emptyList(), "110 min"))
+    }
+'''+s[a:]
+p.write_text(s,encoding="utf-8")
+print("Pcore natural-language discovery, native clickable poster cards, screen-owned mobile related state")
