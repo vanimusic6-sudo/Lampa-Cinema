@@ -3438,3 +3438,207 @@ s=s[:a]+'''    @org.junit.Test fun brandNewDayIncludesAllEarlierParts() {
 '''+s[a:]
 p.write_text(s,encoding="utf-8")
 print("Directional collections, native thematic tiles, shared discovery preloading and verified franchise regression")
+
+
+# Mandatory detail preparation: assemble both rails once, before revealing the
+# detail page. Never use emptyList as the loading sentinel. Keep the snapshot
+# across scrolling; no independent network jobs in lazy footer composition.
+p=folder/"TmdbCollectionSourceResolver.kt" if mobile else ui/"core/tmdb/TmdbCollectionSourceResolver.kt"
+s=p.read_text(encoding="utf-8")
+# Give a selected title a direct recommendation source in addition to similar.
+if mobile:
+    old='''                    fetch<TmdbDiscoverResponse>(kind + "/" + numeric + "/similar", key,
+                        mapOf("language" to normalizeTmdbLanguage(settings.language), "page" to "1"))
+                        ?.results.orEmpty().mapNotNull { it.toPreview(mediaType) }'''
+    new='''                    kotlinx.coroutines.supervisorScope {
+                        listOf("recommendations","similar").map { endpoint -> async {
+                            try {
+                                fetch<TmdbDiscoverResponse>(kind + "/" + numeric + "/" + endpoint, key,
+                                    mapOf("language" to normalizeTmdbLanguage(settings.language), "page" to "1"))
+                                    ?.results.orEmpty().mapNotNull { it.toPreview(mediaType) }
+                            } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+                            catch (_: Exception) { emptyList() }
+                        } }.awaitAll().flatten().distinctBy { it.id }
+                    }'''
+else:
+    old='''                        tmdbApi.pcoreSimilar(kind, numeric, key, language).body()?.results.orEmpty().mapNotNull { it.toPreview(mediaType) }'''
+    new='''                        kotlinx.coroutines.supervisorScope {
+                            val related = async {
+                                try { tmdbApi.pcoreSimilar(kind,numeric,key,language).body()?.results.orEmpty() }
+                                catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+                                catch (_: Exception) { emptyList() }
+                            }
+                            val recommended = async {
+                                try { tmdbApi.pcoreRecommendations(kind,numeric,key,language).body()?.results.orEmpty() }
+                                catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+                                catch (_: Exception) { emptyList() }
+                            }
+                            (recommended.await()+related.await()).mapNotNull { it.toPreview(mediaType) }.distinctBy { it.id }
+                        }'''
+assert s.count(old)==1
+s=s.replace(old,new,1)
+# Shorten fallback latency; stop the 6.5 second catalogue timeout after 3.5s.
+a=s.index("    private suspend fun fetchSimilar(")
+b=s.index("    private suspend fun enrichSmartCandidates(",a)
+part=s[a:b].replace("withTimeoutOrNull(3000)","withTimeoutOrNull(2400)",1).replace("withTimeoutOrNull(6500)","withTimeoutOrNull(3500)",1)
+# Resolve aliases consistently for cold and warmed requests.
+part=part.replace('?: (imdb ?: id).takeIf { it.startsWith("tt") }?.let {',
+    '?: '+("publicFranchiseNumeric" if mobile else "com.nuvio.tv.ui.screens.collection.publicFranchiseNumeric")+'(type,id)\n                    ?: (imdb ?: id).takeIf { it.startsWith("tt") }?.let {',1)
+s=s[:a]+part+s[b:]
+s=s.replace('private fun discoveryKey(type: String,id: String,imdb: String?) = type + ":" + (imdb?.takeIf { it.startsWith("tt") } ?: id)',
+'''private fun discoveryKey(type: String,id: String,imdb: String?) =
+        (if (type == "tv" || type == "show") "series" else type) + ":" + (imdb?.takeIf { it.startsWith("tt") } ?: id)''',1)
+# Cache a completed empty result for a short interval, preventing the same
+# failed provider from being queried again during the page reveal.
+p.write_text(s,encoding="utf-8")
+p=folder/"DiscoveryPreloadCache.kt"
+s=p.read_text(encoding="utf-8")
+s=s.replace("private data class Entry<V>(val task: Deferred<V>,val stamp: TimeSource.Monotonic.ValueTimeMark)",
+            "private data class Entry<V>(val task: Deferred<V>,val stamp: TimeSource.Monotonic.ValueTimeMark, var empty: Boolean = false)")
+s=s.replace("old.stamp.elapsedNow().inWholeMilliseconds < 120_000","old.stamp.elapsedNow().inWholeMilliseconds < (if (old.empty) 12_000 else 120_000)")
+s=s.replace("if (isEmpty(value)) lock.withLock { if (entries[key]?.task === task) entries.remove(key) }",
+            "if (isEmpty(value)) lock.withLock { entries[key]?.takeIf { it.task === task }?.empty = true }")
+p.write_text(s,encoding="utf-8")
+if not mobile:
+    p=ui/"data/remote/api/TmdbApi.kt"
+    edit(p,'''    @GET("{kind}/{id}/similar")''','''    @GET("{kind}/{id}/recommendations")
+    suspend fun pcoreRecommendations(
+        @Path("kind") kind: String,
+        @Path("id") id: Int,
+        @Query("api_key") apiKey: String,
+        @Query("language") language: String
+    ): Response<TmdbDiscoverResponse>
+
+    @GET("{kind}/{id}/similar")''')
+# Common loader preserves partial completions and provides an explicit ready
+# snapshot. Both branches keep using the existing discovery ranking policy.
+pkg="com.nuvio.app.features.collection" if mobile else "com.nuvio.tv.ui.screens.collection"
+(folder/"DetailDiscoveryPreparation.kt").write_text("package "+pkg+'''
+
+import kotlinx.coroutines.*
+import kotlin.time.TimeSource
+
+internal object DetailDiscoveryPreparation {
+    data class Sources<T>(val franchise: List<T>,val candidates: List<T>,val tags: List<String>)
+    private suspend fun <T> bounded(ms: Long, fallback: T, load: suspend () -> T): T =
+        try { withTimeoutOrNull(ms) { load() } ?: fallback }
+        catch (cancelled: CancellationException) { throw cancelled }
+        catch (_: Exception) { fallback }
+    suspend fun <T> load(
+        franchise: suspend () -> List<T>, candidates: suspend () -> List<T>,
+        tags: suspend () -> List<String>
+    ): Sources<T> = supervisorScope {
+        val first = async { bounded(5600L,emptyList<T>(),franchise) }
+        val second = async { bounded(5600L,emptyList<T>(),candidates) }
+        val third = async { bounded(1400L,emptyList<String>(),tags) }
+        Sources(first.await(),second.await(),third.await())
+    }
+}
+''',encoding="utf-8")
+# Replace the independent producers in mobile's screen-level helper with one
+# producer whose null value is the only loading sentinel.
+p=ui/("features/details/MetaDetailsScreen.kt" if mobile else "ui/screens/detail/MetaDetailsScreen.kt")
+s=p.read_text(encoding="utf-8")
+if mobile:
+    a=s.index("private fun rememberPcoreDiscoveryRows(")
+    b=s.index("private fun LazyListScope.configuredMetaSectionItems(",a)
+    block=s[a:b]
+    start=block.index("val providerSimilar by")
+    end=block.index("value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {",start)
+    rank=block[end+len("value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {"):]
+    # The ranking body's existing closure and return remain untouched.
+    block=block[:start]+'''val rows = androidx.compose.runtime.produceState<Pair<List<MetaPreview>, List<MetaPreview>>?>(null, meta.id, meta.type) {
+        val resolver = com.nuvio.app.features.collection.TmdbCollectionSourceResolver
+        val prepared = com.nuvio.app.features.collection.DetailDiscoveryPreparation.load(
+            franchise = { resolver.catalogFranchise(meta.type,meta.id,meta.imdbId) },
+            candidates = { resolver.catalogSimilar(meta.type,meta.id,meta.imdbId,meta.genres) },
+            tags = { resolver.metadataTags(meta.type,meta.id,meta.imdbId) }
+        )
+        val providerSimilar = prepared.candidates
+        val titleHits = (meta.collectionItems + prepared.franchise).distinctBy { it.id }
+        val targetTags = prepared.tags
+        val details = kotlinx.coroutines.supervisorScope {
+            val candidates = (meta.moreLikeThis + providerSimilar).distinctBy { it.id }.take(4)
+            candidates.map { item -> async {
+                val detail = kotlinx.coroutines.withTimeoutOrNull(1500) {
+                    try { MetaDetailsRepository.fetch(item.type,item.id) }
+                    catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+                    catch (_: Exception) { null }
+                }
+                item.id to DiscoveryPolicy.Profile(detail?.runtime ?: item.runtime,detail?.description ?: item.description,
+                    detail?.ageRating ?: item.ageRating,detail?.cast.orEmpty().map { it.name },detail?.genres.orEmpty()+item.genres)
+            } }.map { it.await() }.toMap()
+        }
+        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {'''+rank
+    block=block.replace("State<Pair<List<MetaPreview>, List<MetaPreview>>>","State<Pair<List<MetaPreview>, List<MetaPreview>>?>",1)
+    s=s[:a]+block+s[b:]
+    s=s.replace("discoveryRows: androidx.compose.runtime.State<Pair<List<MetaPreview>, List<MetaPreview>>>","discoveryRows: androidx.compose.runtime.State<Pair<List<MetaPreview>, List<MetaPreview>>?>")
+    s=s.replace("val rows = discoveryRows.value","val rows = discoveryRows.value ?: (emptyList<MetaPreview>() to emptyList<MetaPreview>())",1)
+    anchor="                val discoveryRows = rememberPcoreDiscoveryRows(meta, watchedUiState.watchedKeys, fullyWatchedSeriesKeys)"
+    assert s.count(anchor)==1
+    s=s.replace(anchor,anchor+'''
+                if (discoveryRows.value == null) {
+                    NuvioLoadingIndicator(modifier = Modifier.align(Alignment.Center))
+                    return@Box
+                }''',1)
+else:
+    a=s.index("    val providerSimilar by androidx.compose.runtime.produceState(")
+    b=s.index("    val recommendedListState",a)
+    block=s[a:b]
+    end=block.index("value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {")
+    rank=block[end+len("value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {"):]
+    # The prior producer already has precisely the two required closing braces.
+    block='''    val preparedRows by androidx.compose.runtime.produceState<Pair<List<MetaPreview>, List<MetaPreview>>?>(null, meta.id, meta.apiType) {
+        val prepared = com.nuvio.tv.ui.screens.collection.DetailDiscoveryPreparation.load(
+            franchise = { catalogFranchise(meta.apiType,meta.id,meta.imdbId) },
+            candidates = { catalogSimilar(meta.apiType,meta.id,meta.imdbId,meta.genres) },
+            tags = { discoveryTags(meta.apiType,meta.id,meta.imdbId) }
+        )
+        val providerSimilar = prepared.candidates
+        val titleHits = (collection+prepared.franchise).distinctBy { it.id }
+        val targetTags = prepared.tags
+        val profiles = kotlinx.coroutines.withTimeoutOrNull(1500) {
+            discoveryProfiles((moreLikeThis+providerSimilar).distinctBy { it.id }.take(4))
+        }.orEmpty()
+        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {'''+rank+'''
+    val discoveryRows = preparedRows
+    if (discoveryRows == null) {
+        Box(Modifier.fillMaxSize(), contentAlignment = androidx.compose.ui.Alignment.Center) {
+            androidx.compose.material3.CircularProgressIndicator()
+        }
+        return
+    }
+'''
+    # Use foundation drawing instead of adding a potentially missing Material3
+    # dependency on the TV build. TV already provides its own text component.
+    block=block.replace("androidx.compose.material3.CircularProgressIndicator()",
+        "Text(stringResource(R.string.pcore_curated_loading), style = MaterialTheme.typography.titleMedium)")
+    s=s[:a]+block+s[b:]
+# Use explicit cancellation handling inside metadata preparation; the
+# nullable snapshot is published once, after ranking and deduplication.
+p.write_text(s,encoding="utf-8")
+# Validate loading completion, even when one of the two source lists is empty.
+p=tests/"DiscoveryPolicyTest.kt"
+s=p.read_text(encoding="utf-8")
+a=s.rindex("}")
+s=s[:a]+'''    @org.junit.Test fun preparationWaitsForBothSources() = kotlinx.coroutines.runBlocking {
+        val result = DetailDiscoveryPreparation.load(
+            franchise = { kotlinx.coroutines.delay(10); listOf("part") },
+            candidates = { kotlinx.coroutines.delay(20); listOf("recommended") },
+            tags = { emptyList() }
+        )
+        org.junit.Assert.assertEquals(listOf("part"),result.franchise)
+        org.junit.Assert.assertEquals(listOf("recommended"),result.candidates)
+    }
+    @org.junit.Test fun preparationCompletesOnSourceError() = kotlinx.coroutines.runBlocking {
+        val result = DetailDiscoveryPreparation.load<String>(
+            franchise = { error("offline") },
+            candidates = { listOf("cached candidate") },
+            tags = { emptyList() }
+        )
+        org.junit.Assert.assertTrue(result.franchise.isEmpty())
+        org.junit.Assert.assertEquals(listOf("cached candidate"),result.candidates)
+    }
+'''+s[a:]
+p.write_text(s,encoding="utf-8")
+print("Mandatory detail discovery snapshot: parallel sources, bounded enrichment, ready-before-reveal")
