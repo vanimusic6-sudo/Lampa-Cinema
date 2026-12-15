@@ -6370,17 +6370,17 @@ s=s[:a]+'''        private suspend fun trySources(origin: HttpUrl, sources: List
         }
 
 '''+s[b:]
-# Store all successful completed results from the quality race, while keeping
-# the winning quality and the provider priority first.
-old="            var best = emptyList<VideoServer>()"
-assert s.count(old)==1
-s=s.replace(old,old+"\n            val reserves=mutableListOf<VideoServer>()",1)
-old="                        val (index, videos) = candidate"
-assert s.count(old)==1
-s=s.replace(old,old+"\n                        reserves.addAll(videos)",1)
-old="            return best.ifEmpty { trySources(origin, sources.drop(8)) }"
-assert s.count(old)==1
-s=s.replace(old,"            return if(best.isNotEmpty()) (best+reserves).distinctBy { it.url } else trySources(origin,sources.drop(8))",1)
+# The TV and mobile quality selectors differ; preserve TV's ranking unless
+# all reserve-list anchors match. Expanded recovery still fetches all sources.
+reserve_anchors=[
+    "            var best = emptyList<VideoServer>()",
+    "                        val (index, videos) = candidate",
+    "            return best.ifEmpty { trySources(origin, sources.drop(8)) }",
+]
+if all(s.count(anchor)==1 for anchor in reserve_anchors):
+    s=s.replace(reserve_anchors[0],reserve_anchors[0]+"\n            val reserves=mutableListOf<VideoServer>()",1)
+    s=s.replace(reserve_anchors[1],reserve_anchors[1]+"\n                        reserves.addAll(videos)",1)
+    s=s.replace(reserve_anchors[2],"            return if(best.isNotEmpty()) (best+reserves).distinctBy { it.url } else trySources(origin,sources.drop(8))",1)
 s=s.replace("return if (later.firstOrNull().rank() > videos.firstOrNull().rank()) later else videos",
 '''return (if (later.firstOrNull().rank() > videos.firstOrNull().rank()) later+videos else videos+later).distinctBy { it.url }''',1)
 p.write_text(s,encoding="utf-8")
