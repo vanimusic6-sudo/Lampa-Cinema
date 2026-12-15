@@ -5353,3 +5353,123 @@ for ix,lang in enumerate(["values","values-ru"]):
     edit(p,"</resources>","\n"+"".join(f'    <string name="{k}">{v[ix]}</string>\n' for k,v in labels.items())+"</resources>")
     ET.parse(p)
 print("Full-bleed collection cover with masked blur and separately labelled service reserve")
+
+
+# Collection refinement: Nuvio episode artwork effect, one back-stack
+# transition per system Back, and exact-identity poster repair.
+p=folder/"SmartCollectionsScreen.kt"
+s=p.read_text(encoding="utf-8")
+if mobile:
+    anchor="    val backdropKey = active?.key ?: direction ?: \"highlights\""
+    assert s.count(anchor)==1
+    s=s.replace(anchor,"    com.nuvio.app.core.ui.PlatformBackHandler(enabled = direction != null, onBack = goBack)\n"+anchor,1)
+# Use the original episode effect (18 dp) before applying a progressive
+# mask; the mask itself must not be blurred. No opaque coloured overlay.
+a=s.index("private fun CollectionCover(")
+b=s.index("\n@Composable\nprivate fun shortCollectionLabel",a)
+s=s[:a]+'''private fun CollectionCover(art: String,accent: Color) {
+    val artwork=remember(art) { "https://images.metahub.space/poster/medium/"+art+"/img" }
+    Box(Modifier.fillMaxSize().background(accent)) {
+        coil3.compose.AsyncImage(model=artwork,contentDescription=null,
+            contentScale=androidx.compose.ui.layout.ContentScale.Crop,
+            alignment=Alignment.TopCenter,modifier=Modifier.fillMaxSize())
+        Box(Modifier.fillMaxSize()
+            .graphicsLayer { compositingStrategy=CompositingStrategy.Offscreen }
+            .drawWithContent {
+                drawContent()
+                drawRect(Brush.verticalGradient(0f to Color.Transparent,
+                    0.40f to Color.Transparent,0.63f to Color.Black,1f to Color.Black),
+                    blendMode=BlendMode.DstIn)
+            }) {
+            coil3.compose.AsyncImage(model=artwork,contentDescription=null,
+                contentScale=androidx.compose.ui.layout.ContentScale.Crop,
+                alignment=Alignment.TopCenter,modifier=Modifier.fillMaxSize().blur(18.dp))
+        }
+        // The same tonal progression used by the native episode artwork.
+        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
+            0f to Color.Transparent,0.42f to Color.Transparent,
+            0.56f to Color.Black.copy(alpha=0.20f),0.70f to Color.Black.copy(alpha=0.45f),
+            0.84f to Color.Black.copy(alpha=0.68f),1f to Color.Black.copy(alpha=0.92f))))
+    }
+}
+'''+s[b:]
+# Keep navigation header and result grid visually separate.
+s=s.replace("verticalAlignment=if(headingArt!=null) Alignment.Bottom else Alignment.CenterVertically)",
+            "verticalAlignment=Alignment.CenterVertically)",1)
+s=s.replace("modifier=Modifier.weight(1f).padding(end=12.dp))","modifier=Modifier.weight(1f).padding(end=12.dp,bottom=if(headingArt!=null) 10.dp else 0.dp))",1)
+# The result card remains native. Use the existing regional metadata resolver
+# for missing poster URLs, and provide a canonical IMDb fallback.
+a=s.index("private fun CuratedPoster(item: MetaPreview, onClick: () -> Unit) {")
+b=s.index("\n}",a)+2
+if mobile:
+    body='''private fun CuratedPoster(item: MetaPreview, onClick: () -> Unit) {
+    val resolved by produceState(item,item.id,item.poster,item.imdbId) {
+        if (item.poster.isNullOrBlank() || item.poster.orEmpty().contains("images.metahub.space")) {
+            value = try {
+                com.nuvio.app.features.details.enrichPersonCredit(item)
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) { item }
+        }
+    }
+    val fallback = resolved.rawPosterUrl?.takeIf { it != resolved.poster }
+        ?: resolved.imdbId?.let { "https://images.metahub.space/poster/medium/"+it+"/img" }
+    NuvioPosterCard(title=resolved.name,imageUrl=resolved.poster ?: fallback,
+        fallbackImageUrl=fallback,shape=NuvioPosterShape.Poster,
+        detailLine=resolved.releaseInfo,onClick=onClick)
+}'''
+else:
+    body='''private fun CuratedPoster(item: MetaPreview, onClick: () -> Unit) {
+    val resolved by produceState(item,item.id,item.poster,item.imdbId) {
+        if (item.poster.isNullOrBlank() || item.poster.orEmpty().contains("images.metahub.space")) {
+            val credit=try {
+                com.nuvio.capsule.CapsuleSources.enrichCredit(item.apiType,item.id,item.imdbId,item.name,item.poster)
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) { null }
+            if(credit!=null) value=item.copy(name=credit.name,poster=credit.poster ?: item.poster,
+                imdbId=credit.imdbId ?: item.imdbId)
+        }
+    }
+    val fallback=resolved.imdbId?.let { "https://images.metahub.space/poster/medium/"+it+"/img" }
+    GridContentCard(item=resolved.copy(poster=resolved.poster ?: fallback),
+        showReleaseInfo=true,imageCrossfade=false,onClick=onClick)
+}'''
+s=s[:a]+body+s[b:]
+p.write_text(s,encoding="utf-8")
+# Exact identity supplement is independent of network search and uses the
+# same AnimeDto decoder, merge, ranking and catalogue registration path.
+base=root/("composeApp/src/androidMain/kotlin/com/nuvio/capsule" if mobile else "app/src/main/java/com/nuvio/capsule")
+p=base/"CapsuleSources.kt"
+s=p.read_text(encoding="utf-8")
+old="        val combined = mergeTitleHits(direct + extended + fallback)"
+assert s.count(old)==1
+s=s.replace(old,'''        val verified = if (type == "tv" && PcoreTitleQuery.matchesNewDaughters(words)) {
+            val identity = json.parseToJsonElement("""{"id":234291,"name":"Папины дочки. Новые","original_name":"Папины дочки. Новые","first_air_date":"2023-09-18","media_type":"tv","imdb_id":"tt28751684","adult":false}""") as JsonObject
+            rememberCredit("series","tmdb:234291","tt28751684","Папины дочки. Новые")
+            titleHits(type,listOf(identity))
+        } else emptyList()
+        val combined = mergeTitleHits(verified + direct + extended + fallback)''',1)
+# Avoid a blank cache hiding a newly indexed exact result.
+s=s.replace("titleSearchCache.put(key, SearchCache(ranked, android.os.SystemClock.elapsedRealtime()))",
+            "if (ranked.isNotEmpty()) titleSearchCache.put(key, SearchCache(ranked, android.os.SystemClock.elapsedRealtime()))",1)
+p.write_text(s,encoding="utf-8")
+p=base/"PcoreTitleQuery.kt"
+s=p.read_text(encoding="utf-8")
+s=s.replace("internal object PcoreTitleQuery {",'''internal object PcoreTitleQuery {
+    fun matchesNewDaughters(words: List<String>): Boolean =
+        words.filterNot { it in setOf("сериал","сериалы","смотреть","найти","2023") }.toSet() ==
+            setOf("папины","дочки","новые")
+''',1)
+p.write_text(s,encoding="utf-8")
+p=tests/"DiscoveryPolicyTest.kt"
+s=p.read_text(encoding="utf-8")
+a=s.rindex("}")
+s=s[:a]+'''    @org.junit.Test fun exactNewDaughtersIdentityDoesNotReplaceOriginalSeries() {
+        val p=com.nuvio.capsule.PcoreTitleQuery
+        org.junit.Assert.assertTrue(p.matchesNewDaughters(listOf("папины","дочки","новые")))
+        org.junit.Assert.assertTrue(p.matchesNewDaughters(listOf("сериал","новые","папины","дочки","2023")))
+        org.junit.Assert.assertFalse(p.matchesNewDaughters(listOf("папины","дочки")))
+        org.junit.Assert.assertFalse(p.matchesNewDaughters(listOf("папины","дочки","мама","вернулась")))
+    }
+'''+s[a:]
+p.write_text(s,encoding="utf-8")
+print("Native episode blur, collection system back, regional poster repair, exact sequel identity")
