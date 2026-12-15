@@ -5693,3 +5693,212 @@ s=s.replace('''    val sparkle=Path().apply {
 ''',"")
 p.write_text(s,encoding="utf-8")
 print("Collection polish: measured title blur, native navigation and cards, offline vector wallpaper, native poster fallback")
+
+
+# Editorial collection redesign: no sticker-like glyphs, no repeated badges.
+p=folder/"SmartCollectionsScreen.kt"
+s=p.read_text(encoding="utf-8")
+if mobile:
+    collection_replace("        NuvioScreenHeader(title=pageTitle,onBack=goBack)",'''        Row(Modifier.fillMaxWidth().height(56.dp).padding(horizontal=8.dp),
+            verticalAlignment=Alignment.CenterVertically) {
+            androidx.compose.material3.IconButton(onClick=goBack) {
+                Text("←",fontSize=24.sp,color=MaterialTheme.colorScheme.onBackground)
+            }
+            Text(pageTitle,style=MaterialTheme.typography.titleLarge,
+                color=MaterialTheme.colorScheme.onBackground,
+                fontWeight=androidx.compose.ui.text.font.FontWeight.SemiBold,maxLines=1,
+                overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+        }''')
+# A broad, soft feather but only the measured text band is fully blurred.
+s=s.replace("val feather=(12.dp.toPx()/size.height.coerceAtLeast(1f))","val feather=(22.dp.toPx()/size.height.coerceAtLeast(1f))")
+s=s.replace("start to Color.Black.copy(alpha=0.46f),\n                    1f to Color.Black.copy(alpha=0.78f)","start to Color.Black.copy(alpha=0.24f),\n                    1f to Color.Black.copy(alpha=0.57f)")
+s=s.replace(".blur(18.dp).editorialCollectionArt",".blur(14.dp).editorialCollectionArt")
+p.write_text(s,encoding="utf-8")
+
+p=folder/"CuratedArtwork.kt"
+s=p.read_text(encoding="utf-8")
+a=s.index("internal fun Modifier.editorialCollectionArt(")
+s=s[:a]+'''
+// Art direction: dark editorial duotones, asymmetric crop and layered
+// illustrations. Rendered as cached vector geometry, not emoji or icon tiles.
+private fun editorialKind(key: String): String = when {
+    key=="highlights" || key in setOf("best","hits","popular","new","year","last_year","recent_series","series_top","animation_top") -> "spotlight"
+    key=="genres" || key in setOf("drama","comedy","horror","romance","thriller","series_drama","series_comedy") -> "theatre"
+    key=="moods" || key in setOf("comfort","laugh","dark","date","tears","tension","scary","mind") -> "moon"
+    key=="services" || glyphKind(key)=="screen" -> "stream"
+    key=="eras" || key=="classic" || key.startsWith("era") -> "reel"
+    key=="family_group" || key in setOf("family","animation","animation_comedy","animation_adventure","animation_series","anime","kids_series") -> "flight"
+    key=="shows" || key=="series" || key.startsWith("series_") -> "episodes"
+    key=="world" || key in setOf("russian","korean","japanese","french","spanish","italian","indian","korean_shows","turkish") -> "globe"
+    glyphKind(key)=="planet" -> "orbit"
+    glyphKind(key)=="search" -> "mystery"
+    glyphKind(key)=="bolt" -> "action"
+    else -> "reel"
+}
+
+internal fun Modifier.editorialCollectionArt(key: String,accent: Color): Modifier = drawWithCache {
+    val kind=editorialKind(key)
+    val tones=when(kind) {
+        "spotlight" -> listOf(0xFF24140DL,0xFF75411DL,0xFFF2BB70L,0xFFFFE4B5L)
+        "theatre" -> listOf(0xFF20132BL,0xFF63395CL,0xFFE594A4L,0xFFF7D0BDL)
+        "moon" -> listOf(0xFF101D2FL,0xFF2A5269L,0xFF79BFC4L,0xFFE0E2BCL)
+        "stream" -> listOf(0xFF24141DL,0xFF732B46L,0xFFE87574L,0xFFF9C8A0L)
+        "reel" -> listOf(0xFF222114L,0xFF6B6433L,0xFFC5AE6BL,0xFFF2DDB0L)
+        "flight" -> listOf(0xFF152B29L,0xFF316F65L,0xFF83C5A3L,0xFFF1E3B7L)
+        "episodes" -> listOf(0xFF111D35L,0xFF374C83L,0xFF8FA5E1L,0xFFD6E2F5L)
+        "globe" -> listOf(0xFF10272FL,0xFF28606BL,0xFF71B8BCL,0xFFD5E5C8L)
+        "orbit" -> listOf(0xFF181831L,0xFF4C407BL,0xFFB0A1DFL,0xFFE7D8F7L)
+        "mystery" -> listOf(0xFF151D22L,0xFF43515AL,0xFF9EB6B5L,0xFFE0E8D5L)
+        else -> listOf(0xFF28191BL,0xFF854239L,0xFFE69358L,0xFFFFD8A4L)
+    }.map { Color(it) }
+    val dark=tones[0]; val mid=lerp(tones[1],accent,.10f)
+    val bright=tones[2]; val paper=tones[3]
+    val w=size.width; val h=size.height
+    val u=minOf(w,h)
+    fun pt(x: Float,y: Float)=Offset(w*x,h*y)
+    fun shape(vararg xy: Float): Path = Path().apply {
+        moveTo(w*xy[0],h*xy[1])
+        for(i in 2 until xy.size step 2) lineTo(w*xy[i],h*xy[i+1])
+        close()
+    }
+    fun star(cx: Float,cy: Float,r: Float): Path = Path().apply {
+        for(i in 0..7) {
+            val angle=i*kotlin.math.PI/4-kotlin.math.PI/2
+            val radius=u*r*(if(i%2==0) 1f else .23f)
+            val x=w*cx+kotlin.math.cos(angle).toFloat()*radius
+            val y=h*cy+kotlin.math.sin(angle).toFloat()*radius
+            if(i==0) moveTo(x,y) else lineTo(x,y)
+        }
+        close()
+    }
+    val backdrop=Brush.linearGradient(listOf(dark,mid,dark),start=pt(0f,1f),end=pt(1f,0f))
+    val glow=Brush.radialGradient(listOf(bright.copy(alpha=.25f),Color.Transparent),center=pt(.78f,.22f),radius=u*.81f)
+    val hair=u*.009f
+    onDrawBehind {
+        drawRect(backdrop)
+        drawRect(glow)
+        // Deliberate composition: illustrations are cropped by the artwork,
+        // not centred inside a circular backing or repeated template.
+        when(kind) {
+            "spotlight" -> {
+                drawPath(shape(.91f,-.12f,1.13f,.05f,.58f,.91f,-.18f,.70f),bright.copy(alpha=.22f))
+                drawPath(shape(.87f,-.03f,1.03f,.08f,.70f,.83f,.16f,.82f),bright.copy(alpha=.22f))
+                drawPath(shape(.06f,-.10f,.20f,-.08f,.89f,.72f,.49f,.83f),paper.copy(alpha=.10f))
+                drawPath(star(.70f,.30f,.19f),paper)
+                drawPath(star(.40f,.17f,.07f),bright)
+                drawPath(star(.89f,.58f,.065f),paper.copy(alpha=.8f))
+                drawLine(paper.copy(alpha=.45f),pt(.16f,.60f),pt(.86f,.60f),hair)
+            }
+            "theatre" -> {
+                val curtain=Path().apply {
+                    moveTo(0f,0f);lineTo(w*.42f,0f)
+                    cubicTo(w*.34f,h*.34f,w*.12f,h*.57f,0f,h*.82f);close()
+                }
+                drawPath(curtain,mid)
+                for(i in 0..4) {
+                    val x=w*(.035f+i*.065f)
+                    val fold=Path().apply {moveTo(x,0f);quadraticBezierTo(x+w*.045f,h*.23f,x-w*.09f,h*.62f)}
+                    drawPath(fold,bright.copy(alpha=.32f),style=Stroke(hair))
+                }
+                val mask=Path().apply {
+                    moveTo(w*.40f,h*.16f);quadraticBezierTo(w*.65f,h*.23f,w*.86f,h*.09f)
+                    cubicTo(w*.96f,h*.43f,w*.75f,h*.69f,w*.64f,h*.65f)
+                    cubicTo(w*.43f,h*.61f,w*.32f,h*.34f,w*.40f,h*.16f);close()
+                }
+                drawPath(mask,paper)
+                drawOval(mid,pt(.46f,.29f),Size(w*.13f,h*.07f))
+                drawOval(mid,pt(.70f,.25f),Size(w*.13f,h*.07f))
+                val smile=Path().apply {moveTo(w*.53f,h*.43f);quadraticBezierTo(w*.66f,h*.60f,w*.78f,h*.40f);quadraticBezierTo(w*.66f,h*.47f,w*.53f,h*.43f);close()}
+                drawPath(smile,mid)
+                drawPath(star(.92f,.46f,.055f),bright)
+            }
+            "moon" -> {
+                drawCircle(paper,u*.22f,pt(.73f,.27f))
+                drawCircle(lerp(mid,dark,.55f),u*.215f,pt(.82f,.19f))
+                val wave=Path().apply {moveTo(0f,h*.57f);cubicTo(w*.30f,h*.27f,w*.52f,h*.70f,w,h*.41f);lineTo(w,h);lineTo(0f,h);close()}
+                drawPath(wave,bright.copy(alpha=.18f))
+                val wave2=Path().apply {moveTo(0f,h*.72f);cubicTo(w*.37f,h*.39f,w*.67f,h*.84f,w,h*.55f);lineTo(w,h);lineTo(0f,h);close()}
+                drawPath(wave2,mid.copy(alpha=.9f))
+                for(i in 0..4) drawPath(star(.13f+i*.13f,.13f+(i%2)*.16f,.016f+(i%3)*.008f),paper.copy(alpha=.8f))
+            }
+            "stream" -> {
+                drawPath(shape(.34f,.18f,.91f,.05f,1.06f,.50f,.49f,.63f),bright.copy(alpha=.32f))
+                drawPath(shape(.20f,.27f,.82f,.14f,.97f,.62f,.35f,.75f),mid)
+                val frame=shape(.20f,.27f,.82f,.14f,.97f,.62f,.35f,.75f)
+                drawPath(frame,paper.copy(alpha=.68f),style=Stroke(hair))
+                drawPath(shape(.47f,.34f,.67f,.39f,.53f,.53f),paper)
+                for(i in 0..4) drawLine(bright.copy(alpha=.6f),pt(.08f+i*.12f,.08f),pt(.02f+i*.12f,.22f),hair)
+            }
+            "reel" -> {
+                val center=pt(.73f,.32f)
+                drawCircle(bright,u*.34f,center)
+                drawCircle(mid,u*.29f,center)
+                for(i in 0..4) {
+                    val angle=i*kotlin.math.PI*2/5
+                    drawCircle(dark,u*.068f,center+Offset(kotlin.math.cos(angle).toFloat()*u*.17f,kotlin.math.sin(angle).toFloat()*u*.17f))
+                }
+                drawCircle(paper,u*.04f,center)
+                val ribbon=Path().apply {moveTo(-w*.1f,h*.50f);cubicTo(w*.20f,h*.25f,w*.35f,h*.82f,w*.72f,h*.58f)}
+                drawPath(ribbon,bright.copy(alpha=.7f),style=Stroke(u*.105f,cap=StrokeCap.Round))
+                drawPath(ribbon,dark,style=Stroke(u*.060f,cap=StrokeCap.Round))
+            }
+            "flight" -> {
+                drawCircle(paper.copy(alpha=.8f),u*.115f,pt(.21f,.23f))
+                val cloud=Path().apply {moveTo(0f,h*.57f);quadraticBezierTo(w*.12f,h*.29f,w*.26f,h*.53f);quadraticBezierTo(w*.40f,h*.34f,w*.53f,h*.59f);lineTo(w,h*.65f);lineTo(w,h);lineTo(0f,h);close()}
+                drawPath(cloud,bright.copy(alpha=.25f))
+                drawPath(shape(.44f,.31f,.95f,.12f,.74f,.61f,.64f,.43f),paper)
+                drawPath(shape(.64f,.43f,.95f,.12f,.69f,.47f,.74f,.61f),bright)
+                val trail=Path().apply {moveTo(w*.03f,h*.61f);cubicTo(w*.35f,h*.87f,w*.30f,h*.44f,w*.55f,h*.50f)}
+                drawPath(trail,paper.copy(alpha=.6f),style=Stroke(hair,cap=StrokeCap.Round))
+                drawPath(star(.47f,.13f,.045f),paper)
+            }
+            "episodes" -> {
+                for(i in 0..2) {
+                    val x=.14f+i*.24f
+                    val y=.12f+i*.09f
+                    drawRoundRect(mid,pt(x,y),Size(w*.36f,h*.44f),CornerRadius(u*.035f))
+                    drawRoundRect(bright.copy(alpha=.75f),pt(x,y),Size(w*.36f,h*.44f),CornerRadius(u*.035f),style=Stroke(hair))
+                    drawRect(bright.copy(alpha=.2f),pt(x+.035f,y+.065f),Size(w*.29f,h*.23f))
+                    drawLine(paper.copy(alpha=.75f),pt(x+.045f,y+.34f),pt(x+.23f,y+.34f),hair*2)
+                    drawLine(bright,pt(x+.045f,y+.38f),pt(x+.17f,y+.38f),hair)
+                }
+            }
+            "globe","orbit" -> {
+                val c=pt(.74f,.33f);val r=u*.33f
+                drawCircle(bright.copy(alpha=.85f),r,c)
+                if(kind=="globe") {
+                    drawPath(shape(.57f,.10f,.70f,.07f,.77f,.15f,.73f,.23f,.79f,.31f,.68f,.38f,.63f,.30f,.52f,.27f),mid)
+                    drawPath(shape(.84f,.27f,.96f,.26f,.95f,.42f,.87f,.53f,.79f,.45f,.83f,.36f),mid)
+                    drawPath(shape(.66f,.43f,.74f,.43f,.77f,.52f,.71f,.61f,.67f,.53f),mid)
+                    drawOval(paper.copy(alpha=.30f),c-Offset(r*.47f,r),Size(r*.94f,r*2),style=Stroke(hair))
+                    drawOval(paper.copy(alpha=.30f),c-Offset(r,r*.46f),Size(r*2,r*.92f),style=Stroke(hair))
+                } else {
+                    drawOval(mid.copy(alpha=.55f),c-Offset(r*.8f,r*.25f),Size(r*1.6f,r*.5f))
+                    drawOval(paper.copy(alpha=.7f),c-Offset(r*1.4f,r*.43f),Size(r*2.8f,r*.86f),style=Stroke(hair*2))
+                }
+                val route=Path().apply {moveTo(w*.06f,h*.53f);cubicTo(w*.32f,h*.03f,w*.46f,h*.68f,w*.81f,h*.20f)}
+                drawPath(route,paper.copy(alpha=.65f),style=Stroke(hair))
+                drawCircle(paper,u*.018f,pt(.06f,.53f))
+                drawPath(star(.31f,.16f,.055f),paper)
+            }
+            "mystery" -> {
+                drawPath(shape(.12f,.64f,.41f,.04f,.94f,.14f,1f,.76f),mid)
+                drawCircle(bright,u*.24f,pt(.62f,.31f),style=Stroke(u*.045f))
+                drawCircle(paper.copy(alpha=.12f),u*.21f,pt(.62f,.31f))
+                drawLine(bright,pt(.77f,.47f),pt(.94f,.66f),u*.068f,StrokeCap.Round)
+                drawPath(star(.60f,.29f,.04f),paper)
+            }
+            else -> {
+                drawPath(shape(.14f,.68f,.64f,-.10f,.87f,-.10f,.40f,.74f),bright.copy(alpha=.24f))
+                drawPath(shape(.50f,.02f,.94f,.02f,.71f,.31f,.92f,.31f,.38f,.74f,.55f,.39f,.35f,.39f),paper)
+                drawLine(bright,pt(.12f,.44f),pt(.39f,.12f),hair*2)
+                drawLine(bright,pt(.76f,.62f),pt(.97f,.34f),hair)
+            }
+        }
+        // Subtle vignette: no dark contour around individual objects.
+        drawRect(Brush.verticalGradient(0f to Color.Transparent,.58f to Color.Transparent,1f to dark.copy(alpha=.40f)))
+    }
+}
+'''
+p.write_text(s,encoding="utf-8")
+print("Collections: cinematic editorial vector scenes, compact navigation, softer measured blur")
