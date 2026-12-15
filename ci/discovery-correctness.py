@@ -6343,19 +6343,7 @@ s=s.replace(old,old+'''
                 }
             }.orEmpty()
         }''',1)
-# Don't let a nonempty but wrong regional result suppress TMDB phrase search.
-old='''                            val cubHits = withTimeoutOrNull(6_500) { optional { cub.search(type, term, 1) } }.orEmpty()
-                            val result = if (cubHits.isNotEmpty()) cubHits else withTimeoutOrNull(2_000) {
-                                titleHits(type, tmdb("search/$type", mapOf("query" to term))?.rows("results").orEmpty())
-                            }.orEmpty()
-                            hits.addAll(result)'''
-assert s.count(old)==1
-s=s.replace(old,'''                            val regional=async { withTimeoutOrNull(4000) { optional { cub.search(type,term,1) } }.orEmpty() }
-                            val international=async { withTimeoutOrNull(3000) {
-                                titleHits(type,tmdb("search/$type",mapOf("query" to term))?.rows("results").orEmpty())
-                            }.orEmpty() }
-                            hits.addAll(regional.await())
-                            hits.addAll(international.await())''',1)
+# Phrase variants already query CUB and TMDB independently in the earlier patch.
 # An actor search must never remove a matching title or delay an exact match.
 s=s.replace("if (actorRows.isNotEmpty()) actorRows else titleRows","(titleRows + actorRows).distinctBy { it.str(\"id\") }")
 p.write_text(s,encoding="utf-8")
