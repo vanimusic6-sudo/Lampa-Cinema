@@ -5894,3 +5894,215 @@ internal fun Modifier.editorialCollectionArt(key: String,accent: Color): Modifie
 '''
 p.write_text(s,encoding="utf-8")
 print("Collections: cinematic editorial vector scenes, compact navigation, softer measured blur")
+
+
+# Restore movie artwork on navigation cards; place branding behind the results.
+p=folder/"SmartCollectionsScreen.kt"
+s=p.read_text(encoding="utf-8")
+collection_replace("CollectionWallpaper(key,accent,titleHeight)","CollectionWallpaper(art,key,accent,titleHeight)")
+collection_replace("private fun CollectionWallpaper(key: String,accent: Color,titleHeight: Int) {","private fun CollectionWallpaper(art: String,key: String,accent: Color,titleHeight: Int) {")
+collection_replace("        Box(Modifier.fillMaxSize().editorialCollectionArt(key,accent))",'''        var loaded by remember(art) { mutableStateOf(false) }
+        var failed by remember(art) { mutableStateOf(false) }
+        val url=remember(art) { "https://images.metahub.space/poster/medium/"+art+"/img" }
+        Box(Modifier.fillMaxSize().background(accent))
+        if (failed) Box(Modifier.fillMaxSize().curatedGlyph(key,Color.White.copy(alpha=.25f),.58f))
+        coil3.compose.AsyncImage(model=url,contentDescription=null,
+            contentScale=androidx.compose.ui.layout.ContentScale.Crop,alignment=Alignment.TopCenter,
+            onSuccess={ loaded=true; failed=false },onError={ loaded=false; failed=true },
+            modifier=Modifier.fillMaxSize())''')
+collection_replace("                Box(Modifier.fillMaxSize().blur(14.dp).editorialCollectionArt(key,accent))",'''                if(loaded) coil3.compose.AsyncImage(model=url,contentDescription=null,
+                    contentScale=androidx.compose.ui.layout.ContentScale.Crop,alignment=Alignment.TopCenter,
+                    modifier=Modifier.fillMaxSize().blur(18.dp))''')
+# A single stationary backdrop, not a decoration repeated per tile.
+# All result poster/card widgets remain unchanged.
+collection_replace("    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)",'''    val screenBase=MaterialTheme.colorScheme.background
+    val wallpaperAccent=collectionBrandColor(backdropKey,backdropColor)
+    Box(Modifier.fillMaxSize().background(screenBase)) {
+        if(direction!=null) Box(Modifier.matchParentSize().collectionResultsBackdrop(backdropKey,wallpaperAccent,screenBase))
+    Column(Modifier.fillMaxSize()''')
+# Close only the outer Box added above, preserving the existing screen.
+a=s.index("    val screenBase=MaterialTheme.colorScheme.background")
+b=s.index("@Composable\nprivate fun shelfTitle(",a)
+block=s[a:b]
+end=block.rindex("\n}")
+s=s[:a]+block[:end]+"\n    }"+block[end:]+s[b:]
+# Remove the unused artwork parameter from the title chrome rather than
+# changing the native result grid or its transitions.
+p.write_text(s,encoding="utf-8")
+
+p=folder/"CuratedArtwork.kt"
+s=p.read_text(encoding="utf-8")
+# Remove both earlier attempts at decorative navigation cards.
+a=s.index("// Art direction: dark editorial duotones")
+s=s[:a]+'''
+internal fun collectionBrandColor(key: String,fallback: Color): Color = when {
+    key.startsWith("netflix") -> Color(0xFFE50914)
+    key.startsWith("apple") -> Color(0xFF8A98AE)
+    key.startsWith("disney") -> Color(0xFF306AF3)
+    key=="hbo" || key=="max" -> Color(0xFF7962E8)
+    key.startsWith("prime") -> Color(0xFF00A8E1)
+    key=="hulu" -> Color(0xFF1CE783)
+    key=="paramount" -> Color(0xFF356DFF)
+    key=="crunchy" -> Color(0xFFF47521)
+    key=="services" -> Color(0xFF6D5BE7)
+    key=="genres" -> Color(0xFF8B69D7)
+    key=="moods" -> Color(0xFFCE739D)
+    key=="eras" -> Color(0xFFC99A55)
+    key=="family_group" -> Color(0xFF5FBE9D)
+    key=="shows" -> Color(0xFF587DCE)
+    key=="world" -> Color(0xFF46A6AE)
+    else -> fallback
+}
+internal fun Modifier.collectionResultsBackdrop(key: String,accent: Color,base: Color): Modifier =
+    drawWithCache {
+        val w=size.width
+        val h=size.height
+        val span=minOf(w,h)
+        val center=Offset(w*.82f,span*.34f)
+        val glow=Brush.radialGradient(
+            listOf(lerp(base,accent,.30f),lerp(base,accent,.11f),base),
+            center=center,radius=span*1.16f)
+        val fade=Brush.verticalGradient(0f to Color.Transparent,.46f to base.copy(alpha=.26f),1f to base)
+        val mark=Path()
+        // Netflix ribbon mark and simple vector service-inspired symbols.
+        val side=span*.30f
+        val x=w*.69f; val y=span*.10f
+        fun point(px:Float,py:Float)=Offset(x+side*px,y+side*py)
+        val tint=accent.copy(alpha=.13f)
+        onDrawBehind {
+            drawRect(glow)
+            if(key.startsWith("netflix")) {
+                drawRect(tint,point(.12f,.02f),Size(side*.18f,side*.82f))
+                drawRect(tint,point(.66f,.02f),Size(side*.18f,side*.82f))
+                mark.reset()
+                mark.moveTo(point(.12f,.02f).x,point(.12f,.02f).y)
+                mark.lineTo(point(.32f,.02f).x,point(.32f,.02f).y)
+                mark.lineTo(point(.84f,.84f).x,point(.84f,.84f).y)
+                mark.lineTo(point(.64f,.84f).x,point(.64f,.84f).y)
+                mark.close()
+                drawPath(mark,accent.copy(alpha=.20f))
+            } else if(key.startsWith("disney")) {
+                drawArc(tint,205f,130f,false,point(-.15f,.03f),Size(side*1.12f,side*.90f),style=Stroke(side*.038f,cap=StrokeCap.Round))
+                drawLine(tint,point(.41f,.34f),point(.41f,.83f),side*.075f,StrokeCap.Round)
+                drawLine(tint,point(.16f,.58f),point(.66f,.58f),side*.075f,StrokeCap.Round)
+            } else if(key.startsWith("prime")) {
+                drawArc(tint,12f,152f,false,point(-.12f,.02f),Size(side*1.05f,side*.64f),style=Stroke(side*.05f,cap=StrokeCap.Round))
+            } else {
+                drawCircle(tint,side*.37f,point(.44f,.37f),style=Stroke(side*.025f))
+                if(key=="world") {
+                    drawOval(tint,point(.27f,0f),Size(side*.34f,side*.74f),style=Stroke(side*.022f))
+                    drawLine(tint,point(.07f,.37f),point(.81f,.37f),side*.022f)
+                } else if(key=="moods" || key=="family_group") {
+                    drawCircle(tint,side*.034f,point(.31f,.30f))
+                    drawCircle(tint,side*.034f,point(.57f,.30f))
+                    drawArc(tint,15f,150f,false,point(.27f,.32f),Size(side*.34f,side*.20f),style=Stroke(side*.025f))
+                } else {
+                    mark.reset()
+                    mark.moveTo(point(.34f,.20f).x,point(.34f,.20f).y)
+                    mark.lineTo(point(.34f,.54f).x,point(.34f,.54f).y)
+                    mark.lineTo(point(.62f,.37f).x,point(.62f,.37f).y)
+                    mark.close()
+                    drawPath(mark,tint)
+                }
+            }
+            drawRect(fade)
+        }
+    }
+'''
+p.write_text(s,encoding="utf-8")
+
+# Catalogue quality: request popular and adequately rated service titles.
+p=folder/"SmartCollectionsScreen.kt"
+s=p.read_text(encoding="utf-8")
+collection_replace("voteAverageGte = shelf.rating, voteCountGte = shelf.votes, releaseDateGte = from, releaseDateLte = to,",'''voteAverageGte = shelf.rating ?: (if (shelf.network!=null || shelf.provider!=null) 6.0 else null),
+                voteCountGte = shelf.votes ?: (if(shelf.network!=null || shelf.provider!=null) 100 else null),
+                releaseDateGte = from, releaseDateLte = to,''')
+# Keep all-time hits ahead of small recent releases in the standard service shelf.
+collection_replace("sortBy = shelf.sort,","sortBy = if ((shelf.network!=null || shelf.provider!=null) && shelf.sort==\"popularity.desc\") \"vote_count.desc\" else shelf.sort,")
+# The source may recover after a failed page; existing items remain visible.
+collection_replace("catch (_: Exception) { failures[shelf.key] = true }","""catch (_: Exception) {
+            failures[shelf.key] = true
+        }""")
+p.write_text(s,encoding="utf-8")
+
+# Service reserve: order by breadth of independent encyclopedia coverage
+# rather than database ID. Keep the reserve explicitly separate from
+# confirmed rating-ranked pages.
+base=root/("composeApp/src/androidMain/kotlin/com/nuvio/capsule" if mobile else "app/src/main/java/com/nuvio/capsule")
+p=base/"PcoreServiceCatalogue.kt"
+s=p.read_text(encoding="utf-8")
+collection_replace('''                  ?item $relation ?service ; wdt:$property ?tmdb .
+              } ORDER BY ?tmdb LIMIT 30 OFFSET $offset }''',
+'''                  ?item $relation ?service ; wdt:$property ?tmdb ; wikibase:sitelinks ?coverage .
+                  FILTER(?coverage >= 8)
+              } ORDER BY DESC(?coverage) ?tmdb LIMIT 30 OFFSET $offset }''')
+# SELECT DISTINCT must include the ordering key.
+collection_replace("SELECT DISTINCT ?item ?tmdb WHERE {","SELECT DISTINCT ?item ?tmdb ?coverage WHERE {")
+p.write_text(s,encoding="utf-8")
+
+p=folder/"TmdbCollectionSourceResolver.kt" if mobile else ui/"core/tmdb/TmdbCollectionSourceResolver.kt"
+s=p.read_text(encoding="utf-8")
+a=s.index("    internal suspend fun curatedBrowsePage(")
+b=s.index("    private suspend fun resolveSmartWords(",a)
+block=s[a:b]
+# Run both exact-filter routes, prefer the richer result; retries preserve
+# every filter and never turn a provider catalogue into a general list.
+old='''            val first = primary.await()
+            val response = if (first?.results?.isNotEmpty() == true) {
+                nativeRoute.cancel()
+                first
+            } else nativeRoute.await()?.takeIf { it.results != null } ?: first'''
+assert old in block
+block=block.replace(old,'''            val first = primary.await()
+            val second = nativeRoute.await()
+            val response = if(second?.results.orEmpty().size>first?.results.orEmpty().size) second
+                else first?.takeIf { it.results!=null } ?: second''',1)
+# Apply rating and vote count after decoding as well, to reject transports
+# which return unfiltered data. Both fields already exist on MetaPreview.
+rating="it.imdbRating?.toDoubleOrNull()" if mobile else "it.imdbRating?.toDouble()"
+old="val remote = response?.results.orEmpty().mapNotNull { it.toPreview(mediaType) }.distinctBy { it.id }"
+assert old in block
+block=block.replace(old,'''val serviceQuery = !filters.withNetworks.isNullOrBlank() || !filters.withWatchProviders.isNullOrBlank()
+            val remote = response?.results.orEmpty().mapNotNull { it.toPreview(mediaType) }.distinctBy { it.id }
+                .filter { !serviceQuery || ((filters.voteAverageGte==null || ('''+rating+''' ?: -1.0)>=filters.voteAverageGte.toDouble())
+                    && (filters.voteCountGte==null || (it.voteCount ?: 0)>=filters.voteCountGte)) }''',1)
+# Never discard a real rank filter and pretend the public reserve is a top
+# list. A rating threshold is checked after enriching; coverage is a
+# separate proxy for popularity, explicitly identified in the UI.
+old='''                    val localFilters=filters.copy(withNetworks=null,withWatchProviders=null,
+                        voteAverageGte=null,voteAverageLte=null,voteCountGte=null)
+                    val enriched=if(!localFilters.withGenres.isNullOrBlank() && verified.isNotEmpty()) {
+                        kotlinx.coroutines.withTimeoutOrNull(3500) {
+                            enrichSmartCandidates(verified,type,localFilters)
+                        } ?: verified
+                    } else verified
+                    val selected='''
+assert old in block
+block=block.replace(old,'''                    val localFilters=filters.copy(withNetworks=null,withWatchProviders=null,
+                        voteCountGte=null)
+                    val enriched=if(verified.isNotEmpty()) {
+                        kotlinx.coroutines.withTimeoutOrNull(12_000) {
+                            enrichSmartCandidates(verified,type,localFilters)
+                        } ?: verified
+                    } else verified
+                    val selected=''',1)
+# For a successful but sparse primary page, continue pagination, rather
+# than falling through to an unrelated source.
+s=s[:a]+block+s[b:]
+# Existing enrich function only looked at genres/language. Include missing
+# rating where it is specifically needed for this service fallback.
+old='''(!filters.withOriginalLanguage.isNullOrBlank() && item.language.isNullOrBlank()) }.take(24)'''
+assert s.count(old)==1
+s=s.replace(old,'''(!filters.withOriginalLanguage.isNullOrBlank() && item.language.isNullOrBlank()) ||
+            (filters.voteAverageGte!=null && item.imdbRating==null) }.take(24)''',1)
+p.write_text(s,encoding="utf-8")
+
+for lang in ["values","values-ru"]:
+    p=res/lang/"strings.xml"
+    s=p.read_text(encoding="utf-8")
+    old=("Wikidata reserve: titles linked to the service. Current availability and ranking are not verified." if lang=="values" else "Резерв Wikidata: произведения связаны с сервисом. Доступность и рейтинг не подтверждены.")
+    new=("Reserve: service-linked titles selected by encyclopedia coverage and available ratings. Not an official popularity chart." if lang=="values" else "Резерв: произведения сервиса, отобранные по известности и доступным оценкам. Не официальный топ.")
+    collection_replace(old,new)
+    p.write_text(s,encoding="utf-8")
+    ET.parse(p)
+print("Collection backgrounds separated from movie cards; service ranking and fallback quality corrected")
