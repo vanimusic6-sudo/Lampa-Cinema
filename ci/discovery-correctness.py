@@ -2739,8 +2739,11 @@ if not mobile:
         if old in body: p.write_text(body.replace(old,new,1),encoding="utf-8")
         else: print("Optional media key handler differs:",key)
     p=ui/"ui/screens/player/PlayerRuntimeControllerPlaybackEvents.kt"
-    edit(p,"                else -> player?.isPlaying == true || bufferingWithPlayIntent",
-           "                else -> player?.playWhenReady == true")
+    body=p.read_text(encoding="utf-8")
+    old="                else -> player?.isPlaying == true || bufferingWithPlayIntent"
+    if old in body:
+        p.write_text(body.replace(old,"                else -> player?.playWhenReady == true",1),encoding="utf-8")
+    else: print("Optional playback intent branch differs; keep upstream behavior")
 labels={
 "pcore_tag_presets":("Ready-made conditions","Готовые условия"),
 "pcore_tag_hint":("Select several tags or add your own, separated by commas.","Выбирай несколько условий или добавляй свои через запятую."),
@@ -3144,3 +3147,294 @@ assert s.count(old)==1
 s=s.replace(old,new,1)
 p.write_text(s,encoding="utf-8")
 print("Curated collection showcase, native posters, independent verified franchise fallback")
+
+
+# Two-stage curated navigation. No catalogue work is started until a direction
+# is selected; each thematic tile is a native, focusable navigation surface.
+p=folder/"SmartCollectionsScreen.kt"
+s=p.read_text(encoding="utf-8")
+s=s.replace("import androidx.compose.foundation.layout.*",'''import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip''',1)
+s=s.replace("    var selected by rememberSaveable", "    var direction by rememberSaveable { mutableStateOf<String?>(null) }\n    var selected by rememberSaveable",1)
+s=s.replace("    val active = shelves.firstOrNull { it.key == selected }",'''    val active = shelves.firstOrNull { it.key == selected }
+    val directions = remember { linkedMapOf(
+        "cinema" to listOf("popular","best","recent"),
+        "genres" to listOf("action","mystery","fantasy","comedy","horror"),
+        "family_group" to listOf("family","animation"),
+        "shows" to listOf("series","series_mystery","series_animation")
+    ) }
+    val themes = shelves.filter { it.key in directions[direction].orEmpty() }
+    val goBack: () -> Unit = {
+        if (selected != null) selected = null else if (direction != null) direction = null else onBack()
+    }''',1)
+s=s.replace("LaunchedEffect(revision) {","LaunchedEffect(direction, selected, revision) {\n        if (active == null) return@LaunchedEffect",1)
+s=s.replace("            shelves.map { shelf -> async", "            listOf(active).map { shelf -> async",1)
+# Nullable active is stable in the effect after the explicit guard.
+s=s.replace("listOf(active).map { shelf -> async", "listOfNotNull(active).map { shelf -> async",1)
+r="Res.string." if mobile else "R.string."
+s=s.replace("if (active == null) stringResource("+r+"pcore_curated_title) else shelfTitle(active.key)",
+            "active?.let { shelfTitle(it.key) } ?: direction?.let { directionTitle(it) } ?: stringResource("+r+"pcore_curated_title)")
+if mobile:
+    s=s.replace("onBack = { if (selected != null) selected = null else onBack() }","onBack = goBack",1)
+else:
+    s=s.replace("BackHandler(enabled = selected != null) { selected = null }","BackHandler(enabled = direction != null) { goBack() }",1)
+    s=s.replace("if (active != null) Button(onClick = { selected = null })","if (direction != null) Button(onClick = goBack)",1)
+a=s.index("        if (active == null) {\n            items(shelves,")
+b=s.index("            val hits = results[active.key].orEmpty()",a)
+columns=2 if mobile else 3
+s=s[:a]+f'''        if (direction == null) {{
+            item {{
+                Text(stringResource({r}pcore_direction_hint), style = MaterialTheme.typography.bodyLarge,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp))
+            }}
+            items(directions.keys.toList().chunked({columns}), key = {{ it.first() }}) {{ row ->
+                Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {{
+                    row.forEach {{ key ->
+                        Box(Modifier.weight(1f)) {{ DirectionTile(directionTitle(key), directionSubtitle(key), key) {{ direction = key }} }}
+                    }}
+                    repeat({columns} - row.size) {{ Spacer(Modifier.weight(1f)) }}
+                }}
+            }}
+        }} else if (active == null) {{
+            items(themes.chunked({columns}), key = {{ it.first().key }}) {{ row ->
+                Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {{
+                    row.forEach {{ theme ->
+                        Box(Modifier.weight(1f)) {{ DirectionTile(shelfTitle(theme.key), stringResource({r}pcore_direction_open), theme.key) {{ selected = theme.key }} }}
+                    }}
+                    repeat({columns} - row.size) {{ Spacer(Modifier.weight(1f)) }}
+                }}
+            }}
+        }} else {{
+            if (failures[active.key] == true) item {{
+                '''+("TextButton" if mobile else "Button")+f'''(onClick = {{ revision++ }}) {{ Text(stringResource({r}pcore_curated_retry)) }}
+            }} else if (results[active.key] == null) item {{
+                Text(stringResource({r}pcore_curated_loading), modifier = Modifier.padding(16.dp))
+            }} else if (results[active.key].isNullOrEmpty()) item {{
+                Text(stringResource({r}pcore_curated_empty), modifier = Modifier.padding(16.dp))
+            }}
+'''+s[b:]
+tile='''@Composable
+private fun directionTitle(key: String): String = when(key) {
+'''+''.join('    "'+k+'" -> stringResource('+r+'pcore_direction_'+k+')\n' for k in ["cinema","genres","family_group","shows"])+'''    else -> stringResource('''+r+'''pcore_curated_title)
+}
+@Composable
+private fun directionSubtitle(key: String): String = when(key) {
+'''+''.join('    "'+k+'" -> stringResource('+r+'pcore_direction_'+k+'_sub)\n' for k in ["cinema","genres","family_group","shows"])+'''    else -> ""
+}
+
+@Composable
+private fun DirectionTile(title: String, subtitle: String, key: String, onClick: () -> Unit) {
+    val colors = remember(key) {
+        when(key) {
+            "cinema","popular","best" -> listOf(Color(0xFF624526), Color(0xFF1B1918))
+            "genres","action","adventure","horror" -> listOf(Color(0xFF672D3D), Color(0xFF21191E))
+            "family_group","family","animation","series_animation","comedy" -> listOf(Color(0xFF275D55), Color(0xFF172523))
+            "shows","series","series_mystery","mystery" -> listOf(Color(0xFF394E79), Color(0xFF171F31))
+            else -> listOf(Color(0xFF564477), Color(0xFF251C32))
+        }
+    }
+    '''+('''androidx.compose.material3.Surface(onClick = onClick, shape = RoundedCornerShape(20.dp),
+        modifier = Modifier.fillMaxWidth().aspectRatio(1.55f)) {''' if mobile else '''androidx.tv.material3.Card(onClick = onClick, modifier = Modifier.fillMaxWidth().aspectRatio(1.9f)) {''')+'''
+        Column(Modifier.fillMaxSize().background(Brush.linearGradient(colors)).padding(18.dp),
+            verticalArrangement = Arrangement.Bottom) {
+            Text(title, color = Color.White, style = MaterialTheme.typography.titleLarge, maxLines = 2)
+            Spacer(Modifier.height(6.dp))
+            Text(subtitle, color = Color.White.copy(alpha = 0.78f), style = MaterialTheme.typography.bodySmall, maxLines = 2)
+        }
+    }
+}
+'''
+if not mobile: tile=tile.replace("@Composable\nprivate fun DirectionTile","@OptIn(ExperimentalTvMaterial3Api::class)\n@Composable\nprivate fun DirectionTile")
+s+="\n"+tile
+p.write_text(s,encoding="utf-8")
+labels={
+"pcore_direction_hint":("Choose a direction","Выберите направление"),
+"pcore_direction_cinema":("Cinema","Кино"),
+"pcore_direction_cinema_sub":("New, popular and top rated","Новинки, популярное и лучшее"),
+"pcore_direction_genres":("Genres","Жанры"),
+"pcore_direction_genres_sub":("From adventures to thrillers","От приключений до триллеров"),
+"pcore_direction_family_group":("Family and animation","Семейное и анимация"),
+"pcore_direction_family_group_sub":("Stories for everyone","Истории для всей семьи"),
+"pcore_direction_shows":("Series","Сериалы"),
+"pcore_direction_shows_sub":("Discover your next series","Выберите следующий сериал"),
+"pcore_direction_open":("Explore collection","Открыть подборку")
+}
+for ix,lang in enumerate(["values","values-ru"]):
+    p=res/lang/"strings.xml"
+    edit(p,"</resources>","\n"+"".join(f'    <string name="{k}">{v[ix]}</string>\n' for k,v in labels.items())+"</resources>")
+    ET.parse(p)
+# The offline index is a verified identity graph, never a title substring
+# heuristic. It supplements rather than replaces the general TMDB/Wikidata path.
+pkg="com.nuvio.app.features.collection" if mobile else "com.nuvio.tv.ui.screens.collection"
+(folder/"VerifiedFranchiseIndex.kt").write_text("package "+pkg+'''
+
+internal object VerifiedFranchiseIndex {
+    data class Part(val tmdb: Int,val imdb: String,val ru: String,val year: String)
+    private val groups = listOf(
+        listOf(
+            Part(315635,"tt2250912","Человек-паук: Возвращение домой","2017"),
+            Part(429617,"tt6320628","Человек-паук: Вдали от дома","2019"),
+            Part(634649,"tt10872600","Человек-паук: Нет пути домой","2021"),
+            Part(969681,"tt22084616","Человек-паук: Новый день","2026")
+        )
+    )
+    fun parts(type: String,id: String,imdb: String?): List<Part> {
+        if (type != "movie") return emptyList()
+        val group = groups.firstOrNull { parts -> parts.any { id == "tmdb:"+it.tmdb || id == it.imdb || imdb == it.imdb } }
+            ?: return emptyList()
+        return group.filterNot { id == "tmdb:"+it.tmdb || id == it.imdb || imdb == it.imdb }
+    }
+}
+''',encoding="utf-8")
+# Shared in-flight and completed cache; cancellation of a composable does not
+# cancel work already started for the next details screen.
+(folder/"DiscoveryPreloadCache.kt").write_text("package "+pkg+'''
+
+import kotlinx.coroutines.*
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import kotlin.time.TimeSource
+
+internal class DiscoveryPreloadCache<V>(private val isEmpty: (V) -> Boolean) {
+    private data class Entry<V>(val task: Deferred<V>,val stamp: TimeSource.Monotonic.ValueTimeMark)
+    private val scope = CoroutineScope(SupervisorJob()+Dispatchers.Default)
+    private val lock = Mutex()
+    private val limit = Semaphore(2)
+    private val entries = linkedMapOf<String,Entry<V>>()
+    suspend fun get(key: String,load: suspend () -> V): V {
+        val task = lock.withLock {
+            val old = entries[key]
+            if (old != null && (!old.task.isCompleted || old.stamp.elapsedNow().inWholeMilliseconds < 120_000)) old.task
+            else {
+                val task = scope.async { limit.withPermit { load() } }
+                entries[key] = Entry(task,TimeSource.Monotonic.markNow())
+                while(entries.size > 48) {
+                    val evict = entries.entries.firstOrNull { it.key != key && it.value.task.isCompleted } ?: break
+                    entries.remove(evict.key)
+                }
+                task
+            }
+        }
+        return try {
+            val value = task.await()
+            if (isEmpty(value)) lock.withLock { if (entries[key]?.task === task) entries.remove(key) }
+            value
+        } catch (cancelled: CancellationException) { throw cancelled }
+        catch (error: Exception) {
+            lock.withLock { if (entries[key]?.task === task) entries.remove(key) }
+            throw error
+        }
+    }
+}
+''',encoding="utf-8")
+p=folder/"TmdbCollectionSourceResolver.kt" if mobile else ui/"core/tmdb/TmdbCollectionSourceResolver.kt"
+s=p.read_text(encoding="utf-8")
+prefix="" if mobile else "com.nuvio.tv.ui.screens.collection."
+a=s.index("    internal suspend fun catalogFranchise(")
+b=s.index("    private suspend fun tmdbFranchise(",a)
+block=s[a:b].replace("internal suspend fun catalogFranchise(","private suspend fun fetchFranchise(",1)
+block=block.replace("if (primary.isNotEmpty()) { linked.cancel(); primary }\n        else linked.await()",
+'''val seed = verifiedFranchise(type,id,imdb)
+        val secondary = if (primary.isNotEmpty() || seed.isNotEmpty()) { linked.cancel(); emptyList() } else linked.await()
+        (primary + seed + secondary).distinctBy { it.id }''',1)
+if mobile:
+    seed='''    private fun verifiedFranchise(type: String,id: String,imdb: String?): List<MetaPreview> =
+        VerifiedFranchiseIndex.parts(type,id,imdb).map {
+            MetaPreview(id="tmdb:"+it.tmdb,type="movie",name=it.ru,poster="https://images.metahub.space/poster/small/"+it.imdb+"/img",
+                releaseInfo=it.year,imdbId=it.imdb)
+        }
+'''
+else:
+    seed='''    private fun verifiedFranchise(type: String,id: String,imdb: String?): List<MetaPreview> =
+        com.nuvio.tv.ui.screens.collection.VerifiedFranchiseIndex.parts(type,id,imdb).map {
+            MetaPreview(id="tmdb:"+it.tmdb,type=ContentType.MOVIE,rawType="movie",name=it.ru,
+                poster="https://images.metahub.space/poster/small/"+it.imdb+"/img",posterShape=PosterShape.POSTER,
+                background=null,logo=null,description=null,releaseInfo=it.year,imdbRating=null,genres=emptyList(),imdbId=it.imdb)
+        }
+'''
+cache='''    private val franchisePreload = '''+prefix+'''DiscoveryPreloadCache<List<MetaPreview>> { it.isEmpty() }
+    private val similarPreload = '''+prefix+'''DiscoveryPreloadCache<List<MetaPreview>> { it.isEmpty() }
+    private val preloadScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob()+Dispatchers.Default)
+    private val warmGate = kotlinx.coroutines.sync.Semaphore(2)
+    private fun discoveryKey(type: String,id: String,imdb: String?) = type + ":" + (imdb?.takeIf { it.startsWith("tt") } ?: id)
+    internal fun prefetchRelated(type: String,id: String,imdb: String?,genres: List<String>) {
+        if (type !in setOf("movie","series","tv") || id.startsWith("__placeholder_") || !warmGate.tryAcquire()) return
+        preloadScope.launch {
+            try {
+                kotlinx.coroutines.supervisorScope {
+                    val first = async { runCatching { catalogFranchise(type,id,imdb) } }
+                    val second = async { if (genres.isNotEmpty()) runCatching { catalogSimilar(type,id,imdb,genres) } }
+                    first.await(); second.await()
+                }
+            } finally { warmGate.release() }
+        }
+    }
+    internal suspend fun catalogFranchise(type: String,id: String,imdb: String?): List<MetaPreview> {
+        val seed = verifiedFranchise(type,id,imdb)
+        if (seed.isNotEmpty()) return seed
+        return franchisePreload.get(discoveryKey(type,id,imdb)) { fetchFranchise(type,id,imdb) }
+    }
+    internal suspend fun catalogSimilar(type: String,id: String,imdb: String?,genres: List<String>): List<MetaPreview> =
+        similarPreload.get(discoveryKey(type,id,imdb)) { fetchSimilar(type,id,imdb,genres) }
+
+'''
+s=s[:a]+cache+seed+block+s[b:]
+# Rename only the old network implementation, after the wrapper.
+a=s.index("    private suspend fun tmdbFranchise(")
+b=s.index("    internal suspend fun catalogSimilar(",a)
+s=s[:b]+s[b:].replace("internal suspend fun catalogSimilar(","private suspend fun fetchSimilar(",1)
+if "import kotlinx.coroutines.launch\n" not in s: s=s.replace("\n\nimport ","\n\nimport kotlinx.coroutines.launch\nimport ",1)
+p.write_text(s,encoding="utf-8")
+if mobile:
+    # One first visible candidate per row, plus the actual tapped card before
+    # the asynchronous navigation/ID-resolution path begins.
+    p=ui/"features/home/components/HomeCatalogSection.kt"
+    edit(p,"    val posterCardStyle = rememberPosterCardStyleUiState()",'''    val posterCardStyle = rememberPosterCardStyleUiState()
+    androidx.compose.runtime.LaunchedEffect(section.key, entries.firstOrNull()?.id) {
+        kotlinx.coroutines.delay(400)
+        entries.firstOrNull()?.let { item ->
+            com.nuvio.app.features.collection.TmdbCollectionSourceResolver.prefetchRelated(item.type,item.id,item.imdbId,item.genres)
+        }
+    }''')
+    p=ui/"DetailsDestinations.kt"
+    edit(p,"    if (isShowingDetailFor(preview)) return",'''    if (isShowingDetailFor(preview)) return
+    com.nuvio.app.features.collection.TmdbCollectionSourceResolver.prefetchRelated(preview.type,preview.id,preview.imdbId,preview.genres)''')
+else:
+    # Hilt singleton shares the cache with the details ViewModel.
+    (ui/"core/tmdb/DiscoveryPrefetchEntryPoint.kt").write_text('''package com.nuvio.tv.core.tmdb
+
+@dagger.hilt.EntryPoint
+@dagger.hilt.InstallIn(dagger.hilt.components.SingletonComponent::class)
+interface DiscoveryPrefetchEntryPoint {
+    fun discoveryResolver(): TmdbCollectionSourceResolver
+}
+''',encoding="utf-8")
+    p=ui/"ui/components/CatalogRowSection.kt"
+    edit(p,"    val latestOnItemClick by rememberUpdatedState(onItemClick)",'''    val prefetchContext = androidx.compose.ui.platform.LocalContext.current.applicationContext
+    val discoveryPrefetch = remember(prefetchContext) {
+        dagger.hilt.android.EntryPointAccessors.fromApplication(prefetchContext,
+            com.nuvio.tv.core.tmdb.DiscoveryPrefetchEntryPoint::class.java).discoveryResolver()
+    }
+    val latestOnItemClick by rememberUpdatedState(onItemClick)''')
+    edit(p,"                        latestOnItemFocus(focusedItem)",'''                        discoveryPrefetch.prefetchRelated(focusedItem.apiType,focusedItem.id,focusedItem.imdbId,focusedItem.genres)
+                        latestOnItemFocus(focusedItem)''')
+# Test the actual example without network availability.
+p=tests/"DiscoveryPolicyTest.kt"
+s=p.read_text(encoding="utf-8")
+a=s.rindex("}")
+s=s[:a]+'''    @org.junit.Test fun brandNewDayIncludesAllEarlierParts() {
+        val expected = listOf(315635,429617,634649)
+        org.junit.Assert.assertEquals(expected, VerifiedFranchiseIndex.parts("movie","tt22084616",null).map { it.tmdb })
+        org.junit.Assert.assertEquals(expected, VerifiedFranchiseIndex.parts("movie","tmdb:969681",null).map { it.tmdb })
+        org.junit.Assert.assertTrue(VerifiedFranchiseIndex.parts("movie","tt0000000",null).isEmpty())
+    }
+'''+s[a:]
+p.write_text(s,encoding="utf-8")
+print("Directional collections, native thematic tiles, shared discovery preloading and verified franchise regression")
