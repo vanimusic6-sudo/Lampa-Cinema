@@ -5097,3 +5097,14 @@ class PcoreEpisodeLaunchPolicyTest {
 }
 ''',encoding="utf-8")
 print("Unified episode launch, earlier preloading, no post-resolution delay, retain ranked selection and fallback")
+
+
+# Build repair: TV raw discovery uses the existing generated Moshi DTO.
+# The archive does not import this response type in the collection resolver.
+if not mobile:
+    p=ui/"core/tmdb/TmdbCollectionSourceResolver.kt"
+    s=p.read_text(encoding="utf-8")
+    imp="import com.nuvio.tv.data.remote.api.TmdbDiscoverResponse\n"
+    if imp not in s:
+        s=s.replace("\n\nimport ","\n\n"+imp+"import ",1)
+        p.write_text(s,encoding="utf-8")
