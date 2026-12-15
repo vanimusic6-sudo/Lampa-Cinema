@@ -3650,3 +3650,387 @@ s=s[:a]+'''    @org.junit.Test fun preparationWaitsForBothSources() = kotlinx.co
 '''+s[a:]
 p.write_text(s,encoding="utf-8")
 print("Mandatory detail discovery snapshot: parallel sources, bounded enrichment, ready-before-reveal")
+
+
+# ArchiveTune-inspired browsing, independently implemented with Nuvio
+# components. The tile artwork is illustrative; catalogue filters remain real.
+pkg="com.nuvio.app.features.collection" if mobile else "com.nuvio.tv.ui.screens.collection"
+(folder/"CuratedCollections.kt").write_text("package "+pkg+"\n\n"+'''internal data class CuratedShelf(val key: String, val series: Boolean = false, val genres: String? = null,
+    val exclude: String? = null, val rating: Double? = null, val from: String? = null,
+    val to: String? = null, val sort: String = "popularity.desc", val yearMode: String? = null,
+    val votes: Int? = null, val lang: String? = null, val network: String? = null,
+    val provider: String? = null, val art: String, val color: String? = null)
+internal data class CuratedDirection(val key: String,val art: String,val shelves: List<CuratedShelf>)
+internal object CuratedCollections {
+    val directions = listOf(
+        CuratedDirection("highlights", "tt15398776", listOf(
+            CuratedShelf("popular", exclude = "16", art = "tt1375666"),
+            CuratedShelf("year", yearMode = "current", rating = 7.0, votes = 100, sort = "vote_average.desc", art = "tt15398776"),
+            CuratedShelf("last_year", yearMode = "previous", rating = 7.0, votes = 100, sort = "vote_average.desc", art = "tt15239678"),
+            CuratedShelf("new", yearMode = "recent", sort = "primary_release_date.desc", art = "tt15239678"),
+            CuratedShelf("best", rating = 8.0, votes = 1000, sort = "vote_average.desc", art = "tt0111161"),
+            CuratedShelf("hits", votes = 5000, sort = "vote_count.desc", art = "tt0468569"),
+            CuratedShelf("recent_series", series = true, yearMode = "current", votes = 50, art = "tt4574334")
+        )),
+        CuratedDirection("genres", "tt0133093", listOf(
+            CuratedShelf("action", genres = "28", art = "tt0133093"),
+            CuratedShelf("adventure", genres = "12", art = "tt0167260"),
+            CuratedShelf("mystery", genres = "9648", art = "tt1130884"),
+            CuratedShelf("thriller", genres = "53", art = "tt0114369"),
+            CuratedShelf("crime", genres = "80", art = "tt0110912"),
+            CuratedShelf("scifi", genres = "878", art = "tt0816692"),
+            CuratedShelf("fantasy", genres = "14", art = "tt0120737"),
+            CuratedShelf("comedy", genres = "35", art = "tt1119646"),
+            CuratedShelf("horror", genres = "27", art = "tt0070047"),
+            CuratedShelf("drama", genres = "18", art = "tt0111161"),
+            CuratedShelf("romance", genres = "10749", art = "tt0338013"),
+            CuratedShelf("history", genres = "36", art = "tt0172495"),
+            CuratedShelf("war", genres = "10752", art = "tt0120815"),
+            CuratedShelf("western", genres = "37", art = "tt0060196"),
+            CuratedShelf("documentary", genres = "99", art = "tt0497116"),
+            CuratedShelf("music", genres = "10402", art = "tt2582802")
+        )),
+        CuratedDirection("moods", "tt0110912", listOf(
+            CuratedShelf("comfort", genres = "10751|35", rating = 6.5, art = "tt1979320"),
+            CuratedShelf("laugh", genres = "35", rating = 7.0, art = "tt1119646"),
+            CuratedShelf("tension", genres = "53,9648", rating = 6.5, art = "tt1130884"),
+            CuratedShelf("dark", genres = "80,53", rating = 6.5, art = "tt0114369"),
+            CuratedShelf("mind", genres = "18,878", rating = 7.0, art = "tt0816692"),
+            CuratedShelf("escape", genres = "14,12", art = "tt0120737"),
+            CuratedShelf("energy", genres = "28,53", art = "tt2911666"),
+            CuratedShelf("date", genres = "10749,35", art = "tt1045658"),
+            CuratedShelf("tears", genres = "18,10749", rating = 7.0, art = "tt0338013"),
+            CuratedShelf("scary", genres = "27,53", art = "tt0070047"),
+            CuratedShelf("epic", genres = "12,36", art = "tt0172495"),
+            CuratedShelf("wonder", genres = "878,12", art = "tt0816692")
+        )),
+        CuratedDirection("services", "tt10986410", listOf(
+            CuratedShelf("apple_top", series = true, network = "2552", rating = 7.0, votes = 50, sort = "vote_average.desc", art = "tt10986410", color = "555762"),
+            CuratedShelf("apple_movies", provider = "350", art = "tt10366460", color = "555762"),
+            CuratedShelf("netflix", series = true, network = "213", art = "tt4574334", color = "842D3C"),
+            CuratedShelf("netflix_movies", provider = "8|1796", art = "tt7653254", color = "842D3C"),
+            CuratedShelf("netflix_top", series = true, network = "213", rating = 7.0, votes = 100, sort = "vote_average.desc", art = "tt4574334", color = "842D3C"),
+            CuratedShelf("disney", series = true, network = "2739", art = "tt8111088", color = "284A8C"),
+            CuratedShelf("disney_movies", provider = "337", art = "tt0910970", color = "284A8C"),
+            CuratedShelf("hbo", series = true, network = "49", rating = 7.0, votes = 100, sort = "vote_average.desc", art = "tt0944947", color = "45385F"),
+            CuratedShelf("prime", provider = "9", art = "tt2911666", color = "1D6485"),
+            CuratedShelf("prime_series", series = true, provider = "9", art = "tt1190634", color = "1D6485"),
+            CuratedShelf("hulu", series = true, provider = "15", art = "tt14452776", color = "2B704D"),
+            CuratedShelf("paramount", series = true, provider = "2303|2616", art = "tt9184986", color = "315B9C"),
+            CuratedShelf("max", provider = "1899", art = "tt0468569", color = "45385F"),
+            CuratedShelf("crunchy", series = true, provider = "283", genres = "16", art = "tt2560140", color = "A05227")
+        )),
+        CuratedDirection("eras", "tt0088763", listOf(
+            CuratedShelf("classic", to = "1969-12-31", rating = 7.0, art = "tt0060196"),
+            CuratedShelf("era1970", from = "1970-01-01", to = "1979-12-31", rating = 7.0, art = "tt0076759"),
+            CuratedShelf("era1980", from = "1980-01-01", to = "1989-12-31", rating = 7.0, art = "tt0088763"),
+            CuratedShelf("era1990", from = "1990-01-01", to = "1999-12-31", rating = 7.0, art = "tt0110912"),
+            CuratedShelf("era2000", from = "2000-01-01", to = "2009-12-31", rating = 7.0, art = "tt0133093"),
+            CuratedShelf("era2010", from = "2010-01-01", to = "2019-12-31", rating = 7.0, art = "tt1375666"),
+            CuratedShelf("era2020", from = "2020-01-01", to = "2029-12-31", rating = 7.0, art = "tt15239678")
+        )),
+        CuratedDirection("family_group", "tt0910970", listOf(
+            CuratedShelf("family", genres = "10751", art = "tt1979320"),
+            CuratedShelf("animation", genres = "16", art = "tt0910970"),
+            CuratedShelf("animation_top", genres = "16", rating = 7.5, votes = 100, sort = "vote_average.desc", art = "tt0245429"),
+            CuratedShelf("animation_comedy", genres = "16,35", art = "tt0114709"),
+            CuratedShelf("animation_adventure", genres = "16,12", art = "tt0266543"),
+            CuratedShelf("anime", genres = "16", lang = "ja", art = "tt0245429"),
+            CuratedShelf("animation_series", series = true, genres = "16", art = "tt0096697"),
+            CuratedShelf("kids_series", series = true, genres = "10762", art = "tt7678620")
+        )),
+        CuratedDirection("shows", "tt0903747", listOf(
+            CuratedShelf("series", series = true, exclude = "16", art = "tt0903747"),
+            CuratedShelf("series_top", series = true, rating = 8.0, votes = 1000, sort = "vote_average.desc", art = "tt0903747"),
+            CuratedShelf("series_crime", series = true, genres = "80", art = "tt0903747"),
+            CuratedShelf("series_mystery", series = true, genres = "9648", art = "tt1475582"),
+            CuratedShelf("series_scifi", series = true, genres = "10765", art = "tt4574334"),
+            CuratedShelf("series_action", series = true, genres = "10759", art = "tt8111088"),
+            CuratedShelf("series_comedy", series = true, genres = "35", art = "tt0108778"),
+            CuratedShelf("series_drama", series = true, genres = "18", art = "tt0903747"),
+            CuratedShelf("series_doc", series = true, genres = "99", art = "tt0795176"),
+            CuratedShelf("series_history", series = true, genres = "10768", art = "tt0185906")
+        )),
+        CuratedDirection("world", "tt6751668", listOf(
+            CuratedShelf("russian", lang = "ru", art = "tt0118759"),
+            CuratedShelf("korean", lang = "ko", art = "tt6751668"),
+            CuratedShelf("japanese", lang = "ja", exclude = "16", art = "tt0047478"),
+            CuratedShelf("french", lang = "fr", art = "tt0211915"),
+            CuratedShelf("spanish", lang = "es", art = "tt0457430"),
+            CuratedShelf("italian", lang = "it", art = "tt0118799"),
+            CuratedShelf("indian", lang = "hi", art = "tt1187043"),
+            CuratedShelf("korean_shows", series = true, lang = "ko", art = "tt10919420"),
+            CuratedShelf("turkish", series = true, lang = "tr", art = "tt4276680")
+        ))
+    )
+    val shelves = directions.flatMap { it.shelves }
+    fun yearBounds(shelf: CuratedShelf, year: Int): Pair<String?,String?> = when(shelf.yearMode) {
+        "current" -> "$year-01-01" to "$year-12-31"
+        "previous" -> "${year-1}-01-01" to "${year-1}-12-31"
+        "recent" -> "${year-1}-01-01" to "$year-12-31"
+        else -> shelf.from to shelf.to
+    }
+}''',encoding="utf-8")
+p=folder/"SmartCollectionsScreen.kt"
+s=p.read_text(encoding="utf-8")
+r="Res.string." if mobile else "R.string."
+a=s.index("    val directions = remember { linkedMapOf(")
+b=s.index("    val goBack:",a)
+s=s[:a]+'''    val directions = CuratedCollections.directions
+    val themes = directions.firstOrNull { it.key == direction }?.shelves.orEmpty()
+    val loadedPages = remember { mutableStateMapOf<String,Int>() }
+    val requestedPages = remember { mutableStateMapOf<String,Int>() }
+    val hasMore = remember { mutableStateMapOf<String,Boolean>() }
+    val requestPage = requestedPages[selected] ?: 1
+    val year = '''+("com.nuvio.app.features.watchprogress.CurrentDateProvider.todayIsoDate().take(4).toInt()" if mobile else "java.time.LocalDate.now().year")+'''
+'''+s[b:]
+s=s.replace("suspend fun load(shelf: CuratedShelf): List<MetaPreview> {","suspend fun load(shelf: CuratedShelf, page: Int): Pair<List<MetaPreview>,Boolean> {\n        val (from,to) = CuratedCollections.yearBounds(shelf,year)",1)
+s=s.replace("voteAverageGte = shelf.rating, releaseDateGte = shelf.from))",
+'''voteAverageGte = shelf.rating, voteCountGte = shelf.votes, releaseDateGte = from, releaseDateLte = to,
+                withOriginalLanguage = shelf.lang, withNetworks = shelf.network,
+                withWatchProviders = shelf.provider, watchRegion = if (shelf.provider != null) "US" else null))''',1)
+if mobile:
+    s=s.replace("return TmdbCollectionSourceResolver.resolve(source, 1).items",
+                "val loaded = TmdbCollectionSourceResolver.resolve(source,page)\n        return loaded.items to (loaded.nextSkip != null)",1)
+else:
+    s=s.replace("return viewModel.previewSmartCollection(source)","return viewModel.curatedPage(source,page)",1)
+    pvm=ui/"ui/screens/collection/CollectionManagementViewModel.kt"
+    edit(pvm,"    suspend fun previewSmartCollection(source:",'''    internal suspend fun curatedPage(source: com.nuvio.tv.domain.model.TmdbCollectionSource, page: Int):
+        Pair<List<com.nuvio.tv.domain.model.MetaPreview>,Boolean> {
+        val result = smartResolver.resolve(source,page).first { it !is com.nuvio.tv.core.network.NetworkResult.Loading }
+        return when(result) {
+            is com.nuvio.tv.core.network.NetworkResult.Success -> result.data.items to result.data.hasMore
+            else -> error("CATALOG_REQUEST_FAILED")
+        }
+    }
+
+    suspend fun previewSmartCollection(source:''')
+a=s.index("    LaunchedEffect(direction, selected, revision)")
+b=s.index("    NuvioScreen {" if mobile else "    BackHandler(",a)
+s=s[:a]+'''    LaunchedEffect(selected, requestPage, revision) {
+        val shelf = active ?: return@LaunchedEffect
+        if ((loadedPages[shelf.key] ?: 0) >= requestPage) return@LaunchedEffect
+        failures.remove(shelf.key)
+        try {
+            val (items,more) = kotlinx.coroutines.withTimeoutOrNull(22_000) { load(shelf,requestPage) }
+                ?: error("CATALOG_TIMEOUT")
+            val existing = results[shelf.key].orEmpty()
+            val merged = (existing+items).distinctBy { it.id }
+            results[shelf.key] = merged
+            loadedPages[shelf.key] = requestPage
+            hasMore[shelf.key] = more && merged.size > existing.size
+        } catch (cancelled: CancellationException) { throw cancelled }
+        catch (_: Exception) { failures[shelf.key] = true }
+    }
+'''+s[b:]
+# Browse pages: a compact, image-led card grid rather than huge flat tiles.
+s=s.replace("items(directions.keys.toList().chunked(", "items(directions.chunked(",1)
+s=s.replace("key = { it.first() }) { row ->","key = { it.first().key }) { row ->",1)
+s=s.replace("row.forEach { key ->\n                        Box(Modifier.weight(1f)) { DirectionTile(directionTitle(key), directionSubtitle(key), key) { direction = key } }",
+'''row.forEach { group ->
+                        Box(Modifier.weight(1f)) {
+                            DirectionTile(directionTitle(group.key), directionSubtitle(group.key), group.key, group.art, null) { direction = group.key }
+                        }''',1)
+s=s.replace("DirectionTile(shelfTitle(theme.key), stringResource("+r+"pcore_direction_open), theme.key)",
+'''DirectionTile(shelfTitle(theme.key), "", theme.key, theme.art, theme.color)''',1)
+# Metadata disclaimer only on a results page; mood shelves are genre-based.
+anchor="            val hits = results[active.key].orEmpty()"
+assert s.count(anchor)==1
+s=s.replace(anchor,'''            if (active.provider != null || active.network != null || active.sort == "vote_average.desc" || direction == "moods") item {
+                val label = when {
+                    active.provider != null -> stringResource('''+r+'''pcore_browse_provider)
+                    active.network != null -> stringResource('''+r+'''pcore_browse_network)
+                    direction == "moods" -> stringResource('''+r+'''pcore_browse_mood)
+                    else -> stringResource('''+r+'''pcore_browse_rank)
+                }
+                Text(label, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 12.dp))
+            }
+'''+anchor,1)
+# Explicit next-page action; no repeating the same page and no requests for
+# the dozens of shelves that are not currently selected.
+a=s.index("            val hits = results[active.key].orEmpty()")
+b=s.index("\n        }\n    }\n}",a)
+s=s[:b]+'''
+            if (hasMore[active.key] == true && failures[active.key] != true) item {
+                val waiting = (loadedPages[active.key] ?: 0) < requestPage
+                '''+("TextButton" if mobile else "Button")+'''(enabled = !waiting, onClick = {
+                    requestedPages[active.key] = (loadedPages[active.key] ?: 1)+1
+                }) {
+                    Text(stringResource(if (waiting) '''+r+'''pcore_curated_loading else '''+r+'''pcore_browse_more))
+                }
+            }
+'''+s[b:]
+# Rebuild the resource mappings and tile implementation, preserving the
+# already working native result-card renderer.
+a=s.index("@Composable\nprivate fun shelfTitle(")
+b=s.index("@Composable\nprivate fun CuratedPoster(",a)
+c=s.index("@Composable\nprivate fun directionTitle(",b)
+poster=s[b:c]
+mapping='''@Composable
+private fun shelfTitle(key: String): String = when (key) {
+    "popular" -> stringResource(RESOURCEpcore_browse_popular)
+    "year" -> stringResource(RESOURCEpcore_browse_year)
+    "last_year" -> stringResource(RESOURCEpcore_browse_last_year)
+    "new" -> stringResource(RESOURCEpcore_browse_new)
+    "best" -> stringResource(RESOURCEpcore_browse_best)
+    "hits" -> stringResource(RESOURCEpcore_browse_hits)
+    "recent_series" -> stringResource(RESOURCEpcore_browse_recent_series)
+    "action" -> stringResource(RESOURCEpcore_browse_action)
+    "adventure" -> stringResource(RESOURCEpcore_browse_adventure)
+    "mystery" -> stringResource(RESOURCEpcore_browse_mystery)
+    "thriller" -> stringResource(RESOURCEpcore_browse_thriller)
+    "crime" -> stringResource(RESOURCEpcore_browse_crime)
+    "scifi" -> stringResource(RESOURCEpcore_browse_scifi)
+    "fantasy" -> stringResource(RESOURCEpcore_browse_fantasy)
+    "comedy" -> stringResource(RESOURCEpcore_browse_comedy)
+    "horror" -> stringResource(RESOURCEpcore_browse_horror)
+    "drama" -> stringResource(RESOURCEpcore_browse_drama)
+    "romance" -> stringResource(RESOURCEpcore_browse_romance)
+    "history" -> stringResource(RESOURCEpcore_browse_history)
+    "war" -> stringResource(RESOURCEpcore_browse_war)
+    "western" -> stringResource(RESOURCEpcore_browse_western)
+    "documentary" -> stringResource(RESOURCEpcore_browse_documentary)
+    "music" -> stringResource(RESOURCEpcore_browse_music)
+    "comfort" -> stringResource(RESOURCEpcore_browse_comfort)
+    "laugh" -> stringResource(RESOURCEpcore_browse_laugh)
+    "tension" -> stringResource(RESOURCEpcore_browse_tension)
+    "dark" -> stringResource(RESOURCEpcore_browse_dark)
+    "mind" -> stringResource(RESOURCEpcore_browse_mind)
+    "escape" -> stringResource(RESOURCEpcore_browse_escape)
+    "energy" -> stringResource(RESOURCEpcore_browse_energy)
+    "date" -> stringResource(RESOURCEpcore_browse_date)
+    "tears" -> stringResource(RESOURCEpcore_browse_tears)
+    "scary" -> stringResource(RESOURCEpcore_browse_scary)
+    "epic" -> stringResource(RESOURCEpcore_browse_epic)
+    "wonder" -> stringResource(RESOURCEpcore_browse_wonder)
+    "apple_top" -> stringResource(RESOURCEpcore_browse_apple_top)
+    "apple_movies" -> stringResource(RESOURCEpcore_browse_apple_movies)
+    "netflix" -> stringResource(RESOURCEpcore_browse_netflix)
+    "netflix_movies" -> stringResource(RESOURCEpcore_browse_netflix_movies)
+    "netflix_top" -> stringResource(RESOURCEpcore_browse_netflix_top)
+    "disney" -> stringResource(RESOURCEpcore_browse_disney)
+    "disney_movies" -> stringResource(RESOURCEpcore_browse_disney_movies)
+    "hbo" -> stringResource(RESOURCEpcore_browse_hbo)
+    "prime" -> stringResource(RESOURCEpcore_browse_prime)
+    "prime_series" -> stringResource(RESOURCEpcore_browse_prime_series)
+    "hulu" -> stringResource(RESOURCEpcore_browse_hulu)
+    "paramount" -> stringResource(RESOURCEpcore_browse_paramount)
+    "max" -> stringResource(RESOURCEpcore_browse_max)
+    "crunchy" -> stringResource(RESOURCEpcore_browse_crunchy)
+    "classic" -> stringResource(RESOURCEpcore_browse_classic)
+    "era1970" -> stringResource(RESOURCEpcore_browse_era1970)
+    "era1980" -> stringResource(RESOURCEpcore_browse_era1980)
+    "era1990" -> stringResource(RESOURCEpcore_browse_era1990)
+    "era2000" -> stringResource(RESOURCEpcore_browse_era2000)
+    "era2010" -> stringResource(RESOURCEpcore_browse_era2010)
+    "era2020" -> stringResource(RESOURCEpcore_browse_era2020)
+    "family" -> stringResource(RESOURCEpcore_browse_family)
+    "animation" -> stringResource(RESOURCEpcore_browse_animation)
+    "animation_top" -> stringResource(RESOURCEpcore_browse_animation_top)
+    "animation_comedy" -> stringResource(RESOURCEpcore_browse_animation_comedy)
+    "animation_adventure" -> stringResource(RESOURCEpcore_browse_animation_adventure)
+    "anime" -> stringResource(RESOURCEpcore_browse_anime)
+    "animation_series" -> stringResource(RESOURCEpcore_browse_animation_series)
+    "kids_series" -> stringResource(RESOURCEpcore_browse_kids_series)
+    "series" -> stringResource(RESOURCEpcore_browse_series)
+    "series_top" -> stringResource(RESOURCEpcore_browse_series_top)
+    "series_crime" -> stringResource(RESOURCEpcore_browse_series_crime)
+    "series_mystery" -> stringResource(RESOURCEpcore_browse_series_mystery)
+    "series_scifi" -> stringResource(RESOURCEpcore_browse_series_scifi)
+    "series_action" -> stringResource(RESOURCEpcore_browse_series_action)
+    "series_comedy" -> stringResource(RESOURCEpcore_browse_series_comedy)
+    "series_drama" -> stringResource(RESOURCEpcore_browse_series_drama)
+    "series_doc" -> stringResource(RESOURCEpcore_browse_series_doc)
+    "series_history" -> stringResource(RESOURCEpcore_browse_series_history)
+    "russian" -> stringResource(RESOURCEpcore_browse_russian)
+    "korean" -> stringResource(RESOURCEpcore_browse_korean)
+    "japanese" -> stringResource(RESOURCEpcore_browse_japanese)
+    "french" -> stringResource(RESOURCEpcore_browse_french)
+    "spanish" -> stringResource(RESOURCEpcore_browse_spanish)
+    "italian" -> stringResource(RESOURCEpcore_browse_italian)
+    "indian" -> stringResource(RESOURCEpcore_browse_indian)
+    "korean_shows" -> stringResource(RESOURCEpcore_browse_korean_shows)
+    "turkish" -> stringResource(RESOURCEpcore_browse_turkish)
+    else -> stringResource(RESOURCEpcore_curated_title)
+}
+@Composable
+private fun directionTitle(key: String): String = when (key) {
+    "highlights" -> stringResource(RESOURCEpcore_browse_dir_highlights)
+    "genres" -> stringResource(RESOURCEpcore_browse_dir_genres)
+    "moods" -> stringResource(RESOURCEpcore_browse_dir_moods)
+    "services" -> stringResource(RESOURCEpcore_browse_dir_services)
+    "eras" -> stringResource(RESOURCEpcore_browse_dir_eras)
+    "family_group" -> stringResource(RESOURCEpcore_browse_dir_family_group)
+    "shows" -> stringResource(RESOURCEpcore_browse_dir_shows)
+    "world" -> stringResource(RESOURCEpcore_browse_dir_world)
+    else -> stringResource(RESOURCEpcore_curated_title)
+}
+@Composable
+private fun directionSubtitle(key: String): String = when (key) {
+    "highlights" -> stringResource(RESOURCEpcore_browse_sub_highlights)
+    "genres" -> stringResource(RESOURCEpcore_browse_sub_genres)
+    "moods" -> stringResource(RESOURCEpcore_browse_sub_moods)
+    "services" -> stringResource(RESOURCEpcore_browse_sub_services)
+    "eras" -> stringResource(RESOURCEpcore_browse_sub_eras)
+    "family_group" -> stringResource(RESOURCEpcore_browse_sub_family_group)
+    "shows" -> stringResource(RESOURCEpcore_browse_sub_shows)
+    "world" -> stringResource(RESOURCEpcore_browse_sub_world)
+    else -> stringResource(RESOURCEpcore_curated_title)
+}
+'''.replace("RESOURCE",r)
+tile='''@Composable
+private fun DirectionTile(title: String, subtitle: String, key: String, art: String, color: String?, onClick: () -> Unit) {
+    val palette = remember { listOf(0xFF59689AL,0xFF286C66L,0xFF82513DL,0xFF71456EL,0xFF496D44L,
+        0xFF365E8AL,0xFF91534EL,0xFF69538AL,0xFF536B78L,0xFF827039L) }
+    val accent = remember(key,color) {
+        Color(color?.toLongOrNull(16)?.let { it or 0xFF000000L } ?: palette[(key.hashCode() ushr 1)%palette.size])
+    }
+    val dark = androidx.compose.ui.graphics.lerp(accent,Color(0xFF16181E),0.48f)
+    val artworkUrl = remember(art) { "https://images.metahub.space/poster/small/"+art+"/img" }
+    '''+('''androidx.compose.material3.Surface(onClick = onClick, shape = RoundedCornerShape(20.dp),
+        modifier = Modifier.fillMaxWidth().height(if (subtitle.isBlank()) 108.dp else 126.dp)) {''' if mobile else '''androidx.tv.material3.Card(onClick = onClick, modifier = Modifier.fillMaxWidth().height(if (subtitle.isBlank()) 132.dp else 150.dp)) {''')+'''
+        Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(listOf(dark,accent)))) {
+            Box(Modifier.align(Alignment.CenterEnd).padding(end = 10.dp)
+                .size('''+("60.dp" if mobile else "88.dp")+''').clip(RoundedCornerShape(15.dp)).background(accent)) {
+                coil3.compose.AsyncImage(model = artworkUrl, contentDescription = null,
+                    contentScale = androidx.compose.ui.layout.ContentScale.Crop, modifier = Modifier.fillMaxSize())
+            }
+            Column(Modifier.align(Alignment.BottomStart).fillMaxWidth()
+                .padding(start = 13.dp, end = '''+("78.dp" if mobile else "112.dp")+''', bottom = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                Text(title, color = Color.White, style = MaterialTheme.typography.titleMedium,
+                    fontWeight = androidx.compose.ui.text.font.FontWeight.Bold, maxLines = 3,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                if (subtitle.isNotBlank()) Text(subtitle,color = Color.White.copy(alpha=0.82f),
+                    style = MaterialTheme.typography.bodySmall,maxLines=2,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+            }
+        }
+    }
+}
+'''
+if not mobile: tile="@OptIn(ExperimentalTvMaterial3Api::class)\n"+tile
+s=s[:a]+mapping+"\n"+poster+"\n"+tile
+p.write_text(s,encoding="utf-8")
+labels={"pcore_browse_more":["Load more","Ещё фильмы и сериалы"],"pcore_browse_provider":["Availability catalogue · US region","Каталог доступности · регион США"],"pcore_browse_network":["TMDB network catalogue · not an official chart","Каталог TMDB · не официальный чарт"],"pcore_browse_rank":["Based on TMDB ratings and votes","По оценкам и голосам TMDB"],"pcore_browse_mood":["Selected genre combinations","Подборки по сочетаниям жанров"],"pcore_browse_count":["Collections","Подборок"],"pcore_browse_dir_highlights":["Highlights","Главное"],"pcore_browse_sub_highlights":["New and notable","Новое и лучшее"],"pcore_browse_popular":["Popular movies","Популярное кино"],"pcore_browse_year":["Best of this year","Самое яркое за год"],"pcore_browse_last_year":["Best of last year","Лучшее прошлого года"],"pcore_browse_new":["Recent movies","Свежие фильмы"],"pcore_browse_best":["Movies rated 8+","Кино с оценкой 8+"],"pcore_browse_hits":["All-time hits","Хиты всех времён"],"pcore_browse_recent_series":["Series this year","Сериалы этого года"],"pcore_browse_dir_genres":["Genres","Жанры"],"pcore_browse_sub_genres":["Explore movie genres","От боевиков до артхауса"],"pcore_browse_action":["Action","Боевики"],"pcore_browse_adventure":["Adventure","Приключения"],"pcore_browse_mystery":["Mystery","Детективы"],"pcore_browse_thriller":["Thrillers","Триллеры"],"pcore_browse_crime":["Crime","Криминал"],"pcore_browse_scifi":["Science fiction","Фантастика"],"pcore_browse_fantasy":["Fantasy","Фэнтези"],"pcore_browse_comedy":["Comedy","Комедии"],"pcore_browse_horror":["Horror","Ужасы"],"pcore_browse_drama":["Drama","Драмы"],"pcore_browse_romance":["Romance","Мелодрамы"],"pcore_browse_history":["History","Исторические"],"pcore_browse_war":["War","Военные"],"pcore_browse_western":["Westerns","Вестерны"],"pcore_browse_documentary":["Documentaries","Документальные"],"pcore_browse_music":["Music","Музыкальные"],"pcore_browse_dir_moods":["Moods","Под настроение"],"pcore_browse_sub_moods":["For every kind of evening","Кино для разных вечеров"],"pcore_browse_comfort":["Cozy evening","Для уютного вечера"],"pcore_browse_laugh":["Time to laugh","Хочется посмеяться"],"pcore_browse_tension":["Edge of your seat","Держит в напряжении"],"pcore_browse_dark":["Dark stories","Мрачные истории"],"pcore_browse_mind":["Food for thought","Есть о чём подумать"],"pcore_browse_escape":["Escape to another world","Уйти в другой мир"],"pcore_browse_energy":["Adrenaline","Адреналин"],"pcore_browse_date":["Date night","Романтический вечер"],"pcore_browse_tears":["Moving dramas","Трогательные драмы"],"pcore_browse_scary":["Scary night","Страшная ночь"],"pcore_browse_epic":["Epic stories","Масштабные истории"],"pcore_browse_wonder":["Sci-fi adventures","Фантастические приключения"],"pcore_browse_dir_services":["Streaming","Стриминги"],"pcore_browse_sub_services":["Apple TV, Netflix and more","Apple TV, Netflix и другие"],"pcore_browse_apple_top":["Top Apple TV","Топ Apple TV"],"pcore_browse_apple_movies":["Apple TV movies","Кино Apple TV"],"pcore_browse_netflix":["From Netflix","Привет от Netflix"],"pcore_browse_netflix_movies":["Netflix movies","Фильмы Netflix"],"pcore_browse_netflix_top":["Top Netflix series","Лучшие сериалы Netflix"],"pcore_browse_disney":["Disney+ world","Мир Disney+"],"pcore_browse_disney_movies":["Disney+ movies","Кино Disney+"],"pcore_browse_hbo":["Best of HBO","Лучшее от HBO"],"pcore_browse_prime":["Prime Video","Prime Video"],"pcore_browse_prime_series":["Prime Video series","Сериалы Prime Video"],"pcore_browse_hulu":["Hulu series","Сериалы Hulu"],"pcore_browse_paramount":["Paramount+","Paramount+"],"pcore_browse_max":["HBO Max movies","Кино HBO Max"],"pcore_browse_crunchy":["Crunchyroll anime","Аниме Crunchyroll"],"pcore_browse_dir_eras":["By era","По эпохам"],"pcore_browse_sub_eras":["From classics to today","От классики до наших дней"],"pcore_browse_classic":["Before the 1970s","Классика до 1970-х"],"pcore_browse_era1970":["Movies of the 1970s","Кино 70-х"],"pcore_browse_era1980":["Movies of the 1980s","Кино 80-х"],"pcore_browse_era1990":["Movies of the 1990s","Кино 90-х"],"pcore_browse_era2000":["Movies of the 2000s","Кино 2000-х"],"pcore_browse_era2010":["Movies of the 2010s","Кино 2010-х"],"pcore_browse_era2020":["Movies of the 2020s","Кино 2020-х"],"pcore_browse_dir_family_group":["Family & animation","Семейное и анимация"],"pcore_browse_sub_family_group":["For all ages","Для всех возрастов"],"pcore_browse_family":["Family movies","Семейное кино"],"pcore_browse_animation":["Animated movies","Мультфильмы"],"pcore_browse_animation_top":["Top animation","Лучшая анимация"],"pcore_browse_animation_comedy":["Animated comedies","Весёлые мультфильмы"],"pcore_browse_animation_adventure":["Animated adventures","Мультиприключения"],"pcore_browse_anime":["Japanese anime","Японское аниме"],"pcore_browse_animation_series":["Animated series","Мультсериалы"],"pcore_browse_kids_series":["Kids shows","Детские сериалы"],"pcore_browse_dir_shows":["Series","Сериалы"],"pcore_browse_sub_shows":["Stories over several nights","Истории на несколько вечеров"],"pcore_browse_series":["Popular series","Популярные сериалы"],"pcore_browse_series_top":["Series rated 8+","Сериалы с оценкой 8+"],"pcore_browse_series_crime":["Crime series","Криминальные"],"pcore_browse_series_mystery":["Mystery series","Детективные"],"pcore_browse_series_scifi":["Sci-fi and fantasy series","Фантастические"],"pcore_browse_series_action":["Action and adventure series","Экшен и приключения"],"pcore_browse_series_comedy":["Comedy series","Комедийные"],"pcore_browse_series_drama":["Drama series","Драматические"],"pcore_browse_series_doc":["Documentary series","Документальные сериалы"],"pcore_browse_series_history":["War and politics series","Военные и политика"],"pcore_browse_dir_world":["World cinema","Кино мира"],"pcore_browse_sub_world":["Different languages and cultures","Разные языки и культуры"],"pcore_browse_russian":["Russian-language movies","На русском языке"],"pcore_browse_korean":["Korean cinema","Корейское кино"],"pcore_browse_japanese":["Japanese cinema","Японское кино"],"pcore_browse_french":["French cinema","Французское кино"],"pcore_browse_spanish":["Spanish-language cinema","Испаноязычное кино"],"pcore_browse_italian":["Italian cinema","Итальянское кино"],"pcore_browse_indian":["Hindi-language cinema","Кино на хинди"],"pcore_browse_korean_shows":["Korean series","Корейские сериалы"],"pcore_browse_turkish":["Turkish series","Турецкие сериалы"]}
+for ix,lang in enumerate(["values","values-ru"]):
+    p=res/lang/"strings.xml"
+    edit(p,"</resources>","\n"+"".join(f'    <string name="{k}">{v[ix].replace("&","&amp;")}</string>\n' for k,v in labels.items())+"</resources>")
+    ET.parse(p)
+p=tests/"DiscoveryPolicyTest.kt"
+s=p.read_text(encoding="utf-8")
+a=s.rindex("}")
+s=s[:a]+'''    @org.junit.Test fun curatedBrowseHasRealFiltersAndUniqueKeys() {
+        val shelves = CuratedCollections.shelves
+        org.junit.Assert.assertEquals(shelves.size,shelves.map { it.key }.distinct().size)
+        org.junit.Assert.assertTrue(shelves.size >= 70)
+        val apple = shelves.single { it.key == "apple_top" }
+        org.junit.Assert.assertEquals("2552",apple.network)
+        org.junit.Assert.assertTrue(apple.series)
+        org.junit.Assert.assertEquals("213",shelves.single { it.key == "netflix" }.network)
+        org.junit.Assert.assertEquals("2026-01-01" to "2026-12-31",
+            CuratedCollections.yearBounds(shelves.single { it.key == "year" },2026))
+    }
+'''+s[a:]
+p.write_text(s,encoding="utf-8")
+print("Pcore compact image-led browsing: eight directions, expanded real catalog filters, paginated results")
