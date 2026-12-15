@@ -2733,8 +2733,11 @@ if not mobile:
                                 viewModel.onEvent(PlayerEvent.OnPlayPause)
                                 true''')
     for key,cmd in [("KEYCODE_MEDIA_PLAY_PAUSE","PlayerEvent.OnPlayPause"),("KEYCODE_MEDIA_PLAY","PlayerEvent.OnSetPlaybackPaused(paused = false)"),("KEYCODE_MEDIA_PAUSE","PlayerEvent.OnSetPlaybackPaused(paused = true)")]:
-        edit(p,"                        KeyEvent."+key+" -> {\n                            viewModel.onEvent("+cmd+")",
-             "                        KeyEvent."+key+" -> {\n                            if (keyEvent.nativeKeyEvent.repeatCount > 0) return@onKeyEvent true\n                            directPlaybackPress[0] = keyEvent.nativeKeyEvent.keyCode\n                            viewModel.onEvent("+cmd+")")
+        old="                        KeyEvent."+key+" -> {\n                            viewModel.onEvent("+cmd+")"
+        new="                        KeyEvent."+key+" -> {\n                            if (keyEvent.nativeKeyEvent.repeatCount > 0) return@onKeyEvent true\n                            directPlaybackPress[0] = keyEvent.nativeKeyEvent.keyCode\n                            viewModel.onEvent("+cmd+")"
+        body=p.read_text(encoding="utf-8")
+        if old in body: p.write_text(body.replace(old,new,1),encoding="utf-8")
+        else: print("Optional media key handler differs:",key)
     p=ui/"ui/screens/player/PlayerRuntimeControllerPlaybackEvents.kt"
     edit(p,"                else -> player?.isPlaying == true || bufferingWithPlayIntent",
            "                else -> player?.playWhenReady == true")
@@ -2783,3 +2786,361 @@ s=s[:a]+'''    @org.junit.Test fun confirmedFranchiseDoesNotRequireGenreMetadata
 '''+s[a:]
 p.write_text(s,encoding="utf-8")
 print("Preset tag selection, metadata-first search, verified franchise parts, TV key press guard")
+
+
+# Curated collections replace the experimental builder. Keep previously saved
+# user collections intact; the main tab is a browsable, read-only showcase.
+pkg="com.nuvio.app.features.collection" if mobile else "com.nuvio.tv.ui.screens.collection"
+(folder/"CuratedCollections.kt").write_text("package "+pkg+'''
+
+internal data class CuratedShelf(val key: String, val series: Boolean = false,
+    val genres: String? = null, val exclude: String? = null, val rating: Double? = null,
+    val from: String? = null, val sort: String = "popularity.desc")
+
+internal object CuratedCollections {
+    val shelves = listOf(
+        CuratedShelf("popular", exclude = "16"),
+        CuratedShelf("best", exclude = "16", rating = 7.5, sort = "vote_average.desc"),
+        CuratedShelf("recent", exclude = "16", from = "2023-01-01"),
+        CuratedShelf("action", genres = "28|12", exclude = "16"),
+        CuratedShelf("mystery", genres = "9648|53|80", exclude = "16"),
+        CuratedShelf("fantasy", genres = "14|878", exclude = "16"),
+        CuratedShelf("comedy", genres = "35", exclude = "16"),
+        CuratedShelf("horror", genres = "27", exclude = "16"),
+        CuratedShelf("family", genres = "10751"),
+        CuratedShelf("animation", genres = "16"),
+        CuratedShelf("series", series = true, exclude = "16"),
+        CuratedShelf("series_mystery", series = true, genres = "9648|80", exclude = "16"),
+        CuratedShelf("series_animation", series = true, genres = "16")
+    )
+}
+''',encoding="utf-8")
+p=folder/"SmartCollectionsScreen.kt"
+r="Res.string." if mobile else "R.string."
+imports='''import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.supervisorScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+'''
+if mobile:
+    imports+='''import androidx.compose.material3.Text
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.TextButton
+import org.jetbrains.compose.resources.stringResource
+import com.nuvio.app.core.ui.NuvioScreen
+import com.nuvio.app.core.ui.NuvioScreenHeader
+import com.nuvio.app.core.ui.NuvioPosterCard
+import com.nuvio.app.core.ui.NuvioPosterShape
+import com.nuvio.app.features.home.MetaPreview
+import nuvio.composeapp.generated.resources.*
+'''
+    signature='''@Composable
+internal fun SmartCollectionsScreen(
+    onBack: () -> Unit,
+    onOpenFolder: (String, String, String) -> Unit,
+    onOpenMeta: (MetaPreview) -> Unit
+)'''
+    loader='''        val source = CollectionSource(provider = "tmdb", tmdbSourceType = "DISCOVER", title = shelf.key,
+            mediaType = if (shelf.series) "tv" else "movie", sortBy = shelf.sort,
+            filters = TmdbCollectionFilters(withGenres = shelf.genres, withoutGenres = shelf.exclude,
+                voteAverageGte = shelf.rating, releaseDateGte = shelf.from))
+        return TmdbCollectionSourceResolver.resolve(source, 1).items'''
+    wrapper='''    NuvioScreen {
+        stickyHeader { NuvioScreenHeader(title = if (active == null) stringResource(Res.string.pcore_curated_title) else shelfTitle(active.key),
+            onBack = { if (selected != null) selected = null else onBack() }) }
+'''
+    btn="TextButton"
+    cols=3
+    card='''    NuvioPosterCard(title = item.name, imageUrl = item.poster, fallbackImageUrl = item.rawPosterUrl,
+        shape = NuvioPosterShape.Poster, detailLine = item.releaseInfo, onClick = onClick)
+'''
+else:
+    imports+='''import androidx.tv.material3.Text
+import androidx.tv.material3.MaterialTheme
+import androidx.tv.material3.Button
+import androidx.tv.material3.ExperimentalTvMaterial3Api
+import androidx.compose.ui.res.stringResource
+import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.activity.compose.BackHandler
+import com.nuvio.tv.R
+import com.nuvio.tv.domain.model.MetaPreview
+import com.nuvio.tv.domain.model.TmdbCollectionSource
+import com.nuvio.tv.domain.model.TmdbCollectionSourceType
+import com.nuvio.tv.domain.model.TmdbCollectionMediaType
+import com.nuvio.tv.domain.model.TmdbCollectionFilters
+import com.nuvio.tv.ui.components.GridContentCard
+'''
+    signature='''@OptIn(ExperimentalTvMaterial3Api::class)
+@Composable
+internal fun SmartCollectionsScreen(
+    onBack: () -> Unit,
+    onOpenFolder: (String, String, String) -> Unit,
+    onOpenMeta: (MetaPreview) -> Unit,
+    viewModel: CollectionManagementViewModel = hiltViewModel()
+)'''
+    loader='''        val source = TmdbCollectionSource(sourceType = TmdbCollectionSourceType.DISCOVER, title = shelf.key,
+            mediaType = if (shelf.series) TmdbCollectionMediaType.TV else TmdbCollectionMediaType.MOVIE, sortBy = shelf.sort,
+            filters = TmdbCollectionFilters(withGenres = shelf.genres, withoutGenres = shelf.exclude,
+                voteAverageGte = shelf.rating, releaseDateGte = shelf.from))
+        return viewModel.previewSmartCollection(source)'''
+    wrapper='''    BackHandler(enabled = selected != null) { selected = null }
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = 36.dp, vertical = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(20.dp)) {
+        item {
+            Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                if (active != null) Button(onClick = { selected = null }) { Text(stringResource(R.string.pcore_curated_back)) }
+                Text(if (active == null) stringResource(R.string.pcore_curated_title) else shelfTitle(active.key),
+                    style = MaterialTheme.typography.headlineMedium)
+            }
+        }
+'''
+    btn="Button"
+    cols=6
+    card='''    GridContentCard(item = item, showReleaseInfo = true, imageCrossfade = false, onClick = onClick)
+'''
+screen=signature+''' {
+    var selected by rememberSaveable { mutableStateOf<String?>(null) }
+    var revision by remember { mutableStateOf(0) }
+    val shelves = CuratedCollections.shelves
+    val results = remember { mutableStateMapOf<String, List<MetaPreview>>() }
+    val failures = remember { mutableStateMapOf<String, Boolean>() }
+    val active = shelves.firstOrNull { it.key == selected }
+    suspend fun load(shelf: CuratedShelf): List<MetaPreview> {
+'''+loader+'''
+    }
+    LaunchedEffect(revision) {
+        supervisorScope {
+            val limiter = Semaphore(2)
+            shelves.map { shelf -> async { limiter.withPermit {
+                if (!results[shelf.key].isNullOrEmpty()) return@withPermit
+                failures.remove(shelf.key)
+                try {
+                    val items = kotlinx.coroutines.withTimeoutOrNull(25_000) { load(shelf) }
+                        ?: error("CATALOG_TIMEOUT")
+                    results[shelf.key] = items.distinctBy { it.id }
+                } catch (cancelled: CancellationException) { throw cancelled }
+                catch (_: Exception) { failures[shelf.key] = true }
+            } } }.awaitAll()
+        }
+    }
+'''+wrapper+'''
+        if (active == null) {
+            items(shelves, key = { it.key }) { shelf ->
+                val hits = results[shelf.key]
+                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                        Text(shelfTitle(shelf.key), style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+                        if (!hits.isNullOrEmpty()) '''+btn+'''(onClick = { selected = shelf.key }) {
+                            Text(stringResource('''+r+'''pcore_curated_all))
+                        }
+                    }
+                    when {
+                        hits != null && hits.isNotEmpty() -> LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            items(hits.take(12), key = { it.id }) { hit ->
+                                '''+('Box(Modifier.width(108.dp)) { CuratedPoster(hit) { onOpenMeta(hit) } }' if mobile else 'CuratedPoster(hit) { onOpenMeta(hit) }')+'''
+                            }
+                        }
+                        failures[shelf.key] == true -> '''+btn+'''(onClick = { revision++ }) { Text(stringResource('''+r+'''pcore_curated_retry)) }
+                        hits != null -> Text(stringResource('''+r+'''pcore_curated_empty), style = MaterialTheme.typography.bodySmall)
+                        else -> Text(stringResource('''+r+'''pcore_curated_loading), style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            }
+        } else {
+            val hits = results[active.key].orEmpty()
+            items(hits.chunked('''+str(cols)+'''), key = { row -> row.first().id }) { row ->
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    row.forEach { hit ->
+                        key(hit.id) {
+                            Box(Modifier.weight(1f)) { CuratedPoster(hit) { onOpenMeta(hit) } }
+                        }
+                    }
+                    repeat('''+str(cols)+''' - row.size) { Spacer(Modifier.weight(1f)) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun shelfTitle(key: String): String = when (key) {
+'''+''.join('    "'+k+'" -> stringResource('+r+'pcore_curated_'+k+')\n' for k in ["popular","best","recent","action","mystery","fantasy","comedy","horror","family","animation","series","series_mystery","series_animation"])+'''    else -> stringResource('''+r+'''pcore_curated_title)
+}
+
+@Composable
+private fun CuratedPoster(item: MetaPreview, onClick: () -> Unit) {
+'''+card+'''}
+'''
+p.write_text("package "+pkg+"\n\n"+imports+"\n"+screen,encoding="utf-8")
+# Prefer real catalogue results and allow existing Cub/addon fallback when TMDB
+# is unavailable. No old prompt parser is used by the main collections tab.
+labels={
+"pcore_curated_title":("Collections","Подборки"),
+"pcore_curated_popular":("Popular films","Популярные фильмы"),
+"pcore_curated_best":("Highly rated films","Высоко оценённые фильмы"),
+"pcore_curated_recent":("Recent films","Новинки кино"),
+"pcore_curated_action":("Action and adventure","Боевики и приключения"),
+"pcore_curated_mystery":("Mysteries and thrillers","Детективы и триллеры"),
+"pcore_curated_fantasy":("Fantasy and science fiction","Фэнтези и фантастика"),
+"pcore_curated_comedy":("Comedies","Комедии"),
+"pcore_curated_horror":("Horror","Ужасы"),
+"pcore_curated_family":("Family night","Для всей семьи"),
+"pcore_curated_animation":("Animation","Мультфильмы"),
+"pcore_curated_series":("Popular series","Популярные сериалы"),
+"pcore_curated_series_mystery":("Crime and mystery series","Криминальные и детективные сериалы"),
+"pcore_curated_series_animation":("Animated series","Мультсериалы"),
+"pcore_curated_all":("All","Все"),
+"pcore_curated_back":("Back","Назад"),
+"pcore_curated_retry":("Retry","Повторить"),
+"pcore_curated_empty":("No titles from available catalogues","Нет фильмов в доступных каталогах"),
+"pcore_curated_loading":("Loading…","Загрузка…")
+}
+for ix,lang in enumerate(["values","values-ru"]):
+    p=res/lang/"strings.xml"
+    s=p.read_text(encoding="utf-8")
+    s=s.replace('<string name="pcore_smart_collections">'+("Smart collections" if ix==0 else "Умные подборки")+'</string>',
+                '<string name="pcore_smart_collections">'+("Collections" if ix==0 else "Подборки")+'</string>')
+    p.write_text(s,encoding="utf-8")
+    edit(p,"</resources>","\n"+"".join(f'    <string name="{k}">{v[ix]}</string>\n' for k,v in labels.items())+"</resources>")
+    ET.parse(p)
+
+# Resolve verified predecessor/successor and series-part links independently
+# of TMDB credentials. Use existing exact title-identity mapping.
+base=root/("composeApp/src/androidMain/kotlin/com/nuvio/capsule" if mobile else "app/src/main/java/com/nuvio/capsule")
+p=base/"CapsuleSources.kt"
+edit(p,"    private suspend fun exactCreditEntity(type: String, id: String): JsonObject? {",'''    private suspend fun franchiseLinks(type: String, id: String, imdb: String?): List<FranchiseCredit> {
+        if (type != "movie") return emptyList()
+        val entity = wikimedia.wikidataTitle(type, imdb?.takeIf(IMDB_TITLE::matches) ?: knownImdbId(type, id), cachedTitleId(type, id))
+            ?: return emptyList()
+        val valid = Regex("Q[1-9][0-9]{0,14}")
+        fun links(row: JsonObject, property: String): List<String> =
+            row.obj("claims")?.rows(property).orEmpty().filter { it.str("rank") != "deprecated" }
+                .mapNotNull { it.obj("mainsnak")?.obj("datavalue")?.obj("value")?.str("id")?.takeIf(valid::matches) }.distinct()
+        suspend fun entities(ids: List<String>): List<JsonObject> = ids.distinct().take(60).chunked(30).flatMap { batch ->
+            if (batch.isEmpty()) emptyList() else wikimedia.request("www.wikidata.org", mapOf(
+                "action" to "wbgetentities", "ids" to batch.joinToString("|"), "props" to "labels|claims", "languages" to "ru|en"
+            )).obj("entities").orEmpty().values.filterIsInstance<JsonObject>()
+        }
+        val direct = links(entity,"P155") + links(entity,"P156")
+        val franchise = entities(links(entity,"P179")).flatMap { links(it,"P527") }
+        val own = entity.str("id")
+        val related = entities((direct + franchise).filterNot { it == own })
+        val secondHop = related.filter { it.str("id") in direct }.flatMap { links(it,"P155") + links(it,"P156") }
+        return (related + entities(secondHop.filterNot { it == own })).distinctBy { it.str("id") }.mapNotNull { row ->
+            val tmdb = row.titleClaims("P4947").singleOrNull()?.toIntOrNull()?.takeIf { it > 0 } ?: return@mapNotNull null
+            val linkedImdb = row.titleClaims("P345").singleOrNull()?.takeIf(IMDB_TITLE::matches)
+            val labels = row.obj("labels")
+            val name = labels?.obj("ru")?.str("value")?.takeIf(String::isNotBlank)
+                ?: labels?.obj("en")?.str("value")?.takeIf(String::isNotBlank) ?: return@mapNotNull null
+            if (linkedImdb != null) rememberId("movie", tmdb, linkedImdb)
+            val cached = cub.summary(tmdbType("movie"),tmdb)
+            FranchiseCredit("tmdb:$tmdb",linkedImdb,name,TmdbImages.url("w342",cached?.posterPath) ?: linkedImdb?.let(::metahubPoster),
+                cached?.overview)
+        }
+    }
+
+    private suspend fun exactCreditEntity(type: String, id: String): JsonObject? {''')
+edit(p,"internal data class CreditDecoration(","internal data class FranchiseCredit(val id: String, val imdbId: String?, val name: String, val poster: String?, val overview: String?)\n\ninternal data class CreditDecoration(")
+edit(p,"        internal fun rememberCredit(type: String,",'''        internal suspend fun franchiseParts(type: String, id: String, imdb: String?): List<FranchiseCredit> {
+            val source = instance ?: return emptyList()
+            return try {
+                withTimeoutOrNull(6500) { source.franchiseLinks(type, id, imdb) }.orEmpty()
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) { emptyList() }
+        }
+        internal suspend fun franchiseNumeric(type: String, id: String): Int? =
+            instance?.cachedTitleId(type, id)
+
+        internal fun rememberCredit(type: String,''')
+if mobile:
+    (folder/"PublicFranchise.kt").write_text("package "+pkg+'''
+
+import com.nuvio.app.features.home.MetaPreview
+internal expect suspend fun publicFranchise(type: String,id: String,imdb: String?): List<MetaPreview>
+internal expect suspend fun publicFranchiseNumeric(type: String,id: String): Int?
+''',encoding="utf-8")
+    for platform in ["android","ios"]:
+        p=root/f"composeApp/src/{platform}Main/kotlin/com/nuvio/app/features/collection/PublicFranchise.{platform}.kt"
+        p.parent.mkdir(parents=True,exist_ok=True)
+        body='''internal actual suspend fun publicFranchise(type: String,id: String,imdb: String?): List<MetaPreview> =
+    com.nuvio.capsule.CapsuleSources.franchiseParts(type,id,imdb).map {
+        MetaPreview(id=it.id,type="movie",name=it.name,poster=it.poster,description=it.overview,imdbId=it.imdbId)
+    }
+internal actual suspend fun publicFranchiseNumeric(type: String,id: String): Int? =
+    com.nuvio.capsule.CapsuleSources.franchiseNumeric(type,id)
+''' if platform=="android" else '''internal actual suspend fun publicFranchise(type: String,id: String,imdb: String?): List<MetaPreview> = emptyList()
+internal actual suspend fun publicFranchiseNumeric(type: String,id: String): Int? = null
+'''
+        p.write_text("package "+pkg+"\n\nimport com.nuvio.app.features.home.MetaPreview\n"+body,encoding="utf-8")
+else:
+    (folder/"PublicFranchise.kt").write_text("package "+pkg+'''
+
+import com.nuvio.tv.domain.model.MetaPreview
+import com.nuvio.tv.domain.model.ContentType
+import com.nuvio.tv.domain.model.PosterShape
+internal suspend fun publicFranchise(type: String,id: String,imdb: String?): List<MetaPreview> =
+    com.nuvio.capsule.CapsuleSources.franchiseParts(type,id,imdb).map {
+        MetaPreview(id=it.id,type=ContentType.MOVIE,rawType="movie",name=it.name,poster=it.poster,
+            posterShape=PosterShape.POSTER,background=null,logo=null,description=it.overview,
+            releaseInfo=null,imdbRating=null,genres=emptyList(),imdbId=it.imdbId)
+    }
+internal suspend fun publicFranchiseNumeric(type: String,id: String): Int? =
+    com.nuvio.capsule.CapsuleSources.franchiseNumeric(type,id)
+''',encoding="utf-8")
+p=folder/"TmdbCollectionSourceResolver.kt" if mobile else ui/"core/tmdb/TmdbCollectionSourceResolver.kt"
+s=p.read_text(encoding="utf-8")
+a=s.index("    internal suspend fun catalogFranchise(")
+b=s.index("    internal suspend fun catalogSimilar(",a)
+block=s[a:b].replace("internal suspend fun catalogFranchise(","private suspend fun tmdbFranchise(",1)
+numeric="publicFranchiseNumeric" if mobile else "com.nuvio.tv.ui.screens.collection.publicFranchiseNumeric"
+block=block.replace("?: (imdb ?: id).takeIf { it.startsWith(\"tt\") }?.let {","?: "+numeric+"(type, id)\n                    ?: (imdb ?: id).takeIf { it.startsWith(\"tt\") }?.let {",1)
+public="publicFranchise" if mobile else "com.nuvio.tv.ui.screens.collection.publicFranchise"
+wrapper='''    internal suspend fun catalogFranchise(type: String, id: String, imdb: String?): List<MetaPreview> = kotlinx.coroutines.supervisorScope {
+        val official = async {
+            try { tmdbFranchise(type,id,imdb) }
+            catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+            catch (_: Exception) { emptyList() }
+        }
+        val linked = async { '''+public+'''(type,id,imdb) }
+        val primary = official.await()
+        if (primary.isNotEmpty()) { linked.cancel(); primary }
+        else linked.await()
+    }
+
+'''
+s=s[:a]+wrapper+block+s[b:]
+p.write_text(s,encoding="utf-8")
+# Prioritize confirmed franchise entries directly in the final display, not
+# through the general similarity ranking. This also bypasses missing genres.
+p=ui/("features/details/MetaDetailsScreen.kt" if mobile else "ui/screens/detail/MetaDetailsScreen.kt")
+s=p.read_text(encoding="utf-8")
+if mobile:
+    old="result.similar.map(all::get) to result.recommended.map(all::get)"
+    typefield="it.type"
+else:
+    old="ranked.similar.map(all::get) to ranked.recommended.map(all::get)"
+    typefield="it.apiType"
+result="result" if mobile else "ranked"
+new='''val verifiedParts = explicit.filter { item ->
+            DiscoveryPolicy.aliases('''+("item.type" if mobile else "item.apiType")+''',item.id,item.imdbId).none(current::contains)
+        }
+        val nearItems = (verifiedParts + '''+result+'''.similar.map(all::get)).distinctBy { it.id }.take(32)
+        val nearAliases = nearItems.flatMap { DiscoveryPolicy.aliases('''+typefield+''',it.id,it.imdbId) }.toSet()
+        nearItems to '''+result+'''.recommended.map(all::get).filter { item ->
+            DiscoveryPolicy.aliases('''+("item.type" if mobile else "item.apiType")+''',item.id,item.imdbId).none(nearAliases::contains)
+        }'''
+assert s.count(old)==1
+s=s.replace(old,new,1)
+p.write_text(s,encoding="utf-8")
+print("Curated collection showcase, native posters, independent verified franchise fallback")
