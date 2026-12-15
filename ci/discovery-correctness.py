@@ -4576,3 +4576,356 @@ s=s[:a]+'''    @org.junit.Test fun curatedPaginationSkipsSparsePagesWithoutInfin
 '''+s[a:]
 p.write_text(s,encoding="utf-8")
 print("Curated browse: real reserve pagination, automatic append, stable retry, themed vector art and background")
+
+
+# Collection screen v2: a single themed header, uniform tiles, explicit
+# contrast and independent raw discovery requests (no nested smart fallback).
+pkg="com.nuvio.app.features.collection" if mobile else "com.nuvio.tv.ui.screens.collection"
+base=root/("composeApp/src/androidMain/kotlin/com/nuvio/capsule" if mobile else "app/src/main/java/com/nuvio/capsule")
+p=base/"CapsuleSources.kt"
+edit(p,"        internal suspend fun franchiseParts(type: String, id: String, imdb: String?): List<FranchiseCredit> {",'''        internal suspend fun curatedDiscoveryJson(kind: String, params: Map<String,String>): String? {
+            if (kind !in setOf("movie","tv")) return null
+            val source = instance ?: return null
+            // The existing metadata transport owns its own credentials.
+            // Never pass the other resolver's API key to it.
+            return source.tmdb("discover/"+kind,params.filterKeys { it != "api_key" })?.toString()
+        }
+
+        internal suspend fun curatedGenreJson(kind: String, genre: Int, page: Int): String? {
+            if (kind !in setOf("movie","tv") || page < 1) return null
+            val source = instance ?: return null
+            val items = source.cub.genre(kind,genre,page)
+            return kotlinx.serialization.json.JsonObject(mapOf(
+                "results" to kotlinx.serialization.json.JsonArray(items.map {
+                    source.json.encodeToJsonElement(AnimeDto.serializer(),it)
+                })
+            )).toString()
+        }
+
+        internal suspend fun franchiseParts(type: String, id: String, imdb: String?): List<FranchiseCredit> {''')
+if mobile:
+    p=folder/"PublicFranchise.kt"
+    with p.open("a",encoding="utf-8") as f:
+        f.write("\ninternal expect suspend fun curatedNativeJson(kind: String,params: Map<String,String>): String?\ninternal expect suspend fun curatedNativeGenre(kind: String,genre: Int,page: Int): String?\n")
+    for platform in ["android","ios"]:
+        p=root/f"composeApp/src/{platform}Main/kotlin/com/nuvio/app/features/collection/PublicFranchise.{platform}.kt"
+        with p.open("a",encoding="utf-8") as f:
+            f.write('''
+internal actual suspend fun curatedNativeJson(kind: String,params: Map<String,String>): String? =
+    com.nuvio.capsule.CapsuleSources.curatedDiscoveryJson(kind,params)
+internal actual suspend fun curatedNativeGenre(kind: String,genre: Int,page: Int): String? =
+    com.nuvio.capsule.CapsuleSources.curatedGenreJson(kind,genre,page)
+''' if platform=="android" else '''
+internal actual suspend fun curatedNativeJson(kind: String,params: Map<String,String>): String? = null
+internal actual suspend fun curatedNativeGenre(kind: String,genre: Int,page: Int): String? = null
+''')
+else:
+    p=ui/"data/remote/api/TmdbApi.kt"
+    edit(p,'''    @GET("{kind}/{id}/recommendations")''','''    @GET("discover/{kind}")
+    suspend fun pcoreCuratedDiscover(
+        @Path("kind") kind: String,
+        @Query("api_key") apiKey: String,
+        @retrofit2.http.QueryMap params: Map<String,String>
+    ): Response<TmdbDiscoverResponse>
+
+    @GET("{kind}/{id}/recommendations")''')
+# Real raw provider page. Direct and native transports run independently
+# with bounded deadlines. The original resolver was spending its deadline
+# doing a second complete fallback internally, before this layer could act.
+p=folder/"TmdbCollectionSourceResolver.kt" if mobile else ui/"core/tmdb/TmdbCollectionSourceResolver.kt"
+s=p.read_text(encoding="utf-8")
+a=s.index("    internal suspend fun curatedBrowsePage(")
+b=s.index("    private suspend fun resolveSmartWords(",a)
+policy="SmartFallbackPolicy" if mobile else "com.nuvio.tv.ui.screens.collection.SmartFallbackPolicy"
+sourceType="CollectionSource" if mobile else "TmdbCollectionSource"
+if mobile:
+    setup='''            val filters = source.filters ?: TmdbCollectionFilters()
+            val mediaType = source.tmdbMediaType()
+            val kind = if (mediaType == TmdbCollectionMediaType.TV) "tv" else "movie"
+            val apiKey = TmdbSettingsRepository.effectiveApiKey()
+            val language = normalizeTmdbLanguage(TmdbSettingsRepository.snapshot().language)
+            val query = buildDiscoverQuery(source,source.tmdbType(),mediaType,language,page,filters)
+'''
+    direct='''if (apiKey.isBlank()) null else fetch<TmdbDiscoverResponse>("discover/"+kind,apiKey,query)'''
+    native='''curatedNativeJson(kind,query)?.let { json.decodeFromString<TmdbDiscoverResponse>(it) }'''
+    cub='''curatedNativeGenre(kind,genre,page)?.let { json.decodeFromString<TmdbDiscoverResponse>(it) }'''
+else:
+    setup='''            val filters = source.filters
+            val mediaType = source.mediaType
+            val kind = if (mediaType == TmdbCollectionMediaType.TV) "tv" else "movie"
+            val apiKey = BuildConfig.TMDB_API_KEY
+            val language = tmdbSettingsDataStore.settings.first().language
+            val query = buildMap<String,String> {
+                put("page",page.toString())
+                put("language",language)
+                put("sort_by",if (kind=="tv") tvSort(source.sortBy) else movieSort(source.sortBy))
+                fun add(key: String,value: String?) { if (!value.isNullOrBlank()) put(key,value) }
+                add("with_genres",filters.withGenres)
+                add("without_genres",filters.withoutGenres)
+                add("with_networks",filters.withNetworks)
+                add("with_companies",filters.withCompanies)
+                add("without_companies",filters.withoutCompanies)
+                add("with_original_language",filters.withOriginalLanguage)
+                add("with_origin_country",filters.withOriginCountry)
+                add("with_keywords",filters.withKeywords)
+                add("without_keywords",filters.withoutKeywords)
+                add("vote_count.gte",filters.voteCountGte?.toString())
+                add("vote_average.gte",filters.voteAverageGte?.toString())
+                add("vote_average.lte",filters.voteAverageLte?.toString())
+                add(if(kind=="tv") "first_air_date.gte" else "primary_release_date.gte",filters.releaseDateGte)
+                add(if(kind=="tv") "first_air_date.lte" else "primary_release_date.lte",filters.releaseDateLte)
+                add(if(kind=="tv") "first_air_date_year" else "year",filters.year?.toString())
+                add("with_watch_providers",filters.withWatchProviders)
+                add("without_watch_providers",filters.withoutWatchProviders)
+                if (!filters.withWatchProviders.isNullOrBlank() || !filters.withoutWatchProviders.isNullOrBlank()) {
+                    put("watch_region",filters.watchRegion ?: "US")
+                    put("with_watch_monetization_types","flatrate|free|ads|rent|buy")
+                }
+            }
+            val adapter = com.squareup.moshi.Moshi.Builder().build().adapter(TmdbDiscoverResponse::class.java)
+'''
+    direct='''if (apiKey.isBlank()) null else tmdbApi.pcoreCuratedDiscover(kind,apiKey,query).body()'''
+    native='''com.nuvio.capsule.CapsuleSources.curatedDiscoveryJson(kind,query)?.let { adapter.fromJson(it) }'''
+    cub='''com.nuvio.capsule.CapsuleSources.curatedGenreJson(kind,genre,page)?.let { adapter.fromJson(it) }'''
+s=s[:a]+'''    internal suspend fun curatedBrowsePage(source: '''+sourceType+''',page: Int): Pair<List<MetaPreview>,Boolean> =
+        kotlinx.coroutines.supervisorScope {
+'''+setup+'''            val type = if (kind=="tv") "series" else "movie"
+            suspend fun attempt(ms: Long,load: suspend () -> TmdbDiscoverResponse?): TmdbDiscoverResponse? =
+                try { kotlinx.coroutines.withTimeoutOrNull(ms) { load() } }
+                catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+                catch (_: Exception) { null }
+            val primary = async { attempt(5400) { '''+direct+''' } }
+            val nativeRoute = async { attempt(6200) { '''+native+''' } }
+            val first = primary.await()
+            val response = if (first?.results?.isNotEmpty() == true) {
+                nativeRoute.cancel()
+                first
+            } else nativeRoute.await()?.takeIf { it.results != null } ?: first
+            val remote = response?.results.orEmpty().mapNotNull { it.toPreview(mediaType) }.distinctBy { it.id }
+            val more = response?.totalPages?.let { page < it } == true
+            if (response?.results != null && (remote.size >= 16 || !'''+policy+'''.supports(filters)))
+                return@supervisorScope remote to more
+            if (!'''+policy+'''.supports(filters)) {
+                if (response?.results != null) return@supervisorScope remote to more
+                error("CURATED_PROVIDER_UNAVAILABLE")
+            }
+            val ids = filters.withGenres.orEmpty().split(',','|').mapNotNull { it.toIntOrNull() }.distinct().take(3)
+            val nativeGenres = async {
+                ids.map { genre -> async {
+                    attempt(4500) { '''+cub+''' }?.results.orEmpty().mapNotNull { it.toPreview(mediaType) }
+                } }.awaitAll().flatten()
+            }
+            val offset = (page-1).coerceAtLeast(0)*40
+            val catalogues = listOf(offset,offset+20).map { skip -> async {
+                try { kotlinx.coroutines.withTimeoutOrNull(5800) {
+                    discoveryCatalogs(type,genreExpression=filters.withGenres,offset=skip)
+                }.orEmpty() } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+                catch (_: Exception) { emptyList() }
+            } }.awaitAll().flatten()
+            val pool = (nativeGenres.await()+catalogues).groupBy { it.id }.values.map { group ->
+                group.first().copy(genres=group.flatMap { it.genres }.distinct())
+            }
+            val selected = '''+policy+'''.select(pool,type,filters,source.sortBy)
+            val enriched = if (selected.size < 16 && pool.isNotEmpty()) {
+                kotlinx.coroutines.withTimeoutOrNull(3600) { enrichSmartCandidates(pool,type,filters) } ?: pool
+            } else pool
+            val fallback = '''+policy+'''.select(enriched,type,filters,source.sortBy)
+            val combined = (remote+fallback).distinctBy { it.id }
+            if (response?.results == null && pool.isEmpty()) error("CURATED_CATALOG_UNAVAILABLE")
+            combined to (more || pool.isNotEmpty())
+        }
+
+'''+s[b:]
+p.write_text(s,encoding="utf-8")
+# Replace the old nested lazy shell rather than patching the black native
+# header. One consistent grid and a single fixed, coloured title bar.
+p=folder/"SmartCollectionsScreen.kt"
+s=p.read_text(encoding="utf-8")
+r="Res.string." if mobile else "R.string."
+s=s.replace("import androidx.compose.ui.unit.dp","import androidx.compose.ui.unit.dp\nimport androidx.compose.ui.unit.sp",1)
+a=s.index("    val themes = directions.firstOrNull")
+b=s.index("    val loadedPages",a)
+s=s[:a]+'''    val themes = directions.firstOrNull { it.key == direction }?.shelves.orEmpty()
+'''+s[b:]
+a=s.index("    val backdropKey =")
+b=s.index("@Composable\nprivate fun shelfTitle(",a)
+cols=2 if mobile else 3
+posterCols=3 if mobile else 6
+button="TextButton" if mobile else "Button"
+statusPadding=".statusBarsPadding().navigationBarsPadding()" if mobile else ".padding(horizontal=26.dp,vertical=12.dp)"
+backModifier="Modifier.width(48.dp)" if mobile else "Modifier"
+backAction='''TextButton(onClick=goBack,modifier=Modifier.width(48.dp)) {
+                Text("‹",color=Color.White,fontSize=32.sp)
+            }''' if mobile else '''Button(onClick=goBack) { Text(stringResource(R.string.pcore_curated_back)) }'''
+backHandler="" if mobile else "    BackHandler(enabled = direction != null) { goBack() }\n"
+s=s[:a]+'''    val backdropKey = active?.key ?: direction ?: "highlights"
+    val backdropColor = curatedAccent(backdropKey,active?.color)
+    val pageTitle = active?.let { shelfTitle(it.key) } ?: direction?.let { directionTitle(it) }
+        ?: stringResource('''+r+'''pcore_curated_title)
+'''+backHandler+'''    Column(Modifier.fillMaxSize().background(Color(0xFF101116))
+        .background(Brush.verticalGradient(listOf(
+            androidx.compose.ui.graphics.lerp(backdropColor,Color(0xFF101116),0.76f),
+            Color(0xFF101116)),endY=620f))'''+statusPadding+''') {
+        Row(Modifier.fillMaxWidth().height('''+("64.dp" if mobile else "84.dp")+''')
+            .padding(horizontal=8.dp)
+            .clip(RoundedCornerShape(18.dp))
+            .background(backdropColor.copy(alpha=0.18f))
+            .curatedGlyph(backdropKey,Color.White.copy(alpha=0.09f),0.42f),
+            verticalAlignment=Alignment.CenterVertically) {
+            '''+backAction+'''
+            Text(pageTitle,color=Color.White,style=MaterialTheme.typography.titleLarge,
+                fontWeight=androidx.compose.ui.text.font.FontWeight.SemiBold,
+                maxLines=1,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                modifier=Modifier.weight(1f).padding(end=12.dp))
+        }
+        LazyColumn(state=listState,modifier=Modifier.weight(1f).fillMaxWidth(),
+            contentPadding=PaddingValues(horizontal='''+("14.dp" if mobile else "22.dp")+''',vertical=12.dp),
+            verticalArrangement=Arrangement.spacedBy(12.dp)) {
+            if (direction == null) {
+                item { Text(stringResource('''+r+'''pcore_direction_hint),color=Color(0xFFB9BDCB),
+                    style=MaterialTheme.typography.bodyMedium) }
+                items(directions.chunked('''+str(cols)+'''),key={ it.first().key }) { row ->
+                    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(10.dp)) {
+                        row.forEach { group ->
+                            Box(Modifier.weight(1f)) {
+                                DirectionTile(shortCollectionLabel(group.key,directionTitle(group.key)), "",group.key,group.art,null) {
+                                    direction=group.key
+                                }
+                            }
+                        }
+                        repeat('''+str(cols)+'''-row.size) { Spacer(Modifier.weight(1f)) }
+                    }
+                }
+            } else if (active == null) {
+                items(themes.chunked('''+str(cols)+'''),key={ it.first().key }) { row ->
+                    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(10.dp)) {
+                        row.forEach { theme ->
+                            Box(Modifier.weight(1f)) {
+                                DirectionTile(shortCollectionLabel(theme.key,shelfTitle(theme.key)), "",theme.key,theme.art,theme.color) {
+                                    selected=theme.key
+                                }
+                            }
+                        }
+                        repeat('''+str(cols)+'''-row.size) { Spacer(Modifier.weight(1f)) }
+                    }
+                }
+            } else {
+                val hits=results[active.key].orEmpty()
+                if (active.provider != null || active.network != null) item(key="provider-note") {
+                    Text(stringResource('''+r+'''pcore_catalog_source_note),color=Color(0xFFB9BDCB),
+                        style=MaterialTheme.typography.bodySmall)
+                }
+                items(hits.chunked('''+str(posterCols)+'''),key={ row -> row.first().id }) { row ->
+                    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(10.dp)) {
+                        row.forEach { hit ->
+                            key(hit.id) {
+                                Box(Modifier.weight(1f)) { CuratedPoster(hit) { onOpenMeta(hit) } }
+                            }
+                        }
+                        repeat('''+str(posterCols)+'''-row.size) { Spacer(Modifier.weight(1f)) }
+                    }
+                }
+                val waiting=(loadedPages[active.key] ?: 0)<requestPage
+                if (failures[active.key] == true) item(key="catalog-retry") {
+                    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
+                        .background(Color.White.copy(alpha=0.06f)).padding(16.dp),
+                        verticalArrangement=Arrangement.spacedBy(8.dp)) {
+                        Text(stringResource('''+r+'''pcore_catalog_unavailable),color=Color.White,
+                            style=MaterialTheme.typography.bodyLarge)
+                        Text(stringResource('''+r+'''pcore_catalog_retry_hint),color=Color(0xFFB9BDCB),
+                            style=MaterialTheme.typography.bodySmall)
+                        '''+button+'''(onClick={ revision++ }) { Text(stringResource('''+r+'''pcore_curated_retry),color=Color.White) }
+                    }
+                } else if (waiting || results[active.key] == null || (hits.isEmpty() && hasMore[active.key]==true)) {
+                    item(key="catalog-loading") {
+                        if (hits.isEmpty()) {
+                            repeat(3) {
+                                Row(Modifier.fillMaxWidth().padding(bottom=10.dp),horizontalArrangement=Arrangement.spacedBy(10.dp)) {
+                                    repeat('''+str(posterCols)+''') {
+                                        Box(Modifier.weight(1f).aspectRatio(2f/3f).clip(RoundedCornerShape(12.dp))
+                                            .background(Color.White.copy(alpha=0.075f)))
+                                    }
+                                }
+                            }
+                        }
+                        Text(stringResource('''+r+'''pcore_curated_loading),color=Color(0xFFB9BDCB),
+                            modifier=Modifier.padding(8.dp))
+                    }
+                } else if (hasMore[active.key] == true) item(key="catalog-next") {
+                    '''+button+'''(onClick={ requestedPages[active.key]=(loadedPages[active.key] ?: 1)+1 }) {
+                        Text(stringResource('''+r+'''pcore_browse_more),color=Color.White)
+                    }
+                } else if (hits.isEmpty()) item(key="catalog-empty") {
+                    Text(stringResource('''+r+'''pcore_curated_empty),color=Color(0xFFB9BDCB),
+                        modifier=Modifier.padding(8.dp))
+                }
+            }
+        }
+    }
+}
+
+'''+s[b:]
+# Preserve native poster card styles. Tile title takes the entire width below
+# the art; labels are concise, not chopped at arbitrary character counts.
+a=s.index("private fun DirectionTile(")
+b=s.index("\nprivate fun <T> curatedTileRows(",a) if mobile else len(s)
+s=s[:a]+'''private fun DirectionTile(title: String, subtitle: String, key: String, art: String, color: String?, onClick: () -> Unit) {
+    val accent=remember(key,color) { curatedAccent(key,color) }
+    val artworkUrl=remember(art) { "https://images.metahub.space/poster/small/"+art+"/img" }
+    '''+('''androidx.compose.material3.Surface(onClick=onClick,shape=RoundedCornerShape(18.dp),
+        modifier=Modifier.fillMaxWidth().height(98.dp)) {''' if mobile else '''androidx.tv.material3.Card(onClick=onClick,modifier=Modifier.fillMaxWidth().height(116.dp)) {''')+'''
+        Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(listOf(
+            androidx.compose.ui.graphics.lerp(accent,Color(0xFF171922),0.30f),accent)))
+            .curatedGlyph(key,Color.White.copy(alpha=0.11f),0.75f)) {
+            Box(Modifier.align(Alignment.TopEnd).padding(top=9.dp,end=11.dp)
+                .size('''+("42.dp" if mobile else "60.dp")+''').clip(RoundedCornerShape(10.dp))
+                .background(Color.Black.copy(alpha=0.12f))) {
+                coil3.compose.AsyncImage(model=artworkUrl,contentDescription=null,
+                    contentScale=androidx.compose.ui.layout.ContentScale.Crop,modifier=Modifier.fillMaxSize())
+            }
+            Text(title,color=Color.White,fontWeight=androidx.compose.ui.text.font.FontWeight.SemiBold,
+                fontSize='''+("if(title.length>16) 13.sp else 15.sp" if mobile else "if(title.length>20) 17.sp else 19.sp")+''',
+                maxLines=1,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                modifier=Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(horizontal=12.dp,vertical=12.dp))
+        }
+    }
+}
+'''
+# The full title remains in the opened screen. Only the compact tile uses a
+# short localised alias, never an arbitrary substring.
+shorts={
+"moods":("Moods","Настроение"),"family_group":("Family","Семейное"),
+"year":("Best of the year","Топ за год"),"last_year":("Last year's best","Топ прошлого года"),
+"best":("Rated 8+","Оценка 8+"),"hits":("All-time hits","Хиты кино"),
+"recent_series":("New series","Новые сериалы"),"documentary":("Documentaries","Документальное"),
+"comfort":("Cozy evening","Уютный вечер"),"laugh":("For a laugh","Посмеяться"),
+"tension":("Suspense","Напряжение"),"mind":("Food for thought","Для размышлений"),
+"escape":("Other worlds","Другие миры"),"date":("Date night","Романтика"),
+"tears":("Moving dramas","Трогательное"),"epic":("Epic stories","Эпические"),
+"wonder":("Sci-fi adventure","Фантастика"),
+"apple_movies":("Apple TV movies","Кино Apple TV"),"netflix_top":("Top Netflix","Топ Netflix"),
+"netflix_movies":("Netflix movies","Кино Netflix"),"prime_series":("Prime series","Сериалы Prime"),
+"disney_movies":("Disney+ movies","Кино Disney+"),"hbo":("Top HBO","Топ HBO"),
+"crunchy":("Crunchyroll","Crunchyroll"),"classic":("Classics","Классика"),
+"animation_comedy":("Funny animation","Мульткомедии"),"animation_adventure":("Adventure animation","Мультиприключения"),
+"animation_top":("Top animation","Топ анимации"),"series_top":("Series rated 8+","Сериалы 8+"),
+"series_action":("Action series","Экшен"),"series_scifi":("Sci-fi series","Фантастика"),
+"series_doc":("Documentaries","Документальное"),"series_history":("War and politics","Война и политика"),
+"russian":("Russian","Русскоязычное"),"spanish":("Spanish","Испаноязычное"),
+"korean_shows":("Korean shows","Корейские"),"turkish":("Turkish shows","Турецкие")
+}
+s+="\n@Composable\nprivate fun shortCollectionLabel(key: String,fallback: String): String = when(key) {\n"
+s+="".join('    "'+k+'" -> stringResource('+r+'pcore_short_'+k+')\n' for k in shorts)
+s+="    else -> fallback\n}\n"
+p.write_text(s,encoding="utf-8")
+labels={
+"pcore_catalog_source_note":("Service catalogue · metadata from TMDB","Каталог сервиса · данные TMDB"),
+"pcore_catalog_unavailable":("Catalogue temporarily unavailable","Каталог временно недоступен"),
+"pcore_catalog_retry_hint":("Already loaded titles are kept. Retry the current page.","Загруженные фильмы сохранены. Можно повторить запрос.")
+}
+labels.update({"pcore_short_"+k:v for k,v in shorts.items()})
+for ix,lang in enumerate(["values","values-ru"]):
+    p=res/lang/"strings.xml"
+    edit(p,"</resources>","\n"+"".join(f'    <string name="{k}">{v[ix].replace("&","&amp;")}</string>\n' for k,v in labels.items())+"</resources>")
+    ET.parse(p)
+print("Curated V2: unified compact header, uniform tiles, readable contrast, raw provider + native transport + CUB genre fallback")
