@@ -4215,3 +4215,372 @@ s=s[:a]+'''    @org.junit.Test fun russianSequelQueryKeepsFullSubtitle() {
 '''+s[a:]
 p.write_text(s,encoding="utf-8")
 print("Chronological franchise, larger initial catalogue batches, one-line tiles, Russian subtitle-aware search")
+
+
+# Curated browse: persistent page cursor, real reserve pages, automatic
+# lazy-list prefetch and static vector themed backgrounds.
+pkg="com.nuvio.app.features.collection" if mobile else "com.nuvio.tv.ui.screens.collection"
+p=folder/"TmdbCollectionSourceResolver.kt" if mobile else ui/"core/tmdb/TmdbCollectionSourceResolver.kt"
+s=p.read_text(encoding="utf-8")
+policy="SmartFallbackPolicy" if mobile else "com.nuvio.tv.ui.screens.collection.SmartFallbackPolicy"
+sourceType="CollectionSource" if mobile else "TmdbCollectionSource"
+filters="source.filters ?: TmdbCollectionFilters()" if mobile else "source.filters"
+media='if (source.mediaType == "tv") "series" else "movie"' if mobile else 'if (source.mediaType == TmdbCollectionMediaType.TV) "series" else "movie"'
+# A source failure and a true end-of-catalogue are different. Reserve pages
+# use the same verified filters and the actual offset; never fake a service.
+direct='''val result = resolve(source,page)
+                    result.items to (result.nextSkip != null)''' if mobile else '''val result = resolve(source,page).first { it !is NetworkResult.Loading }
+                    if (result is NetworkResult.Success) result.data.items to result.data.hasMore
+                    else null'''
+body='''    internal suspend fun curatedBrowsePage(source: '''+sourceType+''',page: Int): Pair<List<MetaPreview>,Boolean> =
+        kotlinx.coroutines.supervisorScope {
+            val filters = '''+filters+'''
+            val type = '''+media+'''
+            val primary = async {
+                try {
+                    kotlinx.coroutines.withTimeoutOrNull(11000) {
+                        '''+direct+'''
+                    }
+                } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+                catch (_: Exception) { null }
+            }
+            val remote = primary.await()
+            if (remote != null && remote.first.size >= 16 && remote.second)
+                return@supervisorScope remote
+            if (!'''+policy+'''.supports(filters)) {
+                return@supervisorScope remote ?: error("CURATED_PROVIDER_UNAVAILABLE")
+            }
+            // Same genre filters on later offsets. Preserve successful pages
+            // even when the TMDB endpoint is unavailable or exhausted.
+            val offset = ((page-1).coerceAtLeast(0)*40)
+            val batches = listOf(offset,offset+20).map { skip -> async {
+                try {
+                    kotlinx.coroutines.withTimeoutOrNull(6500) {
+                        discoveryCatalogs(type,genreExpression=filters.withGenres,offset=skip)
+                    }.orEmpty()
+                } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+                catch (_: Exception) { emptyList() }
+            } }.awaitAll()
+            val pool = batches.flatten().distinctBy { it.id }
+            val selected = '''+policy+'''.select(pool,type,filters,source.sortBy)
+            val enriched = if (selected.size < 12 && pool.isNotEmpty()) {
+                kotlinx.coroutines.withTimeoutOrNull(4000) { enrichSmartCandidates(pool,type,filters) } ?: pool
+            } else pool
+            val fallback = '''+policy+'''.select(enriched,type,filters,source.sortBy)
+            val combined = (remote?.first.orEmpty()+fallback).distinctBy { it.id }
+            if (remote == null && pool.isEmpty()) error("CURATED_CATALOG_UNAVAILABLE")
+            combined to (remote?.second == true || pool.isNotEmpty())
+        }
+
+'''
+a=s.index("    private suspend fun resolveSmartWords(")
+s=s[:a]+body+s[a:]
+p.write_text(s,encoding="utf-8")
+if not mobile:
+    p=ui/"ui/screens/collection/CollectionManagementViewModel.kt"
+    s=p.read_text(encoding="utf-8")
+    a=s.index("    internal suspend fun curatedPage(")
+    b=s.index("    suspend fun previewSmartCollection(",a)
+    s=s[:a]+'''    internal suspend fun curatedPage(source: com.nuvio.tv.domain.model.TmdbCollectionSource, page: Int):
+        Pair<List<com.nuvio.tv.domain.model.MetaPreview>,Boolean> = smartResolver.curatedBrowsePage(source,page)
+
+'''+s[b:]
+    p.write_text(s,encoding="utf-8")
+# A pure policy shared by the page loader and regression tests.
+(folder/"CuratedPagePolicy.kt").write_text("package "+pkg+'''
+
+internal object CuratedPagePolicy {
+    const val MAX_EMPTY_PAGES = 3
+    fun shouldContinue(sourceHasMore: Boolean,added: Int,emptyPages: Int): Boolean =
+        sourceHasMore && (added > 0 || emptyPages < MAX_EMPTY_PAGES)
+    fun shouldRequest(loaded: Int,requested: Int,hasMore: Boolean,failed: Boolean,
+                      nearEnd: Boolean,itemCount: Int): Boolean =
+        loaded > 0 && loaded == requested && hasMore && !failed && (nearEnd || itemCount < 48)
+}
+''',encoding="utf-8")
+p=folder/"SmartCollectionsScreen.kt"
+s=p.read_text(encoding="utf-8")
+r="Res.string." if mobile else "R.string."
+if mobile:
+    s=s.replace("val loaded = TmdbCollectionSourceResolver.resolve(source,page)\n        return loaded.items to (loaded.nextSkip != null)",
+                "return TmdbCollectionSourceResolver.curatedBrowsePage(source,page)",1)
+s=s.replace("    val hasMore = remember { mutableStateMapOf<String,Boolean>() }",
+'''    val hasMore = remember { mutableStateMapOf<String,Boolean>() }
+    val emptyPages = remember { mutableStateMapOf<String,Int>() }
+    val listState = androidx.compose.runtime.key(direction,selected) {
+        androidx.compose.foundation.lazy.rememberLazyListState()
+    }
+    val nearEnd by remember(listState) { derivedStateOf {
+        val info = listState.layoutInfo
+        val last = info.visibleItemsInfo.lastOrNull()?.index ?: 0
+        info.totalItemsCount > 0 && last >= (info.totalItemsCount-5).coerceAtLeast(0)
+    } }
+''',1)
+a=s.index("    LaunchedEffect(selected, requestPage, revision)")
+b=s.index("    NuvioScreen {" if mobile else "    BackHandler(",a)
+s=s[:a]+'''    LaunchedEffect(selected, requestPage, revision) {
+        val shelf = active ?: return@LaunchedEffect
+        if ((loadedPages[shelf.key] ?: 0) >= requestPage) return@LaunchedEffect
+        failures.remove(shelf.key)
+        try {
+            val (items,more) = kotlinx.coroutines.withTimeoutOrNull(30_000) { load(shelf,requestPage) }
+                ?: error("CATALOG_TIMEOUT")
+            val existing = results[shelf.key].orEmpty()
+            val merged = (existing+items).distinctBy { it.id }
+            val added = merged.size-existing.size
+            val misses = if (added == 0) (emptyPages[shelf.key] ?: 0)+1 else 0
+            emptyPages[shelf.key] = misses
+            results[shelf.key] = merged
+            loadedPages[shelf.key] = requestPage
+            hasMore[shelf.key] = CuratedPagePolicy.shouldContinue(more,added,misses)
+        } catch (cancelled: CancellationException) { throw cancelled }
+        catch (_: Exception) { failures[shelf.key] = true }
+    }
+    val currentLoaded = loadedPages[selected] ?: 0
+    val currentCount = results[selected].orEmpty().size
+    val canContinue = hasMore[selected] == true
+    val currentFailed = failures[selected] == true
+    LaunchedEffect(selected,currentLoaded,requestPage,currentCount,nearEnd,canContinue,currentFailed) {
+        val key = selected ?: return@LaunchedEffect
+        if (CuratedPagePolicy.shouldRequest(currentLoaded,requestPage,canContinue,currentFailed,nearEnd,currentCount)) {
+            kotlinx.coroutines.delay(100)
+            requestedPages[key] = currentLoaded+1
+        }
+    }
+    val backdropKey = active?.key ?: direction ?: "highlights"
+    val backdropColor = curatedAccent(backdropKey,active?.color)
+'''+s[b:]
+# Keep TV and mobile lazy list state under the screen, not individual rows.
+if mobile:
+    s=s.replace("    NuvioScreen {","    NuvioScreen(listState = listState, backgroundDecoration = Modifier.curatedBackdrop(backdropKey,backdropColor)) {",1)
+    pui=ui/"core/ui/Components.kt"
+    body=pui.read_text(encoding="utf-8")
+    x=body.index("fun NuvioScreen(")
+    y=body.index("\n@Composable",x)
+    block=body[x:y]
+    old="    content: LazyListScope.() -> Unit,"
+    assert block.count(old)==1
+    block=block.replace(old,"    backgroundDecoration: Modifier = Modifier,\n"+old,1)
+    old=".background(tokens.colors.background),"
+    assert block.count(old)==1
+    block=block.replace(old,".background(tokens.colors.background).then(backgroundDecoration),",1)
+    pui.write_text(body[:x]+block+body[y:],encoding="utf-8")
+else:
+    s=s.replace("    LazyColumn(Modifier.fillMaxSize(), contentPadding",
+                "    LazyColumn(Modifier.fillMaxSize().curatedBackdrop(backdropKey,backdropColor), state = listState, contentPadding",1)
+# Opened category: a large but inexpensive thematic header, same icon and
+# color as the navigation tile. The background extends under the result list.
+a=s.index("            if (active.provider != null || active.network")
+s=s[:a]+'''            item(key = "curated-hero-"+active.key) {
+                CuratedHero(shelfTitle(active.key),active.key,active.color)
+            }
+'''+s[a:]
+# Also decorate the direction screen, not just the results page.
+a=s.index("        } else if (active == null) {")
+s=s[:a]+s[a:].replace("        } else if (active == null) {",
+'''        } else if (active == null) {
+            item(key = "curated-direction-hero") {
+                direction?.let { CuratedHero(directionTitle(it),it,null) }
+            }''',1)
+# Do not show "empty" while automatically advancing through sparse pages.
+s=s.replace("else if (results[active.key].isNullOrEmpty()) item {",
+            "else if (results[active.key].isNullOrEmpty() && hasMore[active.key] != true) item {",1)
+# Retry is available without discarding existing results. Automatic page
+# advance occurs before reaching this footer, but the button is useful on TV.
+a=s.index("            if (hasMore[active.key] == true && failures[active.key] != true) item {")
+b=s.index("\n        }\n    }\n}",a)
+s=s[:a]+'''            if (hasMore[active.key] == true && failures[active.key] != true) item(key = "curated-next") {
+                val waiting = (loadedPages[active.key] ?: 0) < requestPage
+                Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), horizontalArrangement = Arrangement.Center) {
+                    '''+("TextButton" if mobile else "Button")+'''(enabled = !waiting, onClick = {
+                        requestedPages[active.key] = (loadedPages[active.key] ?: 1)+1
+                    }) {
+                        Text(stringResource(if (waiting) '''+r+'''pcore_curated_loading else '''+r+'''pcore_browse_more))
+                    }
+                }
+            }
+'''+s[b:]
+# New tile style: restrained gradients, artwork in its own band, readable
+# title, original line-art symbols, stable native focus behavior.
+a=s.index("private fun DirectionTile(")
+b=s.index("\nprivate fun <T> curatedTileRows(",a) if mobile else len(s)
+tile='''private fun DirectionTile(title: String, subtitle: String, key: String, art: String, color: String?, onClick: () -> Unit) {
+    val accent = curatedAccent(key,color)
+    val artworkUrl = remember(art) { "https://images.metahub.space/poster/small/"+art+"/img" }
+    '''+('''androidx.compose.material3.Surface(onClick = onClick, shape = RoundedCornerShape(22.dp),
+        modifier = Modifier.fillMaxWidth().height(if (subtitle.isBlank()) 108.dp else 132.dp)) {''' if mobile else '''androidx.tv.material3.Card(onClick = onClick, modifier = Modifier.fillMaxWidth().height(if (subtitle.isBlank()) 132.dp else 156.dp)) {''')+'''
+        Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(listOf(
+            androidx.compose.ui.graphics.lerp(accent,Color(0xFF14161C),0.48f),accent
+        ))).curatedGlyph(key,Color.White.copy(alpha=0.13f),0.74f)) {
+            Box(Modifier.align(Alignment.TopEnd).padding(top = 10.dp,end = 12.dp)
+                .size('''+("48.dp" if mobile else "68.dp")+''').clip(RoundedCornerShape(12.dp))
+                .background(Color.Black.copy(alpha=0.16f))) {
+                coil3.compose.AsyncImage(model = artworkUrl,contentDescription = null,
+                    contentScale = androidx.compose.ui.layout.ContentScale.Crop,modifier = Modifier.fillMaxSize())
+            }
+            Column(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(horizontal = 14.dp,vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text(title,color=Color.White,style=MaterialTheme.typography.titleMedium,
+                    fontWeight=androidx.compose.ui.text.font.FontWeight.Bold,maxLines=1,
+                    overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                if (subtitle.isNotBlank()) Text(subtitle,color=Color.White.copy(alpha=0.80f),
+                    style=MaterialTheme.typography.bodySmall,maxLines=1,
+                    overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+            }
+        }
+    }
+}
+'''
+s=s[:a]+tile+s[b:]
+p.write_text(s,encoding="utf-8")
+# Static vector art: no blur, bitmap rendering or animation per frame.
+(folder/"CuratedArtwork.kt").write_text("package "+pkg+'''
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+'''+("import androidx.compose.material3.Text\nimport androidx.compose.material3.MaterialTheme\n" if mobile else "import androidx.tv.material3.Text\nimport androidx.tv.material3.MaterialTheme\n")+'''
+
+internal fun curatedAccent(key: String, custom: String?): Color {
+    val palette = listOf(0xFF536B9AL,0xFF286C66L,0xFF82513DL,0xFF71456EL,
+        0xFF496D44L,0xFF365E8AL,0xFF91534EL,0xFF69538AL,0xFF536B78L,0xFF827039L)
+    return Color(custom?.toLongOrNull(16)?.let { it or 0xFF000000L }
+        ?: palette[(key.hashCode() ushr 1)%palette.size])
+}
+
+private fun glyphKind(key: String): String = when {
+    key.contains("netflix") || key.contains("apple") || key in setOf("services","hbo","prime","prime_series","hulu","max","paramount","disney","disney_movies","crunchy") -> "screen"
+    key in setOf("scifi","wonder","mind","series_scifi","fantasy","escape") -> "planet"
+    key in setOf("mystery","thriller","crime","tension","dark","series_crime","series_mystery") -> "search"
+    key in setOf("family","family_group","romance","date","tears","comfort") -> "heart"
+    key in setOf("year","last_year","recent_series","new","eras","classic") || key.startsWith("era") -> "calendar"
+    key in setOf("action","energy","adventure","series_action","epic") -> "bolt"
+    key in setOf("best","hits","series_top","animation_top","highlights") -> "star"
+    else -> "film"
+}
+
+internal fun Modifier.curatedGlyph(key: String,tint: Color,fraction: Float = 0.52f): Modifier = drawWithCache {
+    val side = minOf(size.width*fraction,size.height*0.92f)
+    val ox = size.width-side*0.87f
+    val oy = 6.dp.toPx()
+    fun pt(x: Float,y: Float) = Offset(ox+x*side,oy+y*side)
+    val stroke = (side*0.035f).coerceAtLeast(1f)
+    val kind = glyphKind(key)
+    val path = Path().apply {
+        when(kind) {
+            "star" -> {
+                for(i in 0..9) {
+                    val a = i*Math.PI/5-Math.PI/2
+                    val r = if(i%2==0) 0.43f else 0.20f
+                    val p = pt(0.5f+(kotlin.math.cos(a)*r).toFloat(),0.5f+(kotlin.math.sin(a)*r).toFloat())
+                    if(i==0) moveTo(p.x,p.y) else lineTo(p.x,p.y)
+                }
+                close()
+            }
+            "bolt" -> {
+                val points=listOf(pt(.55f,.06f),pt(.16f,.55f),pt(.47f,.55f),pt(.35f,.94f),pt(.86f,.38f),pt(.54f,.38f))
+                moveTo(points.first().x,points.first().y)
+                points.drop(1).forEach { lineTo(it.x,it.y) }; close()
+            }
+            "heart" -> {
+                val start=pt(.5f,.88f); moveTo(start.x,start.y)
+                val a=pt(.06f,.51f); val b=pt(.01f,.12f); val c=pt(.3f,.14f)
+                cubicTo(a.x,a.y,b.x,b.y,c.x,c.y)
+                val d=pt(.43f,.14f); val e=pt(.5f,.32f)
+                quadraticBezierTo(d.x,d.y,e.x,e.y)
+                val f=pt(.67f,.02f); val g=pt(.97f,.12f); val h=pt(.92f,.43f)
+                cubicTo(f.x,f.y,g.x,g.y,h.x,h.y)
+                val i=pt(.86f,.63f)
+                quadraticBezierTo(i.x,i.y,start.x,start.y); close()
+            }
+            else -> Unit
+        }
+    }
+    onDrawBehind {
+        when(kind) {
+            "star","bolt","heart" -> drawPath(path,tint,style=Stroke(stroke))
+            "planet" -> {
+                drawCircle(tint,side*.34f,pt(.52f,.48f),style=Stroke(stroke))
+                drawOval(tint,pt(.04f,.31f),Size(side*.94f,side*.37f),style=Stroke(stroke))
+                drawCircle(tint,side*.055f,pt(.18f,.12f))
+            }
+            "search" -> {
+                drawCircle(tint,side*.31f,pt(.4f,.38f),style=Stroke(stroke))
+                drawLine(tint,pt(.63f,.61f),pt(.89f,.88f),stroke*2,StrokeCap.Round)
+            }
+            "calendar","screen","film" -> {
+                drawRoundRect(tint,pt(.09f,.16f),Size(side*.78f,side*.65f),CornerRadius(side*.08f),style=Stroke(stroke))
+                if(kind=="calendar") {
+                    drawLine(tint,pt(.09f,.35f),pt(.87f,.35f),stroke)
+                    for(i in 1..3) for(j in 1..2) drawCircle(tint,side*.03f,pt(.12f+i*.18f,.35f+j*.16f))
+                } else if(kind=="screen") {
+                    drawLine(tint,pt(.34f,.9f),pt(.66f,.9f),stroke,StrokeCap.Round)
+                    drawLine(tint,pt(.5f,.82f),pt(.5f,.9f),stroke)
+                } else {
+                    for(i in 1..4) {
+                        drawRoundRect(tint,pt(.13f+i*.15f,.2f),Size(side*.07f,side*.075f),CornerRadius(side*.015f))
+                        drawRoundRect(tint,pt(.13f+i*.15f,.68f),Size(side*.07f,side*.075f),CornerRadius(side*.015f))
+                    }
+                }
+            }
+        }
+    }
+}
+
+internal fun Modifier.curatedBackdrop(key: String,accent: Color): Modifier =
+    background(Brush.verticalGradient(listOf(lerp(accent,Color(0xFF101116),0.69f),
+        Color(0xFF15171D),Color(0xFF101116)),endY=1200f))
+        .curatedGlyph(key,accent.copy(alpha=0.18f),0.78f)
+
+@Composable
+internal fun CuratedHero(title: String,key: String,custom: String?) {
+    val accent = remember(key,custom) { curatedAccent(key,custom) }
+    Box(Modifier.fillMaxWidth().padding(horizontal=6.dp,vertical=4.dp)
+        .height('''+("108.dp" if mobile else "148.dp")+''').clip(RoundedCornerShape(22.dp))
+        .background(Brush.horizontalGradient(listOf(lerp(accent,Color(0xFF16181D),0.3f),accent)))
+        .curatedGlyph(key,Color.White.copy(alpha=0.18f),0.52f)) {
+        Text(title,color=Color.White,fontWeight=FontWeight.Bold,
+            style=MaterialTheme.typography.headlineSmall,maxLines=2,
+            modifier=Modifier.align(Alignment.BottomStart).padding(18.dp))
+    }
+}
+''',encoding="utf-8")
+# Compose common code must not rely on JVM Math. Use the shared kotlin.math PI.
+p=folder/"CuratedArtwork.kt"
+s=p.read_text(encoding="utf-8").replace("Math.PI","kotlin.math.PI")
+p.write_text(s,encoding="utf-8")
+p=tests/"DiscoveryPolicyTest.kt"
+s=p.read_text(encoding="utf-8")
+a=s.rindex("}")
+s=s[:a]+'''    @org.junit.Test fun curatedPaginationSkipsSparsePagesWithoutInfiniteLoops() {
+        val p = CuratedPagePolicy
+        org.junit.Assert.assertTrue(p.shouldContinue(true,0,1))
+        org.junit.Assert.assertTrue(p.shouldContinue(true,0,2))
+        org.junit.Assert.assertFalse(p.shouldContinue(true,0,3))
+        org.junit.Assert.assertTrue(p.shouldContinue(true,10,0))
+        org.junit.Assert.assertFalse(p.shouldContinue(false,10,0))
+        org.junit.Assert.assertTrue(p.shouldRequest(1,1,true,false,false,20))
+        org.junit.Assert.assertTrue(p.shouldRequest(4,4,true,false,true,80))
+        org.junit.Assert.assertFalse(p.shouldRequest(4,5,true,false,true,80))
+        org.junit.Assert.assertFalse(p.shouldRequest(4,4,true,true,true,80))
+    }
+'''+s[a:]
+p.write_text(s,encoding="utf-8")
+print("Curated browse: real reserve pagination, automatic append, stable retry, themed vector art and background")
