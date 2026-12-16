@@ -7081,3 +7081,201 @@ class PcoreCompletionRaceTest {
 }
 ''',encoding="utf-8")
 print("Pcore runtime: nonblocking details, bounded provider completion race, independent TV trailer sessions, stale recovery guard")
+
+
+# Foreground work owns its subscriptions. A cancelled detail page cannot
+# keep consuming network capacity, while two consumers of the same item
+# still share one request. TTL is measured after completion, not enqueue.
+pkg="com.nuvio.app.features.collection" if mobile else "com.nuvio.tv.ui.screens.collection"
+(folder/"DiscoveryPreloadCache.kt").write_text("package "+pkg+'''
+
+import kotlinx.coroutines.*
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
+import kotlin.time.TimeSource
+
+internal class DiscoveryPreloadCache<V>(private val isEmpty: (V) -> Boolean) {
+    private class Entry<V>(val task: Deferred<V>) {
+        var waiters = 0
+        var completedAt: TimeSource.Monotonic.ValueTimeMark? = null
+        var empty = false
+    }
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val lock = Mutex()
+    private val limit = Semaphore(2)
+    private val entries = linkedMapOf<String,Entry<V>>()
+
+    suspend fun get(key: String, load: suspend () -> V): V {
+        val entry = lock.withLock {
+            val old = entries[key]
+            val fresh = old?.completedAt?.elapsedNow()?.inWholeMilliseconds?.let {
+                it < (if (old.empty) 12_000L else 120_000L)
+            } == true
+            val active = old != null && old.waiters > 0 && !old.task.isCancelled
+            val selected = if (old != null && (fresh || active)) old else {
+                old?.task?.cancel()
+                val task = scope.async(start = CoroutineStart.LAZY) { limit.withPermit { load() } }
+                Entry(task).also { entries[key] = it }
+            }
+            selected.waiters++
+            while (entries.size > 48) {
+                val victim = entries.entries.firstOrNull {
+                    it.key != key && it.value.waiters == 0
+                } ?: break
+                entries.remove(victim.key)?.task?.cancel()
+            }
+            selected
+        }
+        try {
+            val value = entry.task.await()
+            lock.withLock {
+                if (entry.completedAt == null) {
+                    entry.empty = isEmpty(value)
+                    entry.completedAt = TimeSource.Monotonic.markNow()
+                }
+            }
+            return value
+        } finally {
+            withContext(NonCancellable) {
+                lock.withLock {
+                    entry.waiters--
+                    if (entry.waiters == 0 && entry.completedAt == null) {
+                        if (entries[key] === entry) entries.remove(key)
+                        entry.task.cancel()
+                    }
+                }
+            }
+        }
+    }
+}
+''',encoding="utf-8")
+
+# The previously installed speculative calls ran for every visible shelf
+# or fast D-pad focus movement. Keep actual selected-title requests instead.
+if mobile:
+    p=ui/"features/home/components/HomeCatalogSection.kt"
+    s=p.read_text(encoding="utf-8")
+    old='''    androidx.compose.runtime.LaunchedEffect(section.key, entries.firstOrNull()?.id) {
+        kotlinx.coroutines.delay(400)
+        entries.firstOrNull()?.let { item ->
+            com.nuvio.app.features.collection.TmdbCollectionSourceResolver.prefetchRelated(item.type,item.id,item.imdbId,item.genres)
+        }
+    }'''
+    assert s.count(old)==1
+    p.write_text(s.replace(old,"",1),encoding="utf-8")
+else:
+    p=ui/"ui/components/CatalogRowSection.kt"
+    s=p.read_text(encoding="utf-8")
+    old='''    val prefetchContext = androidx.compose.ui.platform.LocalContext.current.applicationContext
+    val discoveryPrefetch = remember(prefetchContext) {
+        dagger.hilt.android.EntryPointAccessors.fromApplication(prefetchContext,
+            com.nuvio.tv.core.tmdb.DiscoveryPrefetchEntryPoint::class.java).discoveryResolver()
+    }
+'''
+    assert s.count(old)==1
+    s=s.replace(old,"",1)
+    old="                        discoveryPrefetch.prefetchRelated(focusedItem.apiType,focusedItem.id,focusedItem.imdbId,focusedItem.genres)\n"
+    assert s.count(old)==1
+    p.write_text(s.replace(old,"",1),encoding="utf-8")
+
+# Manual source selection needs all completed results, rather than
+# dropping a whole batch when one request reaches the global deadline.
+p=base/"PcoreCompletionRace.kt"
+s=p.read_text(encoding="utf-8")
+a=s.rindex("}")
+s=s[:a]+'''
+    suspend fun <I,T> collectUntilDeadline(inputs: List<I>, timeoutMs: Long,
+        parallelism: Int, work: suspend (I) -> List<T>): List<T> = coroutineScope {
+        if (inputs.isEmpty()) return@coroutineScope emptyList()
+        val limit = kotlinx.coroutines.sync.Semaphore(parallelism.coerceAtLeast(1))
+        val completions = Channel<Pair<Int,List<T>>>(inputs.size)
+        val completed = mutableMapOf<Int,List<T>>()
+        val jobs = inputs.mapIndexed { index, input ->
+            launch {
+                var result = emptyList<T>()
+                try {
+                    limit.acquire()
+                    try { result = work(input) } finally { limit.release() }
+                } catch (cancelled: CancellationException) { throw cancelled }
+                catch (_: Exception) { /* isolate provider failure */ }
+                finally { completions.trySend(index to result) }
+            }
+        }
+        try {
+            withTimeoutOrNull(timeoutMs) {
+                repeat(inputs.size) {
+                    val (index,result) = completions.receive()
+                    completed[index] = result
+                }
+            }
+            // Include responses which were already queued at the deadline.
+            while (true) {
+                val (index,result) = completions.tryReceive().getOrNull() ?: break
+                completed[index] = result
+            }
+            completed.entries.sortedBy { it.key }.flatMap { it.value }
+        } finally {
+            jobs.forEach { it.cancel() }
+            completions.cancel()
+        }
+    }
+'''+s[a:]
+p.write_text(s,encoding="utf-8")
+p=base/"SkazPlayback.kt"
+s=p.read_text(encoding="utf-8")
+old='''                    val result = mutableListOf<VideoServer>()
+                    withTimeoutOrNull(25_000) {
+                        for (batch in available.chunked(4)) {
+                            val batchResults = coroutineScope {
+                                batch.map { source -> async { sourceVideos(origin, source, 6_000) } }.map { it.await() }
+                            }
+                            if (denied.get()) return@withTimeoutOrNull
+                            result.addAll(batchResults.flatten())
+                        }
+                    }'''
+assert s.count(old)==1
+s=s.replace(old,'''                    val result = PcoreCompletionRace.collectUntilDeadline(available,25_000L,4) { source ->
+                        if (denied.get()) emptyList() else sourceVideos(origin,source,6_000)
+                    }''',1)
+p.write_text(s,encoding="utf-8")
+
+# Put the new regression checks into the existing DiscoveryPolicyTest class
+# already included in the TV release test allowlist.
+p=tests/"DiscoveryPolicyTest.kt"
+s=p.read_text(encoding="utf-8")
+a=s.rindex("}")
+s=s[:a]+'''    @org.junit.Test fun foregroundCacheSharesAndCancelsAbandonedWork() = kotlinx.coroutines.runBlocking {
+        val cache = DiscoveryPreloadCache<List<String>> { it.isEmpty() }
+        val started = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val stopped = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val task = kotlinx.coroutines.launch {
+            cache.get("abandoned") {
+                started.complete(Unit)
+                try { kotlinx.coroutines.awaitCancellation() }
+                finally { stopped.complete(Unit) }
+            }
+        }
+        kotlinx.coroutines.withTimeout(2000) { started.await() }
+        task.cancel()
+        task.join()
+        kotlinx.coroutines.withTimeout(2000) { stopped.await() }
+        org.junit.Assert.assertEquals(listOf("new"),cache.get("abandoned") { listOf("new") })
+        org.junit.Assert.assertEquals(listOf("new"),cache.get("abandoned") { error("duplicate load") })
+    }
+
+    @org.junit.Test fun manualResolutionRetainsCompletedResultsAtDeadline() = kotlinx.coroutines.runBlocking {
+        val result = com.nuvio.capsule.PcoreCompletionRace.collectUntilDeadline(listOf(0,1,2),250L,3) { index ->
+            if (index == 0) kotlinx.coroutines.awaitCancellation()
+            listOf(index)
+        }
+        org.junit.Assert.assertEquals(listOf(1,2),result)
+    }
+'''+s[a:]
+# launch is a CoroutineScope extension; import it for the host-test source.
+s=s.replace("val task = kotlinx.coroutines.launch {","val task = launch {",1)
+if "import kotlinx.coroutines.launch\n" not in s:
+    s=s.replace("\n\nimport ","\n\nimport kotlinx.coroutines.launch\nimport ",1)
+p.write_text(s,encoding="utf-8")
+print("Pcore foreground request ownership, bounded discovery cache, removal of speculative shelf lookups, and partial manual source completion")
