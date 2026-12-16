@@ -6860,3 +6860,224 @@ for lang,values in [("values",["No browsing catalogues are advertised by enabled
     edit(p,"</resources>","\n"+"".join('    <string name="'+k+'">'+v+'</string>\n' for k,v in zip(["pcore_provider_empty","pcore_provider_movie","pcore_provider_series"],values))+"</resources>")
     ET.parse(p)
 print("Provider-native collections: no synthetic catalogue generation, original posters, exact source pagination")
+
+
+# Runtime latency and ownership: recommendations must not gate the selected
+# title, independent media requests must not wait in launch order, and a
+# cancelled recovery must never clear a newer playback operation.
+base=root/("composeApp/src/androidMain/kotlin/com/nuvio/capsule" if mobile else "app/src/main/java/com/nuvio/capsule")
+(base/"PcoreCompletionRace.kt").write_text('''package com.nuvio.capsule
+
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.channels.Channel
+
+/** Keep provider order among completed results, but don't block playback on
+ * an unrelated slow request. The first usable result starts a bounded grace
+ * interval. Cancellation also cancels outstanding provider requests. */
+internal object PcoreCompletionRace {
+    suspend fun <I,T> collect(inputs: List<I>, graceMs: Long, work: suspend (I) -> List<T>): List<T> =
+        coroutineScope {
+            if (inputs.isEmpty()) return@coroutineScope emptyList()
+            val completions = Channel<Pair<Int,List<T>>>(inputs.size)
+            val completed = mutableMapOf<Int,List<T>>()
+            val jobs = inputs.mapIndexed { index, input ->
+                launch {
+                    var result = emptyList<T>()
+                    try { result = work(input) }
+                    catch (cancelled: CancellationException) { throw cancelled }
+                    catch (_: Exception) { /* one unavailable provider is not a global error */ }
+                    finally { completions.trySend(index to result) }
+                }
+            }
+            suspend fun receiveOne() {
+                val (index, result) = completions.receive()
+                completed[index] = result
+            }
+            try {
+                while (completed.size < inputs.size && completed.values.none { it.isNotEmpty() }) receiveOne()
+                if (completed.size < inputs.size) withTimeoutOrNull(graceMs) {
+                    while (completed.size < inputs.size) receiveOne()
+                }
+                completed.entries.sortedBy { it.key }.flatMap { it.value }
+            } finally {
+                jobs.forEach { it.cancel() }
+                completions.cancel()
+            }
+        }
+}
+''',encoding="utf-8")
+p=ui/("features/details/MetaDetailsScreen.kt" if mobile else "ui/screens/detail/MetaDetailsScreen.kt")
+s=p.read_text(encoding="utf-8")
+if mobile:
+    old='''                if (discoveryRows.value == null) {
+                    NuvioLoadingIndicator(modifier = Modifier.align(Alignment.Center))
+                    return@Box
+                }'''
+    assert s.count(old)==1
+    s=s.replace(old,"",1)
+    old='''(null, meta.id, meta.type) {
+        val resolver = com.nuvio.app.features.collection.TmdbCollectionSourceResolver'''
+    assert s.count(old)==1
+    s=s.replace(old,'''(null, meta.id, meta.type) {
+        value = null
+        val resolver = com.nuvio.app.features.collection.TmdbCollectionSourceResolver''',1)
+else:
+    old='''    val discoveryRows = preparedRows
+    if (discoveryRows == null) {
+        Box(Modifier.fillMaxSize(), contentAlignment = androidx.compose.ui.Alignment.Center) {
+            Text(stringResource(R.string.pcore_curated_loading), style = MaterialTheme.typography.titleMedium)
+        }
+        return
+    }'''
+    assert s.count(old)==1
+    s=s.replace(old,'''    val discoveryRows = preparedRows ?: (emptyList<MetaPreview>() to emptyList<MetaPreview>())''',1)
+    old='''(null, meta.id, meta.apiType) {
+        val prepared = com.nuvio.tv.ui.screens.collection.DetailDiscoveryPreparation.load('''
+    assert s.count(old)==1
+    s=s.replace(old,'''(null, meta.id, meta.apiType) {
+        value = null
+        val prepared = com.nuvio.tv.ui.screens.collection.DetailDiscoveryPreparation.load(''',1)
+p.write_text(s,encoding="utf-8")
+
+# Reuse existing authorization, media validation, voice and quality ranking.
+# Change only the waiting strategy inside the existing priority batch.
+p=base/"SkazPlayback.kt"
+s=p.read_text(encoding="utf-8")
+a=s.index("        private suspend fun trySources(")
+b=s.index("        private suspend fun highestQuality(",a)
+s=s[:a]+'''        private suspend fun trySources(origin: HttpUrl, sources: List<Source>): List<VideoServer> {
+            for (batch in sources.chunked(if (series) 4 else 2)) {
+                if (denied.get()) return emptyList()
+                val started = android.os.SystemClock.elapsedRealtime()
+                val found = PcoreCompletionRace.collect(batch, 900L) { source ->
+                    sourceVideos(origin, source, if (series) 8200 else 7500)
+                }.distinctBy { it.url }
+                if (denied.get()) return emptyList()
+                android.util.Log.d("PcorePlayback", "Source batch completed in " +
+                    (android.os.SystemClock.elapsedRealtime()-started) + " ms; candidates=" + found.size)
+                if (found.isNotEmpty()) return found
+            }
+            return emptyList()
+        }
+
+'''+s[b:]
+p.write_text(s,encoding="utf-8")
+
+# Trailer HTTP validation remains mandatory; explicit denials and rate limits
+# still stop that provider. A completed valid provider no longer waits for
+# every other provider's probe deadline.
+p=base/"CapsuleTrailer.kt"
+s=p.read_text(encoding="utf-8")
+a=s.index("    private suspend fun selectHttpAccepted(")
+b=s.index("    private fun rank(",a)
+s=s[:a]+'''    private suspend fun selectHttpAccepted(streams: List<TrailerStream>): TrailerStream? {
+        val verified = PcoreCompletionRace.collect(streams.groupBy { it.provider }.values.take(3), 300L) { candidates ->
+            var accepted: TrailerStream? = null
+            for (candidate in candidates.take(2)) {
+                when (withTimeoutOrNull(3_000) { http.probeTrailerMedia(candidate) }
+                    ?: TrailerHttpPolicy.Decision.STOP) {
+                    TrailerHttpPolicy.Decision.ACCEPT -> { accepted = candidate; break }
+                    TrailerHttpPolicy.Decision.INVALID -> Unit
+                    TrailerHttpPolicy.Decision.STOP -> break
+                }
+            }
+            listOfNotNull(accepted)
+        }
+        return streams.firstOrNull { it in verified }
+    }
+
+'''+s[b:]
+if not mobile:
+    a=s.index("    suspend fun findPlayable(")
+    b=s.index("    private suspend fun selectHttpAccepted(",a)
+    s=s[:a]+'''    suspend fun findPlayable(details: AnimeDetailsDto): TrailerStream? = withContext(Dispatchers.Default) {
+        val started = android.os.SystemClock.elapsedRealtime()
+        val queries = listOfNotNull(
+            query(details.name, details.date, "трейлер"),
+            details.nativeTitle?.let { query(it, details.date, "trailer") }
+        )
+        if (queries.isEmpty()) return@withContext null
+        val results = PcoreCompletionRace.collect(TrailerProvider.entries.toList(), 350L) { provider ->
+            val search: suspend (String) -> List<Candidate> = when (provider) {
+                TrailerProvider.OK -> ::okSearch
+                TrailerProvider.DZEN -> ::dzenSearch
+                TrailerProvider.VK -> ::vkSearch
+            }
+            val russian = withTimeoutOrNull(4_800) { safely { search(queries.first()) } }.orEmpty()
+                .mapNotNull { rank(it, details) }
+            val ranked = (if (russian.isNotEmpty() || queries.size == 1) russian else
+                withTimeoutOrNull(3_200) { safely { search(queries.last()) } }.orEmpty()
+                    .mapNotNull { rank(it, details) }).sortedByDescending { it.second }
+            val streams = PcoreCompletionRace.collect(ranked.take(2), 350L) { candidate ->
+                withTimeoutOrNull(6_500) { safely { resolve(candidate.first) } }.orEmpty()
+                    .take(2).map { it to candidate.second }
+            }.distinctBy { it.first.url }
+            val accepted = selectHttpAccepted(streams.map { it.first })
+            streams.filter { it.first == accepted }.take(1)
+        }
+        android.util.Log.d("PcoreTrailer", "Public trailer selection finished in " +
+            (android.os.SystemClock.elapsedRealtime()-started) + " ms; accepted=" + results.size)
+        results.maxByOrNull { it.second }?.first
+    }
+
+'''+s[b:]
+p.write_text(s,encoding="utf-8")
+
+if not mobile:
+    # Keep the recovery coroutine's identity until it has finished. A late
+    # finally block from an old stream cannot reset the newer job reference.
+    p=ui/"ui/screens/player/PlayerRuntimeControllerStreams.kt"
+    s=p.read_text(encoding="utf-8")
+    a=s.index("internal fun PlayerRuntimeController.tryPcore403SourceRecovery()")
+    block=s[a:]
+    old="        } finally { pcoreRecoveryJob=null }"
+    assert block.count(old)==1
+    block=block.replace(old,'''        } finally {
+            if (pcoreRecoveryJob === kotlin.coroutines.coroutineContext[kotlinx.coroutines.Job]) pcoreRecoveryJob=null
+        }''',1)
+    s=s[:a]+block
+    p.write_text(s,encoding="utf-8")
+
+# Test the real coroutine coordinator, including the cancellation of slow
+# work and stable ordering for completed alternatives.
+raceTests=root/("composeApp/src/androidHostTest/kotlin/com/nuvio/capsule" if mobile else "app/src/test/java/com/nuvio/capsule")
+raceTests.mkdir(parents=True,exist_ok=True)
+(raceTests/"PcoreCompletionRaceTest.kt").write_text('''package com.nuvio.capsule
+
+import kotlinx.coroutines.*
+import org.junit.Assert.*
+import org.junit.Test
+
+class PcoreCompletionRaceTest {
+    @Test fun fastResultDoesNotWaitForUnresponsiveProvider() = runBlocking {
+        val stopped = CompletableDeferred<Unit>()
+        val result = withTimeout(2_000) {
+            PcoreCompletionRace.collect(listOf(0,1), 20L) { index ->
+                if (index == 0) {
+                    try { awaitCancellation() } finally { stopped.complete(Unit) }
+                } else listOf("ready")
+            }
+        }
+        assertEquals(listOf("ready"),result)
+        assertTrue(stopped.isCompleted)
+    }
+    @Test fun completedResultsKeepProviderOrder() = runBlocking {
+        val result = PcoreCompletionRace.collect(listOf(0,1), 500L) { index ->
+            if (index == 0) delay(20)
+            listOf(index)
+        }
+        assertEquals(listOf(0,1),result)
+    }
+    @Test fun failureDoesNotDiscardOtherResults() = runBlocking {
+        val result = PcoreCompletionRace.collect(listOf(0,1), 50L) { index ->
+            if (index == 0) error("offline")
+            listOf(index)
+        }
+        assertEquals(listOf(1),result)
+    }
+}
+''',encoding="utf-8")
+print("Pcore runtime: nonblocking details, bounded provider completion race, independent TV trailer sessions, stale recovery guard")
