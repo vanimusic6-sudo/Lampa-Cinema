@@ -7271,3 +7271,308 @@ if "import kotlinx.coroutines.launch\n" not in s:
     s=s.replace("package "+pkg+"\n","package "+pkg+"\n\nimport kotlinx.coroutines.launch\n",1)
 p.write_text(s,encoding="utf-8")
 print("Pcore foreground request ownership, bounded discovery cache, removal of speculative shelf lookups, and partial manual source completion")
+
+
+# Pcore feed and catalog refinement. Apply only verified upstream anchors
+# for archived source variants; report absent anchors rather than silently
+# guessing a different lifecycle implementation.
+def feed_edit(p, old, new):
+    if not p.exists():
+        print("FEED_SOURCE_MISSING",p.name)
+        return False
+    s=p.read_text(encoding="utf-8")
+    if s.count(old)!=1:
+        print("FEED_ANCHOR_MISSING",p.name,repr(old[:90]),s.count(old))
+        return False
+    p.write_text(s.replace(old,new,1),encoding="utf-8")
+    print("FEED_APPLIED",p.name,repr(old[:80]))
+    return True
+
+if mobile:
+    p=ui/"features/home/HomeRepository.kt"
+    s=p.read_text(encoding="utf-8")
+    start="            prioritizedRequests.chunked(HOME_CATALOG_FETCH_BATCH_SIZE).forEach { batch ->"
+    end="                batchIndex++\n            }"
+    if s.count(start)==1 and s.count(end)==1:
+        a=s.index(start)
+        b=s.index(end,a)+len(end)
+        # Only commit a response for the currently owned home request.
+        # Six bounded workers continuously refill; no slow batch barrier.
+        s=s[:a]+'''            kotlinx.coroutines.coroutineScope {
+                val requests = kotlinx.coroutines.channels.Channel<HomeCatalogDefinition>(prioritizedRequests.size.coerceAtLeast(1))
+                val responses = kotlinx.coroutines.channels.Channel<Pair<HomeCatalogDefinition, Result<HomeCatalogSection>>>(prioritizedRequests.size.coerceAtLeast(1))
+                prioritizedRequests.forEach { requests.trySend(it) }
+                requests.close()
+                val workers = List(minOf(HOME_CATALOG_FETCH_BATCH_SIZE, prioritizedRequests.size)) {
+                    launch {
+                        for (definition in requests) {
+                            val result = try {
+                                Result.success(definition.toSection(forceRefresh = force))
+                            } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+                            catch (error: Exception) { Result.failure(error) }
+                            responses.send(definition to result)
+                        }
+                    }
+                }
+                try {
+                    while (attemptedKeys.size < prioritizedRequests.map { it.cacheKey }.distinct().size) {
+                        if (activeRequestKey != requestKey) return@coroutineScope
+                        fun accept(reply: Pair<HomeCatalogDefinition, Result<HomeCatalogSection>>) {
+                            val (definition,result) = reply
+                            result.getOrNull()?.let { loadedSections[definition.cacheKey] = it }
+                            if (firstErrorMessage == null) firstErrorMessage = result.exceptionOrNull()?.message
+                            attemptedKeys.add(definition.cacheKey)
+                        }
+                        accept(responses.receive())
+                        while (true) accept(responses.tryReceive().getOrNull() ?: break)
+                        if (activeRequestKey != requestKey) return@coroutineScope
+                        cachedSections = loadedSections.toMap()
+                        lastErrorMessage = firstErrorMessage
+                        publishCurrentState(isLoading = true, requestKey = requestKey,
+                            heroSourcesResolved = attemptedKeys.containsAll(heroSourceKeys))
+                    }
+                } finally {
+                    workers.forEach { it.cancel() }
+                    responses.cancel()
+                }
+            }'''+s[b:]
+        s=s.replace("            var batchIndex = 0\n","",1).replace("            var heroSourcesPublished = false\n","",1)
+        p.write_text(s,encoding="utf-8")
+        print("FEED_APPLIED mobile completion-order catalog publishing")
+    else:
+        print("FEED_ANCHOR_MISSING mobile completion-order catalog publishing")
+    feed_edit(p,"private const val HOME_CATALOG_FETCH_BATCH_SIZE = 4","private const val HOME_CATALOG_FETCH_BATCH_SIZE = 6")
+    feed_edit(p,"private const val HOME_CATALOG_PREVIEW_FETCH_LIMIT = 18","private const val HOME_CATALOG_PREVIEW_FETCH_LIMIT = 36")
+    feed_edit(p,"private const val HOME_CATALOG_PUBLISH_INTERVAL = 2","private const val HOME_CATALOG_PUBLISH_INTERVAL = 1")
+    # The visual row must not cap the enlarged repository preview at 18.
+    for p in (ui/"features/home").glob("*.kt"):
+        s=p.read_text(encoding="utf-8")
+        s,n=re.subn(r"(\bconst val HOME_CATALOG_PREVIEW_LIMIT\s*=\s*)(12|15|18|20)\b",r"\g<1>36",s)
+        if n:
+            p.write_text(s,encoding="utf-8")
+            print("FEED_APPLIED mobile preview display capacity",p.name)
+else:
+    p=ui/"ui/screens/home/HomeViewModelCatalogPipeline.kt"
+    feed_edit(p,"eagerCount = eagerCatalogLoadCount","eagerCount = maxOf(eagerCatalogLoadCount, 6)")
+    # Progressive startup: do not hold loaded rows behind unrelated catalogs.
+    feed_edit(p,"val shouldHoldStartupFlush = !isReload && !forceReload && !isGridLayout && eagerCatalogs.isNotEmpty()",
+        "val shouldHoldStartupFlush = false")
+    feed_edit(ui/"ui/screens/home/ClassicHomeContent.kt","val prefetchAhead = 1","val prefetchAhead = 3")
+    feed_edit(ui/"ui/screens/home/ModernHomeRowsList.kt","val prefetchAheadForLazy = 2","val prefetchAheadForLazy = 4")
+    feed_edit(ui/"ui/screens/home/ModernHomeRows.kt","val isNearEnd = lastVisible >= total - 4",
+        "val isNearEnd = lastVisible >= total - 12")
+
+# Catalogue pagination uses the provider cursor, with a bounded number of
+# duplicate pages; an empty response still ends the catalog.
+p=folder/"ProviderCollections.kt"
+s=p.read_text(encoding="utf-8")
+s=s.replace('''internal fun providerNext(previous: Int, proposed: Int?, added: Int): Int? =
+    proposed?.takeIf { it > previous && added > 0 }''','''internal fun providerNext(previous: Int, proposed: Int?, added: Int,
+    rawCount: Int = added, duplicatePages: Int = 0): Int? =
+    proposed?.takeIf { it > previous && rawCount > 0 && (added > 0 || duplicatePages < 3) }
+
+internal fun providerShouldPrefetch(cursor: Int?, count: Int, visibleEnd: Int, rowCount: Int,
+    loading: Boolean, failed: Boolean): Boolean =
+    cursor != null && cursor > 0 && !loading && !failed &&
+        (count < 36 || visibleEnd >= (rowCount - 6).coerceAtLeast(0))
+''',1)
+p.write_text(s,encoding="utf-8")
+if not mobile:
+    p=ui/"core/tmdb/TmdbCollectionSourceResolver.kt"
+    s=p.read_text(encoding="utf-8")
+    old="if (skipSupported && items.isNotEmpty()) offset+items.size else null"
+    assert s.count(old)==1
+    s=s.replace(old,'''if (skipSupported && result.data.hasMore && items.isNotEmpty())
+                                result.data.nextSkip.takeIf { it > offset } ?: (offset + items.size)
+                            else null''',1)
+    p.write_text(s,encoding="utf-8")
+p=folder/"SmartCollectionsScreen.kt"
+s=p.read_text(encoding="utf-8")
+s=s.replace("    var request by remember(selected) { mutableStateOf(0) }",
+'''    var request by remember(selected) { mutableStateOf(0) }
+    var duplicatePages by remember(selected) { mutableStateOf(0) }
+    val overviewListState = rememberLazyListState()''',1)
+s=s.replace("    val listState = key(selected) { rememberLazyListState() }",
+'''    val resultsListState = key(selected) { rememberLazyListState() }
+    val listState = if (active == null) overviewListState else resultsListState
+    val lastVisible by remember(resultsListState) { derivedStateOf {
+        resultsListState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+    } }
+    val totalRows by remember(resultsListState) { derivedStateOf {
+        resultsListState.layoutInfo.totalItemsCount
+    } }
+    LaunchedEffect(active?.key, next, loading, failed, lastVisible, totalRows) {
+        if (active != null && providerShouldPrefetch(next,hits.size,lastVisible,totalRows,loading,failed)) {
+            kotlinx.coroutines.delay(120)
+            if (!loading && !failed) request++
+        }
+    }''',1)
+s=s.replace("            next = providerNext(offset, page.next, fresh.size)",'''            duplicatePages = if (fresh.isEmpty()) duplicatePages + 1 else 0
+            next = providerNext(offset, page.next, fresh.size, page.items.size, duplicatePages)''',1)
+r="Res.string." if mobile else "R.string."
+btn="TextButton" if mobile else "Button"
+columns=2 if mobile else 3
+# A compact, native two/three-column directory, grouped by actual provider.
+# No synthetic shelf data or unrelated fallback images.
+a=s.index('                    else -> shelves.groupBy { it.provider }.forEach')
+b=s.index('\n                }\n            } else {',a)
+surface=''' .background(MaterialTheme.colorScheme.surfaceVariant, androidx.compose.foundation.shape.RoundedCornerShape(16.dp))''' if mobile else ""
+if mobile and "import androidx.compose.foundation.background\n" not in s:
+    s=s.replace("import androidx.compose.foundation.layout.*","import androidx.compose.foundation.background\nimport androidx.compose.foundation.layout.*",1)
+    a=s.index('                    else -> shelves.groupBy { it.provider }.forEach')
+    b=s.index('\n                }\n            } else {',a)
+s=s[:a]+f'''                    else -> shelves.groupBy {{ it.provider }}.forEach {{ (provider, entries) ->
+                        item(key = "provider:"+provider) {{
+                            Column(Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 4.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)) {{
+                                Text(provider, style = MaterialTheme.typography.titleLarge)
+                                Text(stringResource({r}pcore_provider_count,entries.size),
+                                    style = MaterialTheme.typography.bodySmall)
+                            }}
+                        }}
+                        items(entries.chunked({columns}), key = {{ "shelf:"+it.first().key }}) {{ row ->
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {{
+                                row.forEach {{ entry ->
+                                    {btn}(onClick = {{ selected = entry.key }},
+                                        modifier = Modifier.weight(1f).heightIn(min = 84.dp){surface}) {{
+                                        Column(Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                                            verticalArrangement = Arrangement.spacedBy(5.dp)) {{
+                                            Text(entry.title, style = MaterialTheme.typography.titleMedium,
+                                                maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                                            Text(listOfNotNull(entry.genre, if (entry.type == "movie") stringResource({r}pcore_provider_movie)
+                                                else stringResource({r}pcore_provider_series)).joinToString(" · "),
+                                                style = MaterialTheme.typography.bodySmall, maxLines = 2,
+                                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                                        }}
+                                    }}
+                                }}
+                                repeat({columns} - row.size) {{ Spacer(Modifier.weight(1f)) }}
+                            }}
+                        }}
+                    }}'''+s[b:]
+p.write_text(s,encoding="utf-8")
+for lang,label in [("values","Catalogues: %1$d"),("values-ru","Каталогов: %1$d")]:
+    p=res/lang/"strings.xml"
+    edit(p,"</resources>",'\n    <string name="pcore_provider_count">'+label+'</string>\n</resources>')
+    ET.parse(p)
+
+# Exact series identity: normalize only canonical IDs with a verified
+# IMDb alias. Do not guess from a title, alter season/episode coordinates,
+# or substitute a different programme.
+base=root/("composeApp/src/androidMain/kotlin/com/nuvio/capsule" if mobile else "app/src/main/java/com/nuvio/capsule")
+(base/"PcoreEpisodeIdentity.kt").write_text('''package com.nuvio.capsule
+
+internal object PcoreEpisodeIdentity {
+    data class Coordinates(val parent: String, val season: Int, val episode: Int)
+    private val pattern = Regex("^(tmdb:[1-9][0-9]*|tt[0-9]+):([0-9]+):([0-9]+)$")
+    private val imdb = Regex("^tt[0-9]+$")
+    fun parse(raw: String): Coordinates? {
+        val match = pattern.matchEntire(raw) ?: return null
+        val season = match.groupValues[2].toIntOrNull() ?: return null
+        val episode = match.groupValues[3].toIntOrNull() ?: return null
+        if (season !in 0..1000 || episode !in 1..10000) return null
+        return Coordinates(match.groupValues[1],season,episode)
+    }
+    fun withAlias(raw: String, verifiedImdb: String?): String {
+        val episode = parse(raw) ?: return raw
+        if (!episode.parent.startsWith("tmdb:") || verifiedImdb?.matches(imdb) != true) return raw
+        return "$verifiedImdb:" + episode.season + ":" + episode.episode
+    }
+}
+''',encoding="utf-8")
+p=base/"CapsuleSources.kt"
+s=p.read_text(encoding="utf-8")
+# Preserve the alias when loading canonical metadata even if search was
+# skipped and the user entered a detail page through a different add-on.
+old="        val localizedTitle = preferRussianText(titleFromSources, creditHint(type, id)?.name)"
+assert s.count(old)==1
+s=s.replace(old,old+'''
+        rememberCredit(type,"tmdb:"+details.id,imdb,localizedTitle ?: details.name)
+''',1)
+# Reuse an already verified cross-ID. A missing alias is not reason to
+# issue another playback request or to search an unrelated work.
+marker=re.compile(r"(private suspend fun streams\(\s*type: String,\s*)id: String(,[^)]*\)\s*:\s*List<JsonObject>\s*(?:=\s*supervisorScope\s*)?\{)")
+m=marker.search(s)
+if m:
+    s=s[:m.start()]+m.group(1)+"rawId: String"+m.group(2)+'''
+        val coordinates = if (type == "series") PcoreEpisodeIdentity.parse(rawId) else null
+        val alias = coordinates?.parent?.takeIf { it.startsWith("tmdb:") }?.let { parent ->
+            knownImdbId("series",parent)?.takeIf(IMDB_TITLE::matches)
+        }
+        if (alias != null && coordinates != null) {
+            coordinates.parent.removePrefix("tmdb:").toIntOrNull()?.let { numeric ->
+                rememberId("series",numeric,alias)
+            }
+        }
+        val id = PcoreEpisodeIdentity.withAlias(rawId,alias)
+        android.util.Log.d("PcorePlayback","Episode identity: type="+type+
+            " coordinates="+(coordinates!=null)+" verifiedAlias="+(alias!=null))
+'''+s[m.end():]
+    print("FEED_APPLIED canonical episode alias at playback entry")
+else:
+    print("FEED_ANCHOR_MISSING canonical episode alias at playback entry")
+p.write_text(s,encoding="utf-8")
+
+# Show explicit footer loading rather than an apparently finished detail
+# page, and eliminate the optional per-recommendation detail requests from
+# the first visible results. Core metadata and relevance ranking remain.
+p=ui/("features/details/MetaDetailsScreen.kt" if mobile else "ui/screens/detail/MetaDetailsScreen.kt")
+s=p.read_text(encoding="utf-8")
+if mobile:
+    old="                    val rows = discoveryRows.value ?: (emptyList<MetaPreview>() to emptyList<MetaPreview>())"
+    if s.count(old)==1:
+        s=s.replace(old,old+'''
+                    if (discoveryRows.value == null) {
+                        Text(stringResource(Res.string.pcore_curated_loading),
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp))
+                    }''',1)
+    # Keep real seed metadata while network enrichment is in flight;
+    # reduce ancillary candidate profile budget and count.
+    a=s.index("private fun rememberPcoreDiscoveryRows(")
+    b=s.index("private fun LazyListScope.configuredMetaSectionItems(",a)
+    block=s[a:b].replace(".distinctBy { it.id }.take(4)",".distinctBy { it.id }.take(2)",1)
+    block=block.replace("withTimeoutOrNull(1500)","withTimeoutOrNull(700)",1)
+    s=s[:a]+block+s[b:]
+else:
+    a=s.index("    val preparedRows by androidx.compose.runtime.produceState")
+    b=s.index("    val recommendedListState",a)
+    block=s[a:b].replace("withTimeoutOrNull(1500)","withTimeoutOrNull(700)",1)
+    block=block.replace(".distinctBy { it.id }.take(4)",".distinctBy { it.id }.take(2)",1)
+    s=s[:a]+block+s[b:]
+    # If the footer is composed before discovery completes, keep a real
+    # progress row at that exact location, not a full-screen gate.
+    for anchor in ["            if (discoveryRows.first.isNotEmpty()) {","            if (discoveryRows.second.isNotEmpty()) {"]:
+        if s.count(anchor)==1:
+            s=s.replace(anchor,'''            if (preparedRows == null) {
+                item {
+                    Text(stringResource(R.string.pcore_curated_loading),
+                        style = MaterialTheme.typography.bodyMedium)
+                }
+            }
+'''+anchor,1)
+            break
+p.write_text(s,encoding="utf-8")
+
+p=tests/"DiscoveryPolicyTest.kt"
+s=p.read_text(encoding="utf-8")
+a=s.rindex("}")
+s=s[:a]+'''    @org.junit.Test fun providerPaginationRetainsShortAndDuplicatePages() {
+        org.junit.Assert.assertEquals(60,providerNext(40,60,0,20,1))
+        org.junit.Assert.assertNull(providerNext(40,60,0,20,3))
+        org.junit.Assert.assertNull(providerNext(40,60,0,0,0))
+        org.junit.Assert.assertTrue(providerShouldPrefetch(20,20,0,8,false,false))
+        org.junit.Assert.assertTrue(providerShouldPrefetch(60,60,16,20,false,false))
+        org.junit.Assert.assertFalse(providerShouldPrefetch(60,60,1,20,false,false))
+        org.junit.Assert.assertFalse(providerShouldPrefetch(20,20,0,8,true,false))
+    }
+    @org.junit.Test fun exactEpisodeAliasDoesNotChangeCoordinates() {
+        val policy = com.nuvio.capsule.PcoreEpisodeIdentity
+        org.junit.Assert.assertEquals("tt1234567:2:17",policy.withAlias("tmdb:12345:2:17","tt1234567"))
+        org.junit.Assert.assertEquals("tmdb:12345:2:17",policy.withAlias("tmdb:12345:2:17",null))
+        org.junit.Assert.assertEquals("tt7654321:1:2",policy.withAlias("tt7654321:1:2","tt1234567"))
+        org.junit.Assert.assertNull(policy.parse("tmdb:12345:2:0"))
+    }
+'''+s[a:]
+p.write_text(s,encoding="utf-8")
+print("Pcore feed: incremental publishing, proactive pagination, native directory grid, verified episode identity and discovery latency")
