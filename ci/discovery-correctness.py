@@ -6560,3 +6560,303 @@ else:
     s=s[:b]+s[b:].replace("priorityBingeGroup = currentStreamBingeGroup","priorityBingeGroup = currentStreamBingeGroup,\n                    manualSelection = manualSelection",1)
     p.write_text(s,encoding="utf-8")
 print("Pcore: expanded authorized source recovery")
+
+
+# Provider-native collections: replace the experimental curated screen and its
+# runtime generator. Catalogue names, categories and order come from manifests.
+import re
+pkg="com.nuvio.app.features.collection" if mobile else "com.nuvio.tv.ui.screens.collection"
+meta="com.nuvio.app.features.home.MetaPreview" if mobile else "com.nuvio.tv.domain.model.MetaPreview"
+(folder/"ProviderCollections.kt").write_text("package "+pkg+"\n\nimport "+meta+'''
+
+internal data class ProviderPage(val items: List<MetaPreview>, val next: Int?)
+internal data class ProviderShelf(
+    val key: String, val provider: String, val title: String,
+    val type: String, val genre: String?,
+    val load: suspend (Int) -> ProviderPage
+)
+
+internal fun providerGenres(required: Boolean, options: List<String>): List<String?> =
+    (if (required) emptyList() else listOf<String?>(null)) +
+        options.filter { it.isNotBlank() }.distinct()
+
+internal fun providerNext(previous: Int, proposed: Int?, added: Int): Int? =
+    proposed?.takeIf { it > previous && added > 0 }
+''',encoding="utf-8")
+
+p=folder/"TmdbCollectionSourceResolver.kt" if mobile else ui/"core/tmdb/TmdbCollectionSourceResolver.kt"
+s=p.read_text(encoding="utf-8")
+a=s.index("    internal suspend fun curatedBrowsePage(")
+b=s.index("    private suspend fun resolveSmartWords(",a)
+s=s[:a]+s[b:]
+if mobile:
+    registry='''    internal suspend fun providerShelves(): List<ProviderShelf> {
+        val repository = com.nuvio.app.features.addons.AddonRepository
+        repository.initialize()
+        kotlinx.coroutines.withTimeoutOrNull(8_000) { repository.awaitManifestsLoaded() }
+        return repository.uiState.value.addons.filter { it.enabled }.mapNotNull { it.manifest }.flatMap { manifest ->
+            manifest.catalogs.filter { catalog ->
+                catalog.type in setOf("movie","series","tv") &&
+                    catalog.extra.none { it.isRequired && it.name !in setOf("genre","skip") }
+            }.flatMap { catalog ->
+                val genre = catalog.extra.firstOrNull { it.name == "genre" }
+                val skipSupported = catalog.extra.any { it.name == "skip" }
+                providerGenres(genre?.isRequired == true, genre?.options.orEmpty()).map { option ->
+                    ProviderShelf(
+                        key = listOf(manifest.transportUrl,catalog.type,catalog.id,option.orEmpty()).joinToString("|"),
+                        provider = manifest.name.orEmpty().ifBlank { manifest.id },
+                        title = catalog.name.orEmpty().ifBlank { catalog.id },
+                        type = catalog.type, genre = option
+                    ) { offset ->
+                        val page = com.nuvio.app.features.catalog.fetchCatalogPage(
+                            manifestUrl = manifest.transportUrl, type = catalog.type,
+                            catalogId = catalog.id, genre = option,
+                            skip = offset.takeIf { it > 0 || catalog.extra.any { extra -> extra.name == "skip" && extra.isRequired } },
+                            maxItems = 60
+                        )
+                        ProviderPage(page.items, page.nextSkip.takeIf { skipSupported })
+                    }
+                }
+            }
+        }.distinctBy { it.key }
+    }
+
+'''
+else:
+    registry='''    internal suspend fun providerShelves(): List<com.nuvio.tv.ui.screens.collection.ProviderShelf> {
+        val addons = kotlinx.coroutines.withTimeoutOrNull(8_000) { smartAddons.get().getInstalledAddons().first() }
+            ?: error("CATALOG_TIMEOUT")
+        return addons.filter { it.enabled }.flatMap { addon ->
+            addon.catalogs.filter { catalog ->
+                catalog.apiType in setOf("movie","series","tv") &&
+                    catalog.extra.none { it.isRequired && it.name !in setOf("genre","skip") }
+            }.flatMap { catalog ->
+                val genre = catalog.extra.firstOrNull { it.name == "genre" }
+                val skipSupported = catalog.extra.any { it.name == "skip" }
+                com.nuvio.tv.ui.screens.collection.providerGenres(genre?.isRequired == true,genre?.options.orEmpty()).map { option ->
+                    com.nuvio.tv.ui.screens.collection.ProviderShelf(
+                        key = listOf(addon.baseUrl,catalog.apiType,catalog.id,option.orEmpty()).joinToString("|"),
+                        provider = addon.name.orEmpty().ifBlank { addon.id },
+                        title = catalog.name.orEmpty().ifBlank { catalog.id },
+                        type = catalog.apiType, genre = option
+                    ) { offset ->
+                        val args = buildMap<String,String> { if (option != null) put("genre",option) }
+                        val result = smartCatalogs.get().getCatalog(
+                            addonBaseUrl = addon.baseUrl, addonId = addon.id, addonName = addon.name,
+                            catalogId = catalog.id, catalogName = catalog.name, type = catalog.apiType,
+                            extraArgs = args, skip = offset, supportsSkip = skipSupported
+                        ).first { it !is NetworkResult.Loading }
+                        if (result !is NetworkResult.Success) error("CATALOG_REQUEST_FAILED")
+                        val items = result.data.items
+                        com.nuvio.tv.ui.screens.collection.ProviderPage(items,
+                            if (skipSupported && items.isNotEmpty()) offset+items.size else null)
+                    }
+                }
+            }
+        }.distinctBy { it.key }
+    }
+
+'''
+s=s.replace("    private suspend fun resolveSmartWords(",registry+"    private suspend fun resolveSmartWords(",1)
+p.write_text(s,encoding="utf-8")
+if not mobile:
+    p=folder/"CollectionManagementViewModel.kt"
+    s=p.read_text(encoding="utf-8")
+    a=s.index("    internal suspend fun curatedPage(")
+    b=s.index("    suspend fun previewSmartCollection(",a)
+    s=s[:a]+'''    internal suspend fun providerShelves(): List<ProviderShelf> = smartResolver.providerShelves()
+
+'''+s[b:]
+    p.write_text(s,encoding="utf-8")
+
+# Native list and original poster cards, no curated art, custom wallpaper,
+# synthetic rankings, or fallback to a different provider's catalogue.
+imports='''import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.withTimeoutOrNull
+'''
+if mobile:
+    imports+='''import androidx.compose.material3.Text
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.TextButton
+import org.jetbrains.compose.resources.stringResource
+import com.nuvio.app.core.ui.NuvioScreenHeader
+import com.nuvio.app.core.ui.NuvioPosterCard
+import com.nuvio.app.core.ui.NuvioPosterShape
+import com.nuvio.app.features.home.MetaPreview
+import nuvio.composeapp.generated.resources.*
+'''
+    signature='''@Composable
+internal fun SmartCollectionsScreen(
+    onBack: () -> Unit,
+    onOpenFolder: (String, String, String) -> Unit,
+    onOpenMeta: (MetaPreview) -> Unit
+)'''
+    registryCall="TmdbCollectionSourceResolver.providerShelves()"
+    back='''    com.nuvio.app.core.ui.PlatformBackHandler(enabled = selected != null, onBack = goBack)
+    Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
+        NuvioScreenHeader(title = active?.title ?: stringResource(Res.string.pcore_curated_title), onBack = goBack)
+'''
+    btn="TextButton"
+    cols=3
+    poster='''    NuvioPosterCard(title = item.name, imageUrl = item.poster, fallbackImageUrl = item.rawPosterUrl,
+        shape = NuvioPosterShape.Poster, detailLine = item.releaseInfo, onClick = onClick)'''
+    r="Res.string."
+else:
+    imports+='''import androidx.tv.material3.Text
+import androidx.tv.material3.MaterialTheme
+import androidx.tv.material3.Button
+import androidx.tv.material3.ExperimentalTvMaterial3Api
+import androidx.compose.ui.res.stringResource
+import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.activity.compose.BackHandler
+import com.nuvio.tv.R
+import com.nuvio.tv.domain.model.MetaPreview
+import com.nuvio.tv.ui.components.GridContentCard
+'''
+    signature='''@OptIn(ExperimentalTvMaterial3Api::class)
+@Composable
+internal fun SmartCollectionsScreen(
+    onBack: () -> Unit,
+    onOpenFolder: (String, String, String) -> Unit,
+    onOpenMeta: (MetaPreview) -> Unit,
+    viewModel: CollectionManagementViewModel = hiltViewModel()
+)'''
+    registryCall="viewModel.providerShelves()"
+    back='''    BackHandler(enabled = selected != null) { goBack() }
+    Column(Modifier.fillMaxSize().padding(horizontal = 26.dp, vertical = 12.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Button(onClick = goBack) { Text(stringResource(R.string.pcore_curated_back)) }
+            Text(active?.title ?: stringResource(R.string.pcore_curated_title), style = MaterialTheme.typography.headlineMedium)
+        }
+'''
+    btn="Button"
+    cols=6
+    poster='''    GridContentCard(item = item, showReleaseInfo = true, imageCrossfade = false, onClick = onClick)'''
+    r="R.string."
+screen=signature+''' {
+    var selected by rememberSaveable { mutableStateOf<String?>(null) }
+    var registryRevision by remember { mutableStateOf(0) }
+    var registryLoading by remember { mutableStateOf(true) }
+    var registryFailed by remember { mutableStateOf(false) }
+    var shelves by remember { mutableStateOf(emptyList<ProviderShelf>()) }
+    val active = shelves.firstOrNull { it.key == selected }
+    val goBack: () -> Unit = { if (selected != null) selected = null else onBack() }
+
+    LaunchedEffect(registryRevision) {
+        registryLoading = true
+        registryFailed = false
+        try {
+            shelves = withTimeoutOrNull(12_000) { '''+registryCall+''' } ?: error("CATALOG_TIMEOUT")
+            if (selected != null && shelves.none { it.key == selected }) selected = null
+        } catch (cancelled: CancellationException) { throw cancelled }
+        catch (_: Exception) { registryFailed = true }
+        finally { registryLoading = false }
+    }
+
+    var hits by remember(selected) { mutableStateOf(emptyList<MetaPreview>()) }
+    var next by remember(selected) { mutableStateOf<Int?>(0) }
+    var loading by remember(selected) { mutableStateOf(false) }
+    var failed by remember(selected) { mutableStateOf(false) }
+    var request by remember(selected) { mutableStateOf(0) }
+    val listState = key(selected) { rememberLazyListState() }
+    LaunchedEffect(active?.key, request) {
+        val shelf = active ?: return@LaunchedEffect
+        val offset = next ?: return@LaunchedEffect
+        loading = true
+        failed = false
+        try {
+            val page = withTimeoutOrNull(15_000) { shelf.load(offset) } ?: error("CATALOG_TIMEOUT")
+            val existing = hits.map { it.id }.toSet()
+            val fresh = page.items.distinctBy { it.id }.filterNot { it.id in existing }
+            hits = hits + fresh
+            next = providerNext(offset, page.next, fresh.size)
+        } catch (cancelled: CancellationException) { throw cancelled }
+        catch (_: Exception) { failed = true }
+        finally { loading = false }
+    }
+'''+back+'''
+        LazyColumn(state = listState, modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (active == null) {
+                when {
+                    registryLoading -> item { Text(stringResource('''+r+'''pcore_curated_loading)) }
+                    registryFailed -> item { '''+btn+'''(onClick = { registryRevision++ }) { Text(stringResource('''+r+'''pcore_curated_retry)) } }
+                    shelves.isEmpty() -> item {
+                        Text(stringResource('''+r+'''pcore_provider_empty))
+                        '''+btn+'''(onClick = { registryRevision++ }) { Text(stringResource('''+r+'''pcore_curated_retry)) }
+                    }
+                    else -> shelves.groupBy { it.provider }.forEach { (provider, entries) ->
+                        item(key = "provider:"+provider) {
+                            Text(provider, style = MaterialTheme.typography.titleLarge)
+                        }
+                        items(entries, key = { it.key }) { entry ->
+                            '''+btn+'''(onClick = { selected = entry.key }, modifier = Modifier.fillMaxWidth()) {
+                                Column(Modifier.fillMaxWidth()) {
+                                    Text(entry.title)
+                                    Text(listOfNotNull(entry.genre, if (entry.type == "movie") stringResource('''+r+'''pcore_provider_movie)
+                                        else stringResource('''+r+'''pcore_provider_series)).joinToString(" · "),
+                                        style = MaterialTheme.typography.bodySmall)
+                                }
+                            }
+                        }
+                    }
+                }
+            } else {
+                item { Text(listOfNotNull(active.provider,active.genre).joinToString(" · "), style = MaterialTheme.typography.bodySmall) }
+                items(hits.chunked('''+str(cols)+'''), key = { it.first().id }) { row ->
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        row.forEach { hit ->
+                            Box(Modifier.weight(1f)) { ProviderPoster(hit) { onOpenMeta(hit) } }
+                        }
+                        repeat('''+str(cols)+''' - row.size) { Spacer(Modifier.weight(1f)) }
+                    }
+                }
+                when {
+                    loading -> item { Text(stringResource('''+r+'''pcore_curated_loading)) }
+                    failed -> item { '''+btn+'''(onClick = { request++ }) { Text(stringResource('''+r+'''pcore_curated_retry)) } }
+                    hits.isEmpty() && next == null -> item { Text(stringResource('''+r+'''pcore_curated_empty)) }
+                    next != null -> item { '''+btn+'''(onClick = { request++ }) { Text(stringResource('''+r+'''pcore_browse_more)) } }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ProviderPoster(item: MetaPreview, onClick: () -> Unit) {
+'''+poster+'''
+}
+'''
+(folder/"SmartCollectionsScreen.kt").write_text("package "+pkg+"\n\n"+imports+"\n"+screen,encoding="utf-8")
+for name in ["CuratedCollections.kt","CuratedArtwork.kt","CuratedPagePolicy.kt"]:
+    (folder/name).unlink(missing_ok=True)
+p=tests/"DiscoveryPolicyTest.kt"
+s=p.read_text(encoding="utf-8")
+for name in ["curatedBrowseHasRealFiltersAndUniqueKeys","curatedPaginationSkipsSparsePagesWithoutInfiniteLoops"]:
+    s,n=re.subn(r"    @org\.junit\.Test fun "+name+r"\(\) \{\n.*?\n    \}\n","",s,count=1,flags=re.S)
+    assert n==1,name
+a=s.rindex("}")
+s=s[:a]+'''    @org.junit.Test fun providerCollectionsUseOnlyAdvertisedOptions() {
+        org.junit.Assert.assertEquals(listOf(null,"Drama","Comedy"),providerGenres(false,listOf("Drama","Comedy","Drama","")))
+        org.junit.Assert.assertEquals(listOf("Drama"),providerGenres(true,listOf("Drama")))
+        org.junit.Assert.assertTrue(providerGenres(true,emptyList()).isEmpty())
+        org.junit.Assert.assertEquals(40,providerNext(20,40,10))
+        org.junit.Assert.assertNull(providerNext(20,20,10))
+        org.junit.Assert.assertNull(providerNext(20,40,0))
+    }
+'''+s[a:]
+p.write_text(s,encoding="utf-8")
+for lang,values in [("values",["No browsing catalogues are advertised by enabled sources.","Movies","Series"]),("values-ru",["Подключённые источники не предоставляют доступных каталогов.","Фильмы","Сериалы"])]:
+    p=res/lang/"strings.xml"
+    edit(p,"</resources>","\n"+"".join('    <string name="'+k+'">'+v+'</string>\n' for k,v in zip(["pcore_provider_empty","pcore_provider_movie","pcore_provider_series"],values))+"</resources>")
+    ET.parse(p)
+print("Provider-native collections: no synthetic catalogue generation, original posters, exact source pagination")
