@@ -7268,6 +7268,6 @@ s=s[:a]+'''    @org.junit.Test fun foregroundCacheSharesAndCancelsAbandonedWork(
 # launch is a CoroutineScope extension; import it for the host-test source.
 s=s.replace("val task = kotlinx.coroutines.launch {","val task = launch {",1)
 if "import kotlinx.coroutines.launch\n" not in s:
-    s=s.replace("\n\nimport ","\n\nimport kotlinx.coroutines.launch\nimport ",1)
+    s=s.replace("package "+pkg+"\n","package "+pkg+"\n\nimport kotlinx.coroutines.launch\n",1)
 p.write_text(s,encoding="utf-8")
 print("Pcore foreground request ownership, bounded discovery cache, removal of speculative shelf lookups, and partial manual source completion")
