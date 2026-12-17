@@ -30,7 +30,7 @@ s = sub(s,"                PcoreSeasonAffinity.put(seasonKey,provider,seasonNow(
                 val best = result.firstOrNull()
                 if (fast == null && provider != null && best != null && best.voiceOrder() <= 5) {
                     val index = menus[provider]
-                    if (index != null && index.routes.isNotEmpty()) {
+                    if (index != null && index.size > 1) {
                         Playlists.save(playlistKey(), Playlist(index, best.voiceOrder(), best.quality.selectionRank(), seasonNow()))
                     }
                 }""")
@@ -68,6 +68,14 @@ s=sub(s,"                for (row in rows.take(250)) {","""                for (
 s=sub(s,'                    if (series && (season != null && season != identity.season || episode != null && episode != identity.episode)) continue',
 '''                    // Only provider-supplied, sanitized menu calls with exact coordinates.
                     // No media URLs, response bodies or headers are stored between episodes.
+                    if (directory != null && !task.matched && method == "play" &&
+                        (season ?: task.season) == identity.season && episode != null && episode in 1..10000 &&
+                        task.url.toString().length <= 1536 && task.url.encodedPath.startsWith("/lite/")
+                    ) {
+                        // Some providers return the entire season as direct play rows.
+                        // Reopen this authenticated menu, without saving media URLs.
+                        directory.addMenu(episode, task)
+                    }
                     if (directory != null && !task.matched && route != null &&
                         (method == "call" || method == "link") &&
                         (season ?: task.season) == identity.season && episode != null && episode in 1..10000 &&
@@ -80,17 +88,23 @@ s=sub(s,'                    if (series && (season != null && season != identity
                     }
                     if (series && (season != null && season != identity.season || episode != null && episode != identity.episode)) continue''')
 s=sub(s,"            }\n        }\n\n        private fun addMedia", """            }
-            if (directory != null && !denied.get() && directory.routes.size > 1) menus[source.name] = directory
+            if (directory != null && !denied.get() && directory.size > 1) menus[source.name] = directory
         }
 
         private fun addMedia""")
 s=sub(s,'if (seasonKey != null && !allSources) result.forEach','if (canIndex) result.forEach')
-write(p,s)
 s=sub(s,"private fun seasonNow() = android.os.SystemClock.elapsedRealtime()", "private fun seasonNow() = System.nanoTime() / 1_000_000L")
 s=sub(s,"val found = PcoreCompletionRace.collectUntilDeadline(sources,22_000L,4) { source ->",
 """val found = PcoreCompletionRace.collectUntilDeadline(sources,22_000L,4,
-                enough = { entries: List<VideoServer> ->
-                    denied.get() || entries.any { it.voiceOrder() == 0 && it.quality.selectionRank() >= targetRank }
+                grace = { entries: List<VideoServer> ->
+                    when {
+                        denied.get() -> 0L
+                        entries.any { it.voiceOrder() == 0 && it.rank() >= targetRank } -> 250L
+                        // Unlabelled full-quality streams are common in single-language
+                        // catalogues. Give named alternatives time to arrive first.
+                        entries.any { it.voiceOrder() == 50 && it.rank() >= targetRank } -> 1250L
+                        else -> null
+                    }
                 }) { source ->""")
 s=sub(s,"return result.distinctBy { Triple(it.name, it.quality, it.url) }",
 """return result.distinctBy { Triple(it.name, it.quality, it.url) }.sortedWith(
@@ -101,17 +115,18 @@ s=sub(s,"val voice = playable.minByOrNull {\n                        it.first.vo
 s=sub(s,"if (!allSources && entries.any { it.voiceOrder() == 0 })", "if (!allSources && entries.any { it.voiceOrder() == 0 && it.rank() >= targetRank })")
 write(p,s)
 p=base/"PcoreCompletionRace.kt"
-s=sub(p.read_text(),"parallelism: Int, work:", "parallelism: Int, enough: (List<T>) -> Boolean = { false }, work:")
+s=sub(p.read_text(),"parallelism: Int, work:", "parallelism: Int, grace: (List<T>) -> Long? = { null }, work:")
 s=sub(s,"""                repeat(inputs.size) {
                     val (index,result) = completions.receive()
                     completed[index] = result
                 }""","""                while (completed.size < inputs.size) {
                     val (index,result) = completions.receive()
                     completed[index] = result
-                    if (enough(result)) {
+                    val remaining = grace(result)
+                    if (remaining != null) {
                         // Brief tie window for earlier providers. Manual listing
                         // always uses the full deadline and never takes this path.
-                        withTimeoutOrNull(250L) {
+                        withTimeoutOrNull(remaining) {
                             while (completed.size < inputs.size) {
                                 val (other, entries) = completions.receive()
                                 completed[other] = entries
@@ -212,7 +227,7 @@ if mobile:
                             trailerLookup = trailerScope.launch {''')
     s=sub(s,'                                    trailerRequestToken += 1','''                                    trailerLookup?.cancel()
                                     trailerRequestToken += 1''')
-    s=sub(s,'                                if (currentRequestToken != trailerRequestToken)', '                                if (!kotlinx.coroutines.currentCoroutineContext().let { it[kotlinx.coroutines.Job]?.isActive == true } || currentRequestToken != trailerRequestToken)')
+    s=sub(s,'                                if (currentRequestToken != trailerRequestToken)', '                                if (kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]?.isActive != true || currentRequestToken != trailerRequestToken)')
     s=sub(s,'                    if (resolvedSource == null) {\n                        heroTrailerFinished','''                    if (kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]?.isActive != true) return@LaunchedEffect
                     if (resolvedSource == null) {
                         heroTrailerFinished''')
@@ -319,8 +334,24 @@ testDir=root/("composeApp/src/androidHostTest/kotlin/com/nuvio/capsule" if mobil
 write(testDir/"SeasonPlaybackTest.kt",snippet("SeasonPlaybackTest.kt")+"\n")
 if mobile:
     p=root/"iosApp/Configuration/Version.xcconfig"
-    write(p,sub(sub(p.read_text(),"CURRENT_PROJECT_VERSION=190","CURRENT_PROJECT_VERSION=191"),"MARKETING_VERSION=1.0.31","MARKETING_VERSION=1.0.32"))
+    write(p,sub(sub(p.read_text(),"CURRENT_PROJECT_VERSION=190","CURRENT_PROJECT_VERSION=192"),"MARKETING_VERSION=1.0.31","MARKETING_VERSION=1.0.33"))
 else:
     p=root/"app/build.gradle.kts"
-    write(p,sub(sub(p.read_text(),"versionCode = 1111","versionCode = 1112"),'versionName = "1.1.31"','versionName = "1.1.32"'))
+    write(p,sub(sub(p.read_text(),"versionCode = 1111","versionCode = 1113"),'versionName = "1.1.31"','versionName = "1.1.33"'))
 print("Season directory, voice ordering, trailer checks, smart pagination and playback lifecycle applied",sys.argv[2])
+
+# Retain the original priority regression and explicitly cover both policies.
+if not mobile:
+    p=testDir/"SkazPlaybackTest.kt"
+    s=p.read_text()
+    a=s.index('    @Test fun `4K can win from a lower priority source and voice`')
+    b=s.index('    @Test fun ',a+10)
+    example=s[a:b]
+    priority=example.replace('4K can win from a lower priority source and voice','higher priority voice wins even against 4K').replace('assertEquals(StreamQuality.Q2160','assertEquals(StreamQuality.Q1080').replace('https://online3.skaz.tv/four-k.m3u8','https://online3.skaz.tv/fullhd.m3u8')
+    quality=example.replace('4K can win from a lower priority source and voice','4K wins from a lower priority provider for the same voice').replace('LostFilm','RHS')
+    s=s[:a]+priority+quality+s[b:]
+    s=sub(s,'val first = SkazPlayback.Resolver(fixture, account, title, kids = false, heightCap = 1080).find().single()',
+          '''val options = SkazPlayback.Resolver(fixture, account, title, kids = false, heightCap = 1080).find()
+        assertEquals(listOf("Alloha", "Rezka"), options.map { it.name })
+        val first = options.first()''')
+    write(p,s)

@@ -11,6 +11,7 @@ class SeasonPlaybackTest {
         var expired = false
         var denied = false
         var crowded = false
+        var direct = false
         val probes = mutableListOf<String>()
         override suspend fun menu(url: HttpUrl, limit: Long): String = when (url.encodedPath) {
             "/lite/events" -> {
@@ -18,7 +19,8 @@ class SeasonPlaybackTest {
                 """[{"name":"Alloha","url":"/lite/season"}]"""
             }
             "/lite/season" -> (1..4).joinToString(",", "[", "]") { e ->
-                """{"method":"call","s":1,"e":$e,"url":"/lite/item?s=1&e=$e","voice_name":"TVShows"}"""
+                if (direct) """{"method":"play","s":1,"e":$e,"voice_name":"TVShows","url":"https://media.example.com/direct$e.mp4","quality_label":"1080p"}"""
+                else """{"method":"call","s":1,"e":$e,"url":"/lite/item?s=1&e=$e","voice_name":"TVShows"}"""
             }
             "/lite/item" -> {
                 val e = url.queryParameter("e")!!.toInt()
@@ -76,5 +78,12 @@ class SeasonPlaybackTest {
         assertEquals("video/mp4",TrailerHttpPolicy.detect("0000ftypisom".toByteArray(),null))
         assertEquals("application/vnd.apple.mpegurl",TrailerHttpPolicy.detect("#EXTM3U".toByteArray(),"text/plain"))
         assertEquals("application/dash+xml",TrailerHttpPolicy.detect("<?xml?><MPD>".toByteArray(),null))
+    }
+    @Test fun directSeasonRowsAlsoSkipRepeatedListing() = runBlocking {
+        val fake = Fake().apply { direct = true }
+        assertTrue(fake.play(7934,1).single().url.endsWith("/direct1.mp4"))
+        assertTrue(fake.play(7934,4).single().url.endsWith("/direct4.mp4"))
+        assertEquals(listOf("/direct1.mp4","/direct4.mp4"),fake.probes)
+        assertEquals(1,fake.listings)
     }
 }

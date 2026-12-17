@@ -12,7 +12,22 @@
         }
 
         private class MenuIndex(val source: Source, val origin: HttpUrl) {
-            val routes = mutableMapOf<Int,MutableList<Task>>()
+            private val routes = mutableMapOf<Int,MutableList<Task>>()
+            private val directMenus = mutableMapOf<Int,MutableList<Task>>()
+            val size: Int get() = (routes.keys + directMenus.keys).size
+            fun addMenu(episode: Int, task: Task) {
+                if (directMenus.size >= 600) return
+                val entries = directMenus.getOrPut(episode) { mutableListOf() }
+                // Rebuild title parameters from the current request.
+                val clean = task.copy(fields = emptyMap())
+                if (entries.size < 4 && clean !in entries) entries.add(clean)
+            }
+            fun forEpisode(episode: Int, fields: Map<String,String>): List<Task> {
+                val menus = directMenus[episode].orEmpty().map {
+                    if (it.url == source.path) it.copy(fields = fields) else it
+                }
+                return (routes[episode].orEmpty() + menus).distinct()
+            }
             private val owners = mutableMapOf<HttpUrl,Int>()
             fun add(episode: Int, task: Task) {
                 val previous = owners[task.url]
@@ -52,7 +67,7 @@
             val key = playlistKey()
             val saved = Playlists.get(key, seasonNow()) ?: return null
             val index = saved.index
-            val tasks = index.routes[identity.episode]?.takeIf { it.isNotEmpty() } ?: return null
+            val tasks = index.forEpisode(identity.episode,fields).takeIf { it.isNotEmpty() } ?: return null
             if (index.origin !in origins) return null
             val videos = sourceVideos(index.origin,index.source,5_200L,tasks)
             // A changed dub, missing quality or expired menu triggers full selection.
