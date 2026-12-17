@@ -8232,3 +8232,150 @@ for i,line in enumerate(s.splitlines()):
         safe=re.sub(r'"[^"]*"','"<literal>"',stripped)
         print("SEASON_CONTRACT",i+1,safe[:180])
 print("SEASON_BATCH completed; playlist contract still requires explicit season map support")
+
+
+# Automatic selection is lexicographic: language/voice, then quality,
+# then provider order. Never promote a foreign dub because of resolution.
+(base/"PcoreVoicePriority.kt").write_text('''package com.nuvio.capsule
+
+internal object PcoreVoicePriority {
+    private fun normalize(value: String): String =
+        value.lowercase().replace('ё','е').replace(Regex("[^\\\\p{L}\\\\p{N}]+")," ").trim()
+    fun rank(value: String, nativeRank: Int): Int {
+        val text = normalize(value)
+        val words = text.split(' ').toSet()
+        if (words.any { it in setOf("uk","ukr","ukrainian","украинский","украинская","украинское","украинская","українська","український","українською","украинском","українське","український","украинской") } ||
+            text.contains("украин") || text.contains("україн")) return 100
+        return when {
+            "rhs" in words || text.contains("red head sound") || text.contains("redheadsound") -> 0
+            text.contains("дубляж") || text.contains("дублирован") || "dub" in words -> 1
+            text.contains("lostfilm") || text.contains("lost film") || text.contains("лостфильм") -> 2
+            text.contains("hdrezka") || text.contains("rezka") || text.contains("резка") -> 3
+            text.contains("tvshow") || text.contains("tv show") || text.contains("тв шоу") -> 4
+            text.contains("кубик") || text.contains("kubik") -> 5
+            nativeRank in 0..6 -> nativeRank
+            "ru" in words || "rus" in words || "russian" in words || text.contains("русск") -> 7
+            text.contains("оригинал") || "original" in words || "english" in words -> 90
+            else -> 50
+        }
+    }
+}
+''',encoding="utf-8")
+p=base/"SkazPlayback.kt"
+s=p.read_text(encoding="utf-8")
+# Attribution is local to this resolver, including films. It survives only
+# until selection ends and is not used as a persistent stream URL cache.
+old="        private val seasonCandidateProviders = java.util.concurrent.ConcurrentHashMap<String,String>()"
+assert s.count(old)==1
+s=s.replace(old,old+'''
+        private val pcoreVoiceRanks = java.util.concurrent.ConcurrentHashMap<String,Int>()
+        private fun VideoServer.voiceOrder(): Int = pcoreVoiceRanks[url] ?: 50
+        private fun orderAutomatic(videos: List<VideoServer>): List<VideoServer> =
+            videos.distinctBy { it.url }.sortedWith(
+                compareBy<VideoServer> { it.voiceOrder() }.thenByDescending { it.quality.selectionRank() }
+            )
+''',1)
+# Preserve every validated voice alternative, including lower-quality
+# preferred tracks; the outer selector decides the global winner.
+old="                    val voice = playable.firstOrNull()?.first?.voice ?: continue"
+assert s.count(old)==1
+s=s.replace(old,'''                    val voice = playable.minByOrNull {
+                        PcoreVoicePriority.rank(it.first.voice,SkazRules.voiceRank(it.first.voice))
+                    }?.first?.voice ?: continue''',1)
+old="                    val selected = if (allSources) playable else playable.filter { it.first.voice.equals(voice, ignoreCase = true) }"
+assert s.count(old)==1
+s=s.replace(old,'''                    val selected = if (allSources) playable else playable
+                        .sortedWith(compareBy<Pair<Candidate,String>> {
+                            PcoreVoicePriority.rank(it.first.voice,SkazRules.voiceRank(it.first.voice))
+                        }.thenByDescending { it.first.quality.selectionRank() })
+                        .filter { it.first.voice.equals(voice, ignoreCase = true) }
+                    selected.forEach { (video, _) ->
+                        pcoreVoiceRanks[video.url] = PcoreVoicePriority.rank(video.voice,SkazRules.voiceRank(video.voice))
+                    }''',1)
+# Use the exact rank mapping of the candidates themselves rather than
+# parsing the display label. Preserve the label as well for the player.
+# Do not return from an early voice menu while another preferred voice can
+# be present in the same source. Keep bounded resolution and existing validation.
+s=s.replace("                    if (!allSources) return@withTimeoutOrNull entries\n                    manualResults.addAll(entries)",
+            "                    manualResults.addAll(entries)\n                    if (!allSources && entries.any { it.voiceOrder() == 0 }) return@withTimeoutOrNull orderAutomatic(manualResults)",1)
+s=s.replace("                if (allSources) manualResults.toList() else emptyList()",
+            "                if (allSources) manualResults.toList() else orderAutomatic(manualResults)",1)
+s=s.replace("else resolved.orEmpty()\n            if (seasonKey != null",
+            "else orderAutomatic(resolved.orEmpty() + manualResults)\n            if (seasonKey != null",1)
+# Replace quality-first competition across balancers with bounded complete
+# collection. A low-ranked voice cannot trigger early cancellation.
+a=s.index("        private suspend fun trySources(")
+b=s.index("        private fun VideoServer?.rank()",a)
+s=s[:a]+'''        private suspend fun trySources(origin: HttpUrl, sources: List<Source>): List<VideoServer> {
+            val found = mutableListOf<VideoServer>()
+            for (batch in sources.chunked(if (series) 4 else 3)) {
+                if (denied.get()) return emptyList()
+                found += PcoreCompletionRace.collectUntilDeadline(batch,9_000L,4) { source ->
+                    if (denied.get()) emptyList() else sourceVideos(origin,source,if (series) 8200L else 7500L)
+                }
+                if (denied.get()) return emptyList()
+                if (found.any { it.voiceOrder() == 0 }) break
+            }
+            return orderAutomatic(found)
+        }
+
+        private suspend fun highestQuality(origin: HttpUrl, offeredSources: List<Source>): List<VideoServer> {
+            val preferred = PcoreSeasonAffinity.get(seasonKey,seasonNow())
+            val sources = if (preferred == null) offeredSources else
+                offeredSources.sortedBy { if (it.name.equals(preferred,ignoreCase = true)) 0 else 1 }
+            val found = PcoreCompletionRace.collectUntilDeadline(sources,22_000L,4) { source ->
+                if (denied.get()) emptyList() else sourceVideos(origin,source,8_200L)
+            }
+            return if (denied.get()) emptyList() else orderAutomatic(found)
+        }
+
+'''+s[b:]
+# Affinity must never freeze an inferior voice into all subsequent episodes.
+s=s.replace('''                        if (result.isNotEmpty()) {
+                            android.util.Log.d("PcorePlayback","Season provider reused; fresh episode resolved")
+                            return result
+                        }''','''                        if (result.any { it.voiceOrder() == 0 }) {
+                            android.util.Log.d("PcorePlayback","Season provider reused with top-priority voice")
+                            return orderAutomatic(result)
+                        }''',1)
+s=s.replace("            val result = findUncached()","            val raw = findUncached()\n            val result = if (allSources) raw else orderAutomatic(raw)",1)
+s=s.replace("            seasonCandidateProviders.clear()","            seasonCandidateProviders.clear()\n            pcoreVoiceRanks.clear()",1)
+# Existing outer callers can otherwise re-rank alternate dubs by height.
+# Automatic results retain the best voice tier only; the manual source path
+# still exposes all validated languages and providers.
+s=s.replace("val result = if (allSources) raw else orderAutomatic(raw)",
+            "val result = if (allSources) raw else orderAutomatic(raw).let { ordered ->\n                val best = ordered.firstOrNull()?.voiceOrder()\n                ordered.filter { it.voiceOrder() == best }\n            }",1)
+p.write_text(s,encoding="utf-8")
+print("VOICE_APPLIED automatic voice priority before resolution; all voices remain in manual selection")
+
+# The user's exact scenario is a release regression test, not a score tweak.
+p=tests/"DiscoveryPolicyTest.kt"
+s=p.read_text(encoding="utf-8")
+a=s.rindex("}")
+s=s[:a]+'''    @org.junit.Test fun preferredVoiceOutranksForeignResolution() {
+        val p=com.nuvio.capsule.PcoreVoicePriority
+        data class Sample(val voice: String,val height: Int)
+        val ordered=listOf(Sample("Українська",1440),Sample("TVShows",1080),
+            Sample("LostFilm",720),Sample("TVShows",720))
+            .sortedWith(compareBy<Sample>{p.rank(it.voice,7)}.thenByDescending{it.height})
+        org.junit.Assert.assertEquals("LostFilm",ordered.first().voice)
+        org.junit.Assert.assertEquals(1080,ordered[1].height)
+        org.junit.Assert.assertEquals("TVShows",ordered[1].voice)
+        org.junit.Assert.assertEquals("Українська",ordered.last().voice)
+        org.junit.Assert.assertTrue(p.rank("RHS",7)<p.rank("Дубляж",7))
+        org.junit.Assert.assertTrue(p.rank("Украинский дубляж",0)>p.rank("TV Shows",7))
+    }
+'''+s[a:]
+p.write_text(s,encoding="utf-8")
+
+# Runtime skip data and external subtitle discovery. Re-use the existing
+# native implementations, explicit user preferences and exact title IDs.
+for p in [root/"composeApp/build.gradle.kts",root/"app/build.gradle.kts"]:
+    if p.exists():
+        s=p.read_text(encoding="utf-8")
+        old='getProperty("INTRODB_API_URL", "")'
+        if old in s:
+            s=s.replace(old,'getProperty("INTRODB_API_URL", "https://api.introdb.app").ifBlank { "https://api.introdb.app" }',1)
+            p.write_text(s,encoding="utf-8")
+            print("SKIP_APPLIED IntroDB endpoint default")
+print("QUALITY_BATCH automatic voice preference regression addressed; no unsupported season playlist or ad data invented")
