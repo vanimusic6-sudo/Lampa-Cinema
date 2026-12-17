@@ -8209,8 +8209,8 @@ internal object PcoreVoicePriority {
         if (words.any { it in setOf("uk","ukr","ukrainian","украинский","украинская","украинское","украинская","українська","український","українською","украинском","українське","український","украинской") } ||
             text.contains("украин") || text.contains("україн")) return 100
         return when {
-            "rhs" in words || text.contains("red head sound") || text.contains("redheadsound") -> 0
-            text.contains("дубляж") || text.contains("дублирован") || "dub" in words -> 1
+            "rhs" in words || text.contains("red head sound") || text.contains("redheadsound") -> 1
+            text.contains("дубляж") || text.contains("дублирован") || "dub" in words -> 0
             text.contains("lostfilm") || text.contains("lost film") || text.contains("лостфильм") -> 2
             text.contains("hdrezka") || text.contains("rezka") || text.contains("резка") -> 3
             text.contains("tvshow") || text.contains("tv show") || text.contains("тв шоу") -> 4
@@ -8252,7 +8252,7 @@ s=s.replace(old,'''                    val selected = if (allSources) playable e
                         }.thenByDescending { it.first.quality.selectionRank() })
                         .filter { it.first.voice.equals(voice, ignoreCase = true) }
                     selected.forEach { (video, _) ->
-                        pcoreVoiceRanks[video.url] = PcoreVoicePriority.rank(video.voice,SkazRules.voiceRank(video.voice))
+                        pcoreVoiceRanks[video.url.toString()] = PcoreVoicePriority.rank(video.voice,SkazRules.voiceRank(video.voice))
                     }''',1)
 # Use the exact rank mapping of the candidates themselves rather than
 # parsing the display label. Preserve the label as well for the player.
@@ -8324,7 +8324,7 @@ s=s[:a]+'''    @org.junit.Test fun preferredVoiceOutranksForeignResolution() {
         org.junit.Assert.assertEquals(1080,ordered[1].height)
         org.junit.Assert.assertEquals("TVShows",ordered[1].voice)
         org.junit.Assert.assertEquals("Українська",ordered.last().voice)
-        org.junit.Assert.assertTrue(p.rank("RHS",7)<p.rank("Дубляж",7))
+        org.junit.Assert.assertTrue(p.rank("Дубляж",7)<p.rank("RHS",7))
         org.junit.Assert.assertTrue(p.rank("Украинский дубляж",0)>p.rank("TV Shows",7))
     }
 '''+s[a:]
