@@ -243,7 +243,20 @@ jobs:
           CI_USE_DEBUG_SIGNING: 'false'
         if: steps.parts.outputs.ready == 'true'
         working-directory: source
-        run: ./gradlew :androidApp:assembleFullRelease -Pnuvio.android.distribution=full -Pnuvio.ios.distribution=appstore -PreleaseMinifyEnabled=true --stacktrace --no-daemon --max-workers=1 --no-parallel --build-cache -Dorg.gradle.jvmargs="-Xmx4096m -XX:MaxMetaspaceSize=768m -Dfile.encoding=UTF-8" -Pkotlin.compiler.execution.strategy=in-process
+        shell: bash
+        run: |
+          set -euo pipefail
+          for attempt in 1 2 3; do
+            log="$RUNNER_TEMP/pcore-gradle-attempt-$attempt.log"
+            set +e
+            ./gradlew :androidApp:assembleFullRelease -Pnuvio.android.distribution=full -Pnuvio.ios.distribution=appstore -PreleaseMinifyEnabled=true --stacktrace --no-daemon --max-workers=1 --no-parallel --build-cache -Dorg.gradle.jvmargs="-Xmx4096m -XX:MaxMetaspaceSize=768m -Dfile.encoding=UTF-8" -Pkotlin.compiler.execution.strategy=in-process 2>&1 | tee "$log"
+            result=${PIPESTATUS[0]}
+            set -e
+            if [[ "$result" == 0 ]]; then exit 0; fi
+            if [[ "$attempt" == 3 ]] || ! grep -Eq "could not resolve plugin artifact|Could not resolve all artifacts|Received status code (429|502|503|504)|Read timed out|Connect timed out" "$log"; then exit "$result"; fi
+            echo "Dependency resolution failed; retry $attempt/2"
+            sleep $((attempt * 20))
+          done
       - name: Verify exactly one APK and its native ABIs
         if: steps.parts.outputs.ready == 'true'
         run: python3 "$GITHUB_WORKSPACE/ci/verify-abi.py" mobile source/androidApp/build/outputs/apk/full/release
