@@ -7990,3 +7990,13 @@ for i,line in enumerate(s.splitlines()):
     if re.search(r"\b(?:data class|class|suspend fun|fun)\b",line) and re.search(r"identity|season|playlist|source|video|resolve|session",line,re.I):
         print("PCORE_SEASON_SOURCE",i+1,line.strip()[:220])
 print("PCORE_BATCH: search untouched; focus, playback candidate validation, artwork fallback and catalogue presentation")
+
+
+# The old test's 60-item threshold predates the larger prefetch window.
+p=tests/"DiscoveryPolicyTest.kt"
+s=p.read_text(encoding="utf-8")
+old="        org.junit.Assert.assertFalse(providerShouldPrefetch(60,60,1,20,false,false))"
+assert s.count(old)==1
+s=s.replace(old,'''        org.junit.Assert.assertTrue(providerShouldPrefetch(60,60,1,20,false,false))
+        org.junit.Assert.assertFalse(providerShouldPrefetch(80,80,1,20,false,false))''',1)
+p.write_text(s,encoding="utf-8")
