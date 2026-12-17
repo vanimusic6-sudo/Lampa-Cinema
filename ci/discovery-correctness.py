@@ -7712,3 +7712,281 @@ s=s[:a]+'''    @org.junit.Test fun regressionSequelTitleIsIndependentOfPunctuati
 '''+s[a:]
 p.write_text(s,encoding="utf-8")
 print("RECOVERY: previous broad changes removed; narrow search and episode artwork changes only")
+
+
+# Focus and trailer fixes isolated from title search and working playback.
+# Keep the previous exact search recovery intact.
+if not mobile:
+    p=ui/"MainActivity.kt"
+    s=p.read_text(encoding="utf-8")
+    # Save focus while the content still owns it, before the sidebar takes
+    # focus; restore the actual descendant rather than entering the group
+    # from its first child. Never force scroll to an arbitrary row.
+    a=s.index("val contentFocusRequester = remember { FocusRequester() }")
+    pre=s[:a]; body=s[a:]
+    body,n=re.subn(r"(?m)^([ \t]*)isSidebarExpanded = true\s*$",
+        r"\1runCatching { contentFocusRequester.saveFocusedChild() }\n\1isSidebarExpanded = true",body)
+    body,m=re.subn(r"(?m)^([ \t]*)drawerState\.setValue\(DrawerValue\.Open\)\s*$",
+        r"\1runCatching { contentFocusRequester.saveFocusedChild() }\n\1drawerState.setValue(DrawerValue.Open)",body)
+    body,k=re.subn(r"runCatching \{ contentFocusRequester\.requestFocus\(\) \}\.getOrDefault\(false\)",
+        "runCatching { contentFocusRequester.restoreFocusedChild() || contentFocusRequester.requestFocus() }.getOrDefault(false)",body)
+    p.write_text(pre+body,encoding="utf-8")
+    print("PCORE_APPLIED TV sidebar focused child save/restore",n,m,k)
+    p=ui/"ui/screens/detail/HeroSection.kt"
+    s=p.read_text(encoding="utf-8")
+    a=s.index("internal fun PlayButton(")
+    b=s.index("\n@OptIn",a)
+    part=s[a:b]
+    # Preserve the last displayed episode label while synopsis gains focus.
+    # The click handler is still the original play action.
+    old="    val playFallbackLabel = stringResource(R.string.hero_play)"
+    if part.count(old)==1:
+        part=part.replace(old,old+'''
+    var previousPlayLabel by remember { mutableStateOf(playFallbackLabel) }
+    androidx.compose.runtime.SideEffect {
+        if (!text.isNullOrBlank()) previousPlayLabel = text
+    }
+    val stablePlayLabel = text?.takeIf { it.isNotBlank() } ?: previousPlayLabel
+''',1)
+        part=part.replace("visible = text != null,","visible = true,",1).replace('text = text ?: "",','text = stablePlayLabel,',1)
+        part,n=re.subn(r",\s*modifier = Modifier\.animateContentSize\(\s*animationSpec = tween\(\s*durationMillis = NuvioMotion\.tokens\.durations\.fast,\s*easing = NuvioMotion\.tokens\.easings\.standard\s*\)\s*\)", "",part,count=1)
+        p.write_text(s[:a]+part+s[b:],encoding="utf-8")
+        print("PCORE_APPLIED TV play action label stable",n)
+
+# The first resolved link is NOT the winner. Each provider searches and
+# validates its own candidates, preserving the stop-on-denial contract.
+p=base/"CapsuleTrailer.kt"
+s=p.read_text(encoding="utf-8")
+a=s.index("    suspend fun findPlayable(")
+b=s.index("    private suspend fun selectHttpAccepted(",a)
+# Both archives share the provider adapter names; keep the existing mobile
+# implementation if that source differs and log the exact mismatch.
+if all(t in s for t in ["okSearch(","dzenSearch(","vkSearch(","fun resolve(","fun rank(","TrailerProvider","fun query("]):
+    s=s[:a]+'''    suspend fun findPlayable(details: AnimeDetailsDto): TrailerStream? = withContext(Dispatchers.Default) {
+        val started = android.os.SystemClock.elapsedRealtime()
+        val queries = listOfNotNull(
+            query(details.name, details.date, "трейлер"),
+            details.nativeTitle?.let { query(it, details.date, "trailer") }
+        ).distinct()
+        if (queries.isEmpty()) return@withContext null
+        val results = PcoreCompletionRace.collect(TrailerProvider.entries.toList(), 500L) { provider ->
+            val search: suspend (String) -> List<Candidate> = when (provider) {
+                TrailerProvider.OK -> ::okSearch
+                TrailerProvider.DZEN -> ::dzenSearch
+                TrailerProvider.VK -> ::vkSearch
+            }
+            val seen = mutableSetOf<String>()
+            var winner: Pair<TrailerStream,Int>? = null
+            var denied = false
+            // Bound each provider independently, rather than canceling a
+            // valid slow result when an invalid fast URL is returned.
+            withTimeoutOrNull(14_000L) {
+                for (term in queries) {
+                    val ranked = withTimeoutOrNull(4_500L) { safely { search(term) } }.orEmpty()
+                        .mapNotNull { rank(it, details) }.sortedByDescending { it.second }
+                    android.util.Log.d("PcoreTrailer", "Search " + provider.name + " candidates=" + ranked.size)
+                    for (candidate in ranked.take(3)) {
+                        val resolved = withTimeoutOrNull(5_000L) { safely { resolve(candidate.first) } }.orEmpty()
+                        android.util.Log.d("PcoreTrailer", "Resolve " + provider.name + " candidates=" + resolved.size)
+                        for (stream in resolved.filter { seen.add(it.url) }.take(3)) {
+                            when (withTimeoutOrNull(3_500L) { http.probeTrailerMedia(stream) }
+                                ?: TrailerHttpPolicy.Decision.STOP) {
+                                TrailerHttpPolicy.Decision.ACCEPT -> { winner = stream to candidate.second; break }
+                                TrailerHttpPolicy.Decision.INVALID -> Unit
+                                TrailerHttpPolicy.Decision.STOP -> { denied = true; break }
+                            }
+                        }
+                        if (winner != null || denied) break
+                    }
+                    if (winner != null || denied) break
+                }
+            }
+            listOfNotNull(winner)
+        }
+        android.util.Log.d("PcoreTrailer", "Validated trailer selection ms=" +
+            (android.os.SystemClock.elapsedRealtime()-started) + " accepted=" + results.size)
+        results.maxByOrNull { it.second }?.first
+    }
+
+'''+s[b:]
+    # Explicitly avoid relying on the concrete score numeric type: the
+    # native rank contract uses Int on TV; use a stream-only winner on both.
+    a=s.index("    suspend fun findPlayable(")
+    b=s.index("    private suspend fun selectHttpAccepted(",a)
+    part=s[a:b].replace("var winner: Pair<TrailerStream,Int>? = null","var winner: TrailerStream? = null")
+    part=part.replace("winner = stream to candidate.second","winner = stream")
+    part=part.replace("results.maxByOrNull { it.second }?.first","results.firstOrNull()")
+    s=s[:a]+part+s[b:]
+    p.write_text(s,encoding="utf-8")
+    print("PCORE_APPLIED independent trailer search, resolution and validation pipeline")
+else:
+    print("PCORE_BLOCKED trailer adapter source variant")
+    for i,l in enumerate(s.splitlines()):
+        if re.search(r"fun (find|findPlayable|rank|query|resolve|okSearch|vkSearch|dzenSearch)",l): print("PCORE_SOURCE",p.name,i+1,l.strip())
+
+# Artwork: a nonblank but broken image must also trigger the fallback.
+# Distinguish series background from a genuine episode frame.
+if mobile:
+    p=ui/"features/details/components/DetailSeriesContent.kt"
+    s=p.read_text(encoding="utf-8")
+    # A failed frame triggers a stateful fallback, without replacing the
+    # video metadata or touching the player.
+    s,n=re.subn(r"(?m)^([ \t]*)val imageUrl = pcoreEpisodeFrame \?: fallbackImage",
+        r"\1var pcoreFrameFailed by remember(pcoreEpisodeFrame, fallbackImage) { mutableStateOf(false) }\n\1val imageUrl = pcoreEpisodeFrame?.takeUnless { pcoreFrameFailed } ?: fallbackImage",s)
+    s=s.replace("if (pcoreEpisodeFrame == null) Modifier.blur(18.dp)","if (pcoreEpisodeFrame == null || pcoreFrameFailed) Modifier.blur(24.dp)")
+    s=s.replace("(pcoreEpisodeFrame == null && imageUrl != null)","((pcoreEpisodeFrame == null || pcoreFrameFailed) && imageUrl != null)")
+    s,k=re.subn(r"(\bAsyncImage\(\s*model\s*=\s*imageUrl,)",
+        r"\1\n                onError = { if (pcoreEpisodeFrame != null && !pcoreFrameFailed) pcoreFrameFailed = true },",s)
+    if n==2 and k==2:
+        p.write_text(s,encoding="utf-8")
+        print("PCORE_APPLIED mobile episode fallback on image load error")
+    else:
+        print("PCORE_BLOCKED mobile image fallback source variant",n,k)
+else:
+    p=ui/"ui/screens/detail/EpisodesSection.kt"
+    d=ui/"ui/screens/detail/MetaDetailsScreen.kt"
+    s=p.read_text(encoding="utf-8")
+    detail=d.read_text(encoding="utf-8")
+    # Pass the actual parent backdrop as well. Some add-ons return it as
+    # an episode thumbnail; classify it as a placeholder, not a still.
+    s=s.replace("seriesPosterFallback: String? = null,","seriesPosterFallback: String? = null,\n    seriesBackdropFallback: String? = null,")
+    s=s.replace("seriesPosterFallback = seriesPosterFallback,","seriesPosterFallback = seriesPosterFallback,\n                seriesBackdropFallback = seriesBackdropFallback,")
+    detail=detail.replace("seriesPosterFallback = meta.poster,","seriesPosterFallback = meta.poster,\n                                seriesBackdropFallback = meta.backdropUrl,")
+    a=s.index("private fun EpisodeCard")
+    part=s[a:]
+    anchor=re.search(r"(?m)^([ \t]*)val shouldBlur\s*=",part)
+    if anchor and "model = thumbnailRequest," in part:
+        i=anchor.start()
+        indent=anchor.group(1)
+        part=part[:i]+indent+'''val pcoreEpisodeFrame = episode.thumbnail?.takeIf {
+        it.isNotBlank() && it != seriesPosterFallback && it != seriesBackdropFallback
+    }
+    var pcoreFrameFailed by remember(pcoreEpisodeFrame, seriesPosterFallback) { mutableStateOf(false) }
+    val pcoreArtworkFallback = pcoreEpisodeFrame == null || pcoreFrameFailed
+    val pcoreArtwork = if (pcoreArtworkFallback) seriesPosterFallback ?: seriesBackdropFallback else pcoreEpisodeFrame
+'''+part[i:]
+        part=part.replace("(episode.thumbnail.isNullOrBlank() || episode.thumbnail == seriesPosterFallback)","pcoreArtworkFallback",1)
+        part=part.replace(".data(episode.thumbnail?.takeIf { it.isNotBlank() && it != seriesPosterFallback } ?: seriesPosterFallback)",".data(pcoreArtwork)",1)
+        part=part.replace("remember(context, episode.thumbnail, seriesPosterFallback,","remember(context, pcoreArtwork, pcoreArtworkFallback,",1)
+        part=part.replace("model = thumbnailRequest,","model = thumbnailRequest,\n                onError = { if (!pcoreArtworkFallback) pcoreFrameFailed = true },",1)
+        p.write_text(s[:a]+part,encoding="utf-8")
+        d.write_text(detail,encoding="utf-8")
+        print("PCORE_APPLIED TV missing/broken episode artwork bitmap fallback")
+    else:
+        print("PCORE_BLOCKED TV episode image error fallback")
+
+# Providers sometimes incorrectly mark a short page as final. Only request
+# the next cursor for sources which advertise skip; stop on an empty or
+# repeated page, and never substitute unrelated entries.
+p=folder/"TmdbCollectionSourceResolver.kt" if mobile else ui/"core/tmdb/TmdbCollectionSourceResolver.kt"
+s=p.read_text(encoding="utf-8")
+if mobile:
+    s=s.replace("ProviderPage(page.items, page.nextSkip.takeIf { skipSupported })",
+        "ProviderPage(page.items, if (skipSupported && page.items.isNotEmpty()) page.nextSkip?.takeIf { it > offset } ?: (offset + page.items.size) else null)",1)
+else:
+    s=s.replace("if (skipSupported && result.data.hasMore && items.isNotEmpty())","if (skipSupported && items.isNotEmpty())",1)
+p.write_text(s,encoding="utf-8")
+p=folder/"ProviderCollections.kt"
+s=p.read_text(encoding="utf-8")
+s=s.replace("(count < 36 || visibleEnd >= (rowCount - 6).coerceAtLeast(0))","(count < 72 || visibleEnd >= (rowCount - 8).coerceAtLeast(0))",1)
+p.write_text(s,encoding="utf-8")
+
+# Preserve actual catalogue artwork and reduce TV memory use by decoding
+# small cached previews. Limit concurrent catalogue work and keep it
+# entirely separate from home/search and playback.
+p=folder/"SmartCollectionsScreen.kt"
+s=p.read_text(encoding="utf-8")
+for imp in ["androidx.compose.foundation.background","androidx.compose.ui.draw.clip","androidx.compose.ui.graphics.Brush","androidx.compose.ui.graphics.Color","androidx.compose.ui.layout.ContentScale","kotlinx.coroutines.sync.withPermit"]:
+    if "import "+imp+"\n" not in s:
+        s=s.replace("import androidx.compose.foundation.layout.*\n","import androidx.compose.foundation.layout.*\nimport "+imp+"\n",1)
+old="    val active = shelves.firstOrNull { it.key == selected }"
+assert s.count(old)==1
+s=s.replace(old,old+'''
+    val previewPages = remember { mutableStateMapOf<String,ProviderPage>() }
+    val previewGate = remember { kotlinx.coroutines.sync.Semaphore(2) }
+''',1)
+s=s.replace("val page = withTimeoutOrNull(15_000) { shelf.load(offset) } ?: error(\"CATALOG_TIMEOUT\")",
+'''val page = (if (offset == 0) previewPages[shelf.key] else null)
+                ?: withTimeoutOrNull(15_000) { shelf.load(offset) } ?: error("CATALOG_TIMEOUT")''',1)
+a=s.index("                                row.forEach { entry ->",s.index("else -> shelves.groupBy"))
+b=s.index("                                repeat(",a)
+r="Res.string." if mobile else "R.string."
+btn="TextButton" if mobile else "Button"
+s=s[:a]+f'''                                row.forEach {{ entry ->
+                                    LaunchedEffect(entry.key) {{
+                                        if (previewPages[entry.key] == null) {{
+                                            kotlinx.coroutines.delay(450)
+                                            previewGate.withPermit {{
+                                                if (previewPages[entry.key] == null) {{
+                                                    val page = try {{ withTimeoutOrNull(5000L) {{ entry.load(0) }} }}
+                                                    catch (cancelled: CancellationException) {{ throw cancelled }}
+                                                    catch (_: Exception) {{ null }}
+                                                    if (page != null && page.items.isNotEmpty()) {{
+                                                        if (previewPages.size >= 24) previewPages.keys.firstOrNull()?.let {{ previewPages.remove(it) }}
+                                                        previewPages[entry.key] = page
+                                                    }}
+                                                }}
+                                            }}
+                                        }}
+                                    }}
+                                    {btn}(onClick = {{ selected = entry.key }},
+                                        modifier = Modifier.weight(1f).heightIn(min = 120.dp)) {{
+                                        Box(Modifier.fillMaxWidth().height(112.dp)
+                                            .clip(androidx.compose.foundation.shape.RoundedCornerShape(12.dp))) {{
+                                            Row(Modifier.fillMaxSize()) {{
+                                                val covers = previewPages[entry.key]?.items.orEmpty().mapNotNull {{ it.poster?.takeIf(String::isNotBlank) }}.distinct().take(3)
+                                                covers.forEach {{ url ->
+                                                    ProviderPreviewArt(url,Modifier.weight(1f).fillMaxHeight())
+                                                }}
+                                            }}
+                                            Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
+                                                listOf(Color.Black.copy(alpha = 0.18f), Color.Black.copy(alpha = 0.90f)))))
+                                            Column(Modifier.fillMaxSize().padding(10.dp),
+                                                verticalArrangement = Arrangement.Bottom) {{
+                                                Text(entry.title, color = Color.White, style = MaterialTheme.typography.titleMedium,
+                                                    maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                                                Text(listOfNotNull(entry.genre, if (entry.type == "movie") stringResource({r}pcore_provider_movie)
+                                                    else stringResource({r}pcore_provider_series)).joinToString(" · "),
+                                                    color = Color.White.copy(alpha = 0.85f), style = MaterialTheme.typography.bodySmall,
+                                                    maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                                            }}
+                                        }}
+                                    }}
+                                }}
+'''+s[b:]
+if mobile:
+    if "import androidx.compose.ui.draw.blur\n" not in s:
+        s=s.replace("import androidx.compose.foundation.layout.*\n","import androidx.compose.foundation.layout.*\nimport androidx.compose.ui.draw.blur\n",1)
+    s+='''
+@Composable
+private fun ProviderPreviewArt(url: String, modifier: Modifier) {
+    coil3.compose.AsyncImage(model = url, contentDescription = null,
+        modifier = modifier.blur(22.dp), contentScale = ContentScale.Crop)
+}
+'''
+else:
+    s=s.replace("import androidx.compose.foundation.layout.*\n","import androidx.compose.foundation.layout.*\nimport coil3.request.transformations\n",1)
+    s+='''
+@Composable
+private fun ProviderPreviewArt(url: String, modifier: Modifier) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val model = remember(url,context) {
+        coil3.request.ImageRequest.Builder(context).data(url).size(120,180)
+            .transformations(com.nuvio.tv.ui.util.BlurTransformation()).build()
+    }
+    coil3.compose.AsyncImage(model = model, contentDescription = null,
+        modifier = modifier, contentScale = ContentScale.Crop)
+}
+'''
+p.write_text(s,encoding="utf-8")
+print("PCORE_APPLIED provider catalogue preview artwork and bounded pagination")
+
+# Capture only source declarations and structural locations for future
+# season-playlist integration. Never log network responses, URLs, keys,
+# or authenticated runtime data.
+p=base/"SkazPlayback.kt"
+s=p.read_text(encoding="utf-8")
+for i,line in enumerate(s.splitlines()):
+    if re.search(r"\b(?:data class|class|suspend fun|fun)\b",line) and re.search(r"identity|season|playlist|source|video|resolve|session",line,re.I):
+        print("PCORE_SEASON_SOURCE",i+1,line.strip()[:220])
+print("PCORE_BATCH: search untouched; focus, playback candidate validation, artwork fallback and catalogue presentation")
