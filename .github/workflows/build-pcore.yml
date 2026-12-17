@@ -132,6 +132,9 @@ jobs:
       - name: Fix public trailer playback and render paginated collection shelves
         if: steps.parts.outputs.ready == 'true'
         run: python3 "$GITHUB_WORKSPACE/ci/experience/apply.py" source mobile
+      - name: Add personal shelves and paged catalogs
+        if: steps.parts.outputs.ready == 'true'
+        run: python3 "$GITHUB_WORKSPACE/ci/personal/apply.py" source mobile
       - uses: actions/setup-java@v4
         if: steps.parts.outputs.ready == 'true'
         with:

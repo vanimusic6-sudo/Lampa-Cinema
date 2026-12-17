@@ -1,0 +1,182 @@
+"""Install per-profile TV library navigation and the Android catalog additions."""
+from pathlib import Path
+import sys
+root=Path(sys.argv[1]); mobile=sys.argv[2]=='mobile'
+here=Path(__file__).parent
+base=root/('composeApp/src/androidMain/kotlin/com/nuvio/capsule' if mobile else 'app/src/main/java/com/nuvio/capsule')
+ui=root/('composeApp/src/commonMain/kotlin/com/nuvio/app' if mobile else 'app/src/main/java/com/nuvio/tv')
+folder=ui/('features/collection' if mobile else 'ui/screens/collection')
+def sub(s,a,b,n=1):
+    if s.count(a)!=n: raise ValueError(f"{a[:88]!r} expected {n}, found {s.count(a)}")
+    return s.replace(a,b)
+def edit(p,a,b,n=1):
+    p.write_text(sub(p.read_text(),a,b,n))
+def put(p,name):
+    p.mkdir(parents=True,exist_ok=True)
+    (p/name).write_text((here/name).read_text())
+
+# Keep the home screen's previous feed order. Extra browse-only feeds use
+# the real paged providers, including original-language evidence for anime.
+p=base/'CapsuleSources.kt'
+edit(p,'        Shelf("movie", "cub-search",','''        Shelf("series", "cub-animation", "Мультсериалы", 16),
+        Shelf("movie", "cub-anime", "Аниме • Фильмы", 16),
+        Shelf("series", "cub-anime", "Аниме • Сериалы", 16),
+        Shelf("movie", "cub-comedy", "Комедии", 35),
+        Shelf("movie", "cub-drama", "Драмы", 18),
+        Shelf("movie", "cub-detective", "Детективы", 9648),
+        Shelf("movie", "cub-documentary", "Документальные", 99),
+        Shelf("movie", "cub-family", "Семейное кино", 10751),
+        Shelf("movie", "cub-adventure", "Приключения", 12),
+        Shelf("series", "cub-scifi", "Фантастика и фэнтези", 10765),
+        Shelf("movie", "cub-search",''')
+edit(p,'put("showInHome", shelf.id != "cub-search")','''put("showInHome", shelf.id !in setOf("cub-search","cub-anime","cub-detective","cub-documentary","cub-family","cub-adventure") &&
+                        !(shelf.type=="movie" && shelf.id in setOf("cub-comedy","cub-drama")) &&
+                        !(shelf.type=="series" && shelf.id in setOf("cub-animation","cub-scifi")))''')
+edit(p,'                shelf.genre != null -> cub.genre(sourceType, shelf.genre, page)','''                id == "cub-anime" -> cub.anime(sourceType,page)
+                shelf.genre != null -> cub.genre(sourceType, shelf.genre, page)''')
+edit(p,'                shelf.genre != null -> "discover/$sourceType"','''                id == "cub-anime" -> "discover/$sourceType" to mapOf("with_genres" to "16","with_original_language" to "ja")
+                shelf.genre != null -> "discover/$sourceType"''')
+edit(p,'        val decorated = withTimeoutOrNull(2_000) { cub.withRegionalArtwork(items) } ?: items','''        val scoped = if (id == "cub-anime") items.filter {
+            it.originalLanguage == "ja" && 16 in it.genreIds.orEmpty()
+        } else items
+        val decorated = withTimeoutOrNull(2_000) { cub.withRegionalArtwork(scoped) } ?: scoped''')
+p=base/'CubCatalog.kt'
+edit(p,'    suspend fun popularPage(','''    suspend fun anime(type: String, page: Int): List<AnimeDto> =
+        read(type, "", mapOf("cat" to type,"sort" to "top","genre" to "16",
+            "language" to "ja","page" to page.toString())).filter {
+                it.originalLanguage == "ja" && 16 in it.genreIds.orEmpty()
+            }
+
+    suspend fun popularPage(''')
+edit(p,'    12 to "Adventure",','    99 to "Documentary", 10762 to "Kids", 10764 to "Reality", 10767 to "Talk",\n    12 to "Adventure",')
+
+p=folder/'ProviderCollections.kt'
+edit(p,'    val load: suspend (Int) -> ProviderPage','    val catalogKey: String = "",\n    val load: suspend (Int) -> ProviderPage')
+p=folder/'TmdbCollectionSourceResolver.kt' if mobile else ui/'core/tmdb/TmdbCollectionSourceResolver.kt'
+edit(p,'genre = option\n                    ) { offset ->','genre = option, catalogKey = catalog.id\n                    ) { offset ->')
+p=folder/'SmartCollectionsScreen.kt'
+edit(p,'            if (offset == 0 && page.items.isEmpty() && next == null) failed = true','''            if (offset == 0 && page.items.isEmpty() && next == null) {
+                failed = true
+                next = 0
+            }''')
+edit(p,'        val offset = next ?: return@LaunchedEffect','''        val offset = next ?: return@LaunchedEffect
+        if (offset == 0 && failed) previewPages.remove(shelf.key)''')
+# Avoid clearing successful pages on transient refresh, or skipping an empty
+# first page on manual retry. A new profile is a separate navigation session.
+if mobile:
+    p=root/'iosApp/Configuration/Version.xcconfig'
+    edit(p,'CURRENT_PROJECT_VERSION=193','CURRENT_PROJECT_VERSION=194')
+    edit(p,'MARKETING_VERSION=1.0.34','MARKETING_VERSION=1.0.35')
+else:
+    p=root/'app/build.gradle.kts'
+    edit(p,'versionCode = 1114','versionCode = 1115')
+    edit(p,'versionName = "1.1.34"','versionName = "1.1.35"')
+    p=ui/'MainActivity.kt'
+    edit(p,'Screen.SmartCollections.route','Screen.Personal.route',2)
+    edit(p,'val strNavCollections = stringResource(R.string.pcore_smart_collections)','val strNavCollections = stringResource(R.string.pcore_personal_home)')
+    edit(p,'label = strNavCollections,\n                                    icon = Icons.Default.Folder','label = strNavCollections,\n                                    icon = Icons.Default.Favorite')
+    edit(p,'import androidx.compose.material.icons.filled.Home\n','import androidx.compose.material.icons.filled.Home\nimport androidx.compose.material.icons.filled.Favorite\n')
+    for lang,title in [('values','My space'),('values-ru','Моё')]:
+        edit(root/('app/src/main/res/'+lang+'/strings.xml'),'</resources>',f'    <string name="pcore_personal_home">{title}</string>\n</resources>')
+    uiRoot=ui/'ui/screens'
+    for name in ['PersonalIndex.kt','PersonalData.kt','PersonalScreen.kt']: put(uiRoot/'personal',name)
+    p=ui/'ui/navigation/Screen.kt'
+    edit(p,'    data object SmartCollections :', '''    data object Personal : Screen("pcore_personal_home")
+    data object SmartCollections :''')
+    p=ui/'ui/navigation/NuvioNavHost.kt'
+    s=p.read_text()
+    start=s.index('        composable(Screen.Library.route) {')
+    block=s[start:s.index('\n        }',start)+10]
+    cloud=block.replace('Screen.Library.route','"pcore_cloud"').replace('LibraryScreen(','LibraryScreen(\n                startOnTorrents = true,')
+    s=s[:start]+cloud+'\n\n'+s[start:]
+    start=s.index('        composable(Screen.SmartCollections.route) {')
+    end=s.index('        composable(Screen.Collections.route) {', start)
+    catalog=s[start:end].replace('composable(Screen.SmartCollections.route) {','composable("pcore_catalog/{section}") { entry ->').replace('SmartCollectionsScreen(','SmartCollectionsScreen(\n                section = entry.arguments?.getString("section").orEmpty(),')
+    s=s[:start]+'''        composable(Screen.Personal.route) {
+            com.nuvio.tv.ui.screens.personal.PersonalHome(navigate = { target ->
+                navController.navigate(target) { launchSingleTop = true }
+            })
+        }
+        composable("pcore_personal/{section}") { entry ->
+            val section = com.nuvio.tv.ui.screens.personal.Shelf.entries.firstOrNull {
+                it.name == entry.arguments?.getString("section")
+            } ?: com.nuvio.tv.ui.screens.personal.Shelf.HISTORY
+            com.nuvio.tv.ui.screens.personal.PersonalList(section,
+                navigate = { target -> navController.navigate(target) { launchSingleTop = true } },
+                back = { navController.popBackStack() })
+        }
+'''+catalog+s[start:]
+    p.write_text(s)
+    p=uiRoot/'library/LibraryScreen.kt'
+    edit(p,'fun LibraryScreen(\n','fun LibraryScreen(\n    startOnTorrents: Boolean = false,\n')
+    edit(p,'var selectedViewMode by rememberSaveable { mutableStateOf(LibraryViewMode.Saved) }','''var selectedViewMode by rememberSaveable { mutableStateOf(if(startOnTorrents) LibraryViewMode.Cloud else LibraryViewMode.Saved) }
+    var initialFilterApplied by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(startOnTorrents) {
+        if(startOnTorrents && !initialFilterApplied) {
+            viewModel.onSelectCloudType(CloudLibraryItemType.Torrent)
+            initialFilterApplied=true
+        }
+    }''')
+    p=uiRoot/'detail/HeroSection.kt'
+    edit(p,'import androidx.compose.material.icons.filled.Check\n','import androidx.compose.material.icons.filled.Check\nimport androidx.compose.material.icons.filled.Favorite\nimport androidx.compose.material.icons.filled.FavoriteBorder\n')
+    edit(p,'                        if (meta.apiType == "movie") {\n                            ActionIconButton(','''                        com.nuvio.tv.ui.screens.personal.TitleMarks(meta) { favorite, show ->
+                            ActionIconButton(
+                                icon = if(favorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                                contentDescription = stringResource(R.string.pcore_personal_home),
+                                onClick = show, onFocused = onHeroActionFocused
+                            )
+                        }
+
+                        if (meta.apiType == "movie") {
+                            ActionIconButton(''')
+    p=uiRoot/'cast/CastDetailScreen.kt'
+    edit(p,'            // Personal Info Row','''            com.nuvio.tv.ui.screens.personal.PersonMark(person)
+            // Personal Info Row''')
+    p=folder/'SmartCollectionsScreen.kt'
+    edit(p,'    viewModel: CollectionManagementViewModel = hiltViewModel()','    section: String = "",\n    viewModel: CollectionManagementViewModel = hiltViewModel()')
+    edit(p,'    val active = shelves.firstOrNull { it.key == selected }','''    val active = shelves.firstOrNull { it.key == selected }
+    val sectionName = com.nuvio.tv.ui.screens.personal.Shelf.entries.firstOrNull { it.name == section }?.let {
+        if (androidx.compose.ui.platform.LocalConfiguration.current.locales[0].language == "ru") it.ru else it.en
+    }''')
+    edit(p,'            if (selected != null && shelves.none { it.key == selected }) selected = null','''            shelves = shelves.filter { row ->
+                when(section) {
+                    "MOVIES" -> row.type=="movie"
+                    "SERIES" -> row.type=="tv" || row.type=="series"
+                    "CARTOONS" -> row.catalogKey=="cub-animation" || row.genre?.lowercase() in setOf("animation","мультфильм","мультфильмы")
+                    "ANIME" -> row.catalogKey=="cub-anime" || row.genre?.lowercase() in setOf("anime","аниме")
+                    "NEW" -> row.catalogKey=="cub-new"
+                    else -> true
+                }
+            }
+            if (selected != null && shelves.none { it.key == selected }) selected = null''')
+    edit(p,'active?.title ?: stringResource(R.string.pcore_curated_title)','active?.title ?: sectionName ?: stringResource(R.string.pcore_curated_title)')
+    dst=root/'app/src/test/java/com/nuvio/tv/ui/screens/personal'
+    put(dst,'PersonalIndexTest.kt')
+
+if mobile:
+    p=folder/'SmartCollectionsScreen.kt'
+    edit(p,'import com.nuvio.app.features.home.MetaPreview','import com.nuvio.app.features.home.MetaPreview\nimport com.nuvio.app.features.library.toMetaPreview')
+    edit(p,'    val goBack: () -> Unit = { if (selected != null) selected = null else onBack() }','''    var tab by rememberSaveable { mutableIntStateOf(0) }
+    val goBack: () -> Unit = {
+        if (selected != null) selected = null else if (tab != 0) tab = 0 else onBack()
+    }''')
+    edit(p,'PlatformBackHandler(enabled = selected != null,','PlatformBackHandler(enabled = selected != null || tab != 0,')
+    edit(p,'        LazyColumn(state = listState, modifier = Modifier.fillMaxSize(),','''        if (selected == null) {
+            val names = listOf(Res.string.pcore_personal_catalog,Res.string.pcore_personal_history,
+                Res.string.pcore_personal_resume,Res.string.pcore_personal_saved)
+            androidx.compose.foundation.lazy.LazyRow(contentPadding = PaddingValues(horizontal=12.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(names.size) { i ->
+                    androidx.compose.material3.FilterChip(selected=tab==i,onClick={ tab=i },
+                        label={ Text(stringResource(names[i])) })
+                }
+            }
+        }
+        if(tab!=0 && selected==null) ProfileCatalog(tab,onOpenMeta)
+        else LazyColumn(state = listState, modifier = Modifier.fillMaxSize(),''')
+    p.write_text(p.read_text()+(here/'Handset.kt.inc').read_text())
+    for lang,labels in [('values',['Catalog','History','Continue','Bookmarks','Nothing here yet']),
+        ('values-ru',['Каталог','История','Продолжить','Закладки','Здесь пока пусто'])]:
+        res=root/('composeApp/src/commonMain/composeResources/'+lang+'/strings.xml')
+        keys=['catalog','history','resume','saved','empty']
+        edit(res,'</resources>',''.join(f'    <string name="pcore_personal_{key}">{label}</string>\n' for key,label in zip(keys,labels))+'</resources>')
