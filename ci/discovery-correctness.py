@@ -7975,3 +7975,222 @@ assert s.count(old)==1
 s=s.replace(old,'''        org.junit.Assert.assertTrue(providerShouldPrefetch(60,60,1,20,false,false))
         org.junit.Assert.assertFalse(providerShouldPrefetch(80,80,1,20,false,false))''',1)
 p.write_text(s,encoding="utf-8")
+
+
+# Season continuity: cache the identity of a successfully resolved provider,
+# not its episode-specific URL, cookies, token, or menu path. The selection
+# remains an optimization of the authorized discovery path.
+(base/"PcoreSeasonAffinity.kt").write_text('''package com.nuvio.capsule
+
+internal object PcoreSeasonAffinity {
+    private data class Entry(val provider: String, val at: Long)
+    private val entries = LinkedHashMap<String,Entry>(24,0.75f,true)
+    private const val TTL_MS = 10 * 60_000L
+    fun key(rawId: String, kids: Boolean): String? =
+        PcoreEpisodeIdentity.parse(rawId)?.let { it.parent + ":" + it.season + "|kids=" + kids }
+    @Synchronized fun get(key: String?, now: Long): String? {
+        if (key == null) return null
+        val value = entries[key] ?: return null
+        if (now < value.at || now - value.at >= TTL_MS) {
+            entries.remove(key)
+            return null
+        }
+        return value.provider
+    }
+    @Synchronized fun put(key: String?, provider: String?, now: Long) {
+        if (key == null || provider.isNullOrBlank()) return
+        entries[key] = Entry(provider,now)
+        while (entries.size > 24) entries.remove(entries.keys.first())
+    }
+    @Synchronized fun invalidate(key: String?, provider: String?) {
+        if (key != null && entries[key]?.provider == provider) entries.remove(key)
+    }
+}
+''',encoding="utf-8")
+p=base/"CapsuleSources.kt"
+s=p.read_text(encoding="utf-8")
+old="online.resolve(identity, kids, downloadOnly, allSources = allSources)" if mobile else "online.resolve(identity, kids, allSources = allSources)"
+assert s.count(old)==1
+s=s.replace(old,old[:-1]+", seasonKey = if (type == \"series\") PcoreSeasonAffinity.key(id,kids) else null)",1)
+p.write_text(s,encoding="utf-8")
+p=base/"SkazPlayback.kt"
+s=p.read_text(encoding="utf-8")
+old="allSources: Boolean = false): List<VideoServer>"
+assert s.count(old)==1
+s=s.replace(old,"allSources: Boolean = false, seasonKey: String? = null): List<VideoServer>",1)
+old="            allSources = allSources"+(" && !downloadOnly" if mobile else "")+","
+assert s.count(old)==1
+s=s.replace(old,old+"\n            seasonKey = "+("seasonKey?.takeUnless { downloadOnly }" if mobile else "seasonKey")+"?.let { it + \"|height=\" + preferredHeight },",1)
+old="        val allSources: Boolean = false"
+assert s.count(old)==1
+s=s.replace(old,old+",\n        val seasonKey: String? = null",1)
+old="        suspend fun find(): List<VideoServer> {"
+assert s.count(old)==1
+s=s.replace(old,'''        // Local, transient attribution for the returned result only.
+        private val seasonCandidateProviders = java.util.concurrent.ConcurrentHashMap<String,String>()
+        private fun seasonNow() = android.os.SystemClock.elapsedRealtime()
+
+        suspend fun find(): List<VideoServer> {
+            val result = findUncached()
+            if (!allSources && !denied.get()) {
+                val provider = result.firstOrNull()?.let { seasonCandidateProviders[it.url] }
+                PcoreSeasonAffinity.put(seasonKey,provider,seasonNow())
+            }
+            seasonCandidateProviders.clear()
+            return result
+        }
+
+        private suspend fun findUncached(): List<VideoServer> {''',1)
+old="            return if (allSources) manualResults.distinctBy { Triple(it.name, it.quality, it.url) } else resolved.orEmpty()"
+assert s.count(old)==1
+s=s.replace(old,'''            val result = if (allSources) manualResults.distinctBy { Triple(it.name, it.quality, it.url) } else resolved.orEmpty()
+            if (seasonKey != null && !allSources) result.forEach { seasonCandidateProviders[it.url] = source.name }
+            return result''',1)
+old="                if (!SkazRules.hasPrimary(sources.keys, series))"
+assert s.count(old)==1
+s=s.replace(old,'''                // If the previously successful provider is already advertised,
+                // resolve this episode there first. Never reuse another episode's media.
+                if (series && !preferResolution && seasonKey != null && !denied.get()) {
+                    val preferred = PcoreSeasonAffinity.get(seasonKey,seasonNow())
+                    val source = sources.values.firstOrNull { it.name.equals(preferred,ignoreCase = true) }
+                    if (source != null) {
+                        val result = sourceVideos(origin,source,4_500L)
+                        if (denied.get()) {
+                            PcoreSeasonAffinity.invalidate(seasonKey,preferred)
+                            return emptyList()
+                        }
+                        if (result.isNotEmpty()) {
+                            android.util.Log.d("PcorePlayback","Season provider reused; fresh episode resolved")
+                            return result
+                        }
+                        PcoreSeasonAffinity.invalidate(seasonKey,preferred)
+                    }
+                }
+'''+old,1)
+# Keep full resolution ranking for the quality-first mode. Only the
+# processing order changes; no source is removed and no quality is capped.
+old="        private suspend fun highestQuality(origin: HttpUrl, sources: List<Source>): List<VideoServer> {"
+assert s.count(old)==1
+s=s.replace(old,'''        private suspend fun highestQuality(origin: HttpUrl, offeredSources: List<Source>): List<VideoServer> {
+            val preferred = PcoreSeasonAffinity.get(seasonKey,seasonNow())
+            val sources = if (preferred == null) offeredSources else
+                offeredSources.sortedBy { if (it.name.equals(preferred,ignoreCase = true)) 0 else 1 }''',1)
+p.write_text(s,encoding="utf-8")
+print("SEASON_APPLIED exact-season provider affinity; fresh episode resolution, unchanged manual and quality rules")
+
+# Test the cache with synthetic IDs only; never use network media in unit tests.
+p=tests/"DiscoveryPolicyTest.kt"
+s=p.read_text(encoding="utf-8")
+a=s.rindex("}")
+s=s[:a]+'''    @org.junit.Test fun seasonAffinityIsIsolatedByParentSeasonAndKidsMode() {
+        val policy=com.nuvio.capsule.PcoreSeasonAffinity
+        val a=policy.key("tt900000001:2:1",false)
+        org.junit.Assert.assertEquals(a,policy.key("tt900000001:2:9",false))
+        org.junit.Assert.assertNotEquals(a,policy.key("tt900000001:3:1",false))
+        org.junit.Assert.assertNotEquals(a,policy.key("tt900000002:2:1",false))
+        org.junit.Assert.assertNotEquals(a,policy.key("tt900000001:2:1",true))
+        org.junit.Assert.assertNull(policy.key("tt900000001",false))
+        policy.put(a,"test-provider",1000L)
+        org.junit.Assert.assertEquals("test-provider",policy.get(a,1001L))
+        org.junit.Assert.assertNull(policy.get(a,601001L))
+        policy.put(a,"replacement",2000L)
+        policy.invalidate(a,"test-provider")
+        org.junit.Assert.assertEquals("replacement",policy.get(a,2001L))
+        policy.invalidate(a,"replacement")
+        org.junit.Assert.assertNull(policy.get(a,2002L))
+    }
+'''+s[a:]
+p.write_text(s,encoding="utf-8")
+
+# Preserve continuity when explicitly choosing another episode from the
+# player, while keeping the existing user-selected manual source action.
+if not mobile:
+    p=ui/"ui/screens/player/PlayerRuntimeControllerStreams.kt"
+    s=p.read_text(encoding="utf-8")
+    old="preferredBingeGroup = if (settings.streamAutoPlayPreferBingeGroupForNextEpisode) currentStreamBingeGroup else null,"
+    s=s.replace(old,"preferredBingeGroup = currentStreamBingeGroup?.takeIf { it.isNotBlank() },",1)
+    s=s.replace("preferBingeGroupInSelection = settings.streamAutoPlayPreferBingeGroupForNextEpisode",
+        "preferBingeGroupInSelection = !currentStreamBingeGroup.isNullOrBlank()",1)
+    p.write_text(s,encoding="utf-8")
+else:
+    p=ui/"features/player/PlayerNextEpisodeAutoPlay.kt"
+    s=p.read_text(encoding="utf-8")
+    # Match only preference expressions on the existing episode-selection path.
+    s,n=re.subn(r"if \(settings\.streamAutoPlayPreferBingeGroup\) currentStreamBingeGroup else null",
+        "if (requestedEpisode != null || settings.streamAutoPlayPreferBingeGroup) currentStreamBingeGroup else null",s)
+    p.write_text(s,encoding="utf-8")
+    print("SEASON_MOBILE_GROUP",n)
+
+# TV instrumentation is opt-in and does not run during ordinary playback.
+# Frame duration percentiles and budget misses provide real optimization
+# evidence instead of guessing at arbitrary animation timings.
+if not mobile:
+    p=ui/"PcoreFrameTiming.kt"
+    p.write_text('''package com.nuvio.tv
+
+import android.os.Handler
+import android.os.HandlerThread
+import android.util.Log
+import android.view.FrameMetrics
+import android.view.Window
+
+internal class PcoreFrameTiming(private val window: Window) {
+    private var thread: HandlerThread? = null
+    private var listener: Window.OnFrameMetricsAvailableListener? = null
+    fun start() {
+        if (thread != null || !Log.isLoggable("PcoreFrameTiming",Log.DEBUG)) return
+        val worker=HandlerThread("pcore-frame-metrics").also { it.start() }
+        val values=LongArray(120)
+        var count=0
+        var lost=0
+        val callback=Window.OnFrameMetricsAvailableListener { _, metrics, dropped ->
+            val duration=metrics.getMetric(FrameMetrics.TOTAL_DURATION)
+            if (duration > 0L) values[count++]=duration
+            lost+=dropped
+            if (count==values.size) {
+                val sorted=values.sortedArray()
+                val slow=values.count { it > 16_666_667L }
+                val severe=values.count { it > 33_333_334L }
+                Log.d("PcoreFrameTiming","120 frames p50="+(sorted[59]/1_000_000.0)+
+                    "ms p95="+(sorted[113]/1_000_000.0)+"ms >16.7ms="+slow+
+                    " >33.3ms="+severe+" callbackDrops="+lost)
+                count=0
+                lost=0
+            }
+        }
+        window.addOnFrameMetricsAvailableListener(callback,Handler(worker.looper))
+        listener=callback
+        thread=worker
+    }
+    fun stop() {
+        listener?.let { window.removeOnFrameMetricsAvailableListener(it) }
+        listener=null
+        thread?.quitSafely()
+        thread=null
+    }
+}
+''',encoding="utf-8")
+    p=ui/"MainActivity.kt"
+    s=p.read_text(encoding="utf-8")
+    old="open class MainActivity : ComponentActivity() {"
+    if s.count(old)==1 and s.count("        super.onStart()")==1 and s.count("        super.onStop()")==1:
+        s=s.replace(old,old+"\n    private val pcoreFrameTiming by lazy { PcoreFrameTiming(window) }",1)
+        s=s.replace("        super.onStart()","        super.onStart()\n        pcoreFrameTiming.start()",1)
+        s=s.replace("        super.onStop()","        pcoreFrameTiming.stop()\n        super.onStop()",1)
+        p.write_text(s,encoding="utf-8")
+        print("TV_APPLIED opt-in frame timing, no ordinary playback overhead")
+    else:
+        print("TV_BLOCKED frame timing activity variant")
+
+# More detailed source-level contract diagnostics for the season playlist:
+# only function signatures, field names and control-flow structure are
+# printed. No literal endpoint, header value, credential or user data.
+p=base/"SkazPlayback.kt"
+s=p.read_text(encoding="utf-8")
+for i,line in enumerate(s.splitlines()):
+    stripped=line.strip()
+    if re.search(r"\b(season|episode|playlist|readMenus|menu|identity)\b",stripped,re.I) and re.search(r"\b(val|var|fun|if|when|for)\b",stripped):
+        if re.search(r"token|cookie|authorization|password|secret|api.?key|https?://",stripped,re.I): continue
+        safe=re.sub(r'"[^"]*"','"<literal>"',stripped)
+        print("SEASON_CONTRACT",i+1,safe[:180])
+print("SEASON_BATCH completed; playlist contract still requires explicit season map support")
