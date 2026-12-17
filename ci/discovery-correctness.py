@@ -7835,8 +7835,21 @@ if mobile:
         r"\1var pcoreFrameFailed by remember(pcoreEpisodeFrame, fallbackImage) { mutableStateOf(false) }\n\1val imageUrl = pcoreEpisodeFrame?.takeUnless { pcoreFrameFailed } ?: fallbackImage",s)
     s=s.replace("if (pcoreEpisodeFrame == null) Modifier.blur(18.dp)","if (pcoreEpisodeFrame == null || pcoreFrameFailed) Modifier.blur(24.dp)")
     s=s.replace("(pcoreEpisodeFrame == null && imageUrl != null)","((pcoreEpisodeFrame == null || pcoreFrameFailed) && imageUrl != null)")
-    s,k=re.subn(r"(\bAsyncImage\(\s*model\s*=\s*imageUrl,)",
-        r"\1\n                onError = { if (pcoreEpisodeFrame != null && !pcoreFrameFailed) pcoreFrameFailed = true },",s)
+    # Only attach error handling to images in the two episode-card scopes.
+    # Other uses of imageUrl belong to unrelated composables.
+    sites=list(re.finditer(r"(?m)^[ \t]*val imageUrl = pcoreEpisodeFrame\?\.takeUnless \{ pcoreFrameFailed \} \?: fallbackImage",s))
+    k=0
+    for site in reversed(sites):
+        start=site.end()
+        tail=s[start:]
+        limit=re.search(r"(?m)^@Composable\b|^[ \t]*(?:private |internal )?fun ",tail)
+        end=start+(limit.start() if limit else len(tail))
+        segment=s[start:end]
+        segment,applied=re.subn(r"(\bAsyncImage\(\s*model\s*=\s*imageUrl,)",
+            r"\1\n                onError = { if (pcoreEpisodeFrame != null && !pcoreFrameFailed) pcoreFrameFailed = true },",segment,count=1)
+        if applied:
+            s=s[:start]+segment+s[end:]
+            k+=applied
     if n==2 and k==2:
         p.write_text(s,encoding="utf-8")
         print("PCORE_APPLIED mobile episode fallback on image load error")
