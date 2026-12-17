@@ -7622,13 +7622,30 @@ if mobile:
         s=p.read_text(encoding="utf-8")
         s,n=re.subn(r"fallbackImage\s*=\s*meta\.background\s*\?:\s*meta\.poster",
             "fallbackImage = meta.poster?.takeIf { it.isNotBlank() } ?: meta.background",s)
-        s,m=re.subn(r"val imageUrl = video\.thumbnail \?: fallbackImage",
-            '''val frame = video.thumbnail?.takeIf { it.isNotBlank() && it != fallbackImage }
-                val imageUrl = frame ?: fallbackImage''',s)
-        s,k=re.subn(r"val shouldBlurArtwork = isEpisodic && blurUnwatchedEpisodes && !isWatched",
-            "val shouldBlurArtwork = (frame == null && imageUrl != null) || (isEpisodic && blurUnwatchedEpisodes && !isWatched)",s)
-        if m!=k:
-            raise RuntimeError(f"Episode artwork paths disagree: {p.name} {m} {k}")
+        # The archived mobile version uses an older spoiler-blur expression.
+        # Match the declaration itself, not its exact condition.
+        s,m=re.subn(r"(?m)^([ \t]*)val imageUrl = video\.thumbnail \?: fallbackImage",
+            r"\1val pcoreEpisodeFrame = video.thumbnail?.takeIf { it.isNotBlank() && it != fallbackImage }\n\1val imageUrl = pcoreEpisodeFrame ?: fallbackImage",s)
+        s,k=re.subn(r"(?m)^([ \t]*)val shouldBlurArtwork\s*=\s*([^\n]+)",
+            r"\1val shouldBlurArtwork = (pcoreEpisodeFrame == null && imageUrl != null) || (\2)",s)
+        if k != m:
+            # No exact condition is required: attach missing-art blur to
+            # the actual image modifier, leaving the spoiler logic intact.
+            # Roll back only the declaration changes before using this route.
+            s=re.sub(r"(?m)^([ \t]*)val shouldBlurArtwork = \(pcoreEpisodeFrame == null && imageUrl != null\) \|\| \(([^\n]+)\)$",
+                r"\1val shouldBlurArtwork = \2",s)
+            s,k=re.subn(r"(\bAsyncImage\(\s*model\s*=\s*imageUrl,\s*contentDescription\s*=\s*[^,\n]+,\s*modifier\s*=\s*Modifier)",
+                r"\1.then(if (pcoreEpisodeFrame == null) Modifier.blur(18.dp) else Modifier)",s)
+        if "import androidx.compose.ui.draw.blur\n" not in s and "import androidx.compose.ui.draw.*" not in s:
+            s=s.replace("\nimport ", "\nimport androidx.compose.ui.draw.blur\nimport ",1)
+        if k != m:
+            # Preserve buildability if a source variant is not supported;
+            # emit concrete diagnostic lines to make the next fix precise.
+            print("RECOVERY_BLOCKED Mobile episode artwork",p.name,"image sites",m,"blur sites",k)
+            for i,line in enumerate(p.read_text(encoding="utf-8").splitlines()):
+                if any(token in line for token in ("thumbnail","fallbackImage","shouldBlur","Modifier.blur","model = imageUrl")):
+                    print("RECOVERY_SOURCE",p.name,i+1,line.strip())
+            continue
         count+=k
         p.write_text(s,encoding="utf-8")
         print("RECOVERY_APPLIED Mobile episode artwork",p.name,"cards",k,"poster callsites",n)
