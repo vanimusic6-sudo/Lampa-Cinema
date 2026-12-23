@@ -26,20 +26,21 @@ s=s[:a]+'''                // Keep the established resolver and its early-succes
                 if (!SkazRules.hasPrimary(sources.keys, series)) poll(7_800) {
                     SkazRules.hasPrimary(sources.keys, series)
                 }
+                val tierAttempted = mutableSetOf<Source>()
                 suspend fun resolveTier(primary: Boolean): List<VideoServer> {
                     repeat(3) {
                         if (denied.get()) return emptyList()
                         val available = sources.entries.filter {
-                            SkazRules.isPrimary(it.key) == primary && it.value !in attempted
+                            SkazRules.isPrimary(it.key) == primary && it.value !in tierAttempted
                         }.sortedBy { SkazRules.priority(it.key, series) }.map { it.value }
-                        attempted.addAll(available)
+                        tierAttempted.addAll(available)
                         if (available.isNotEmpty()) {
                             val videos = if (preferResolution) highestQuality(origin, available) else trySources(origin, available)
                             if (videos.isNotEmpty()) return videos
                         }
                         if (!pending) return emptyList()
                         poll(2_800) { sources.entries.any {
-                            SkazRules.isPrimary(it.key) == primary && it.value !in attempted
+                            SkazRules.isPrimary(it.key) == primary && it.value !in tierAttempted
                         } }
                     }
                     return emptyList()
