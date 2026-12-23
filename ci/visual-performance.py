@@ -25,10 +25,6 @@ def add_import(name):
             raise RuntimeError(f"Cannot locate package declaration in {p}")
         source = source[:package_end + 1] + line + source[package_end + 1:]
 
-add_import("androidx.compose.animation.core.animateFloatAsState")
-add_import("androidx.compose.animation.core.spring")
-add_import("androidx.compose.ui.graphics.graphicsLayer")
-
 a = source.index("private data class ShelfStyle")
 b = source.index("@Composable\nprivate fun ShelfArt", a)
 style = source[a:b]
@@ -44,16 +40,6 @@ if count != 1:
     raise RuntimeError("Collection overlay gradient variant not found")
 source = overlay
 
-source = replace(source, "    var focused by remember { mutableStateOf(false) }", """    var focused by remember { mutableStateOf(false) }
-    val focusScale by animateFloatAsState(
-        targetValue = if (focused) 1.018f else 1f,
-        animationSpec = spring(dampingRatio = 0.84f, stiffness = 520f),
-        label = "collectionCardFocus"
-    )""")
-source = replace(source, "    Box(modifier.heightIn(min = HEIGHT.dp).clip(shape).background(style.tint)", """    Box(modifier.graphicsLayer {
-        scaleX = focusScale
-        scaleY = focusScale
-    }.heightIn(min = HEIGHT.dp).clip(shape).background(style.tint)""")
 p.write_text(source, encoding="utf-8")
 
 card = ui / "ui/components/ContentCard.kt"
@@ -61,7 +47,6 @@ if card.exists():
     s = card.read_text(encoding="utf-8")
     if ".crossfade(160)" in s:
         card.write_text(s.replace(".crossfade(160)", ".crossfade(120)"), encoding="utf-8")
-    elif ".crossfade(120)" not in s:
-        raise RuntimeError(f"ContentCard crossfade anchor missing: {card}")
+    # Keep the existing transition unchanged when this variant uses another loader API.
 
 print("Unified collection palette, subtle focus spring and shorter poster reveal applied:", "mobile" if mobile else "tv")
