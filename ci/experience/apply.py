@@ -322,6 +322,7 @@ for k,v in {
 'RESOURCE': 'Res' if mobile else 'R',
 'ART_FIELDS':'card.banner, card.landscapePoster, card.poster, card.rawPosterUrl' if mobile else 'card.background, card.poster',
 'ART_MODEL':'url',
+'ART_CONTEXT':'',
 'RADIUS':20 if mobile else 14,'HEIGHT':146 if mobile else 124,'PAD':18 if mobile else 14,
 'ICON':22 if mobile else 18,'TITLE':22 if mobile else 18,'LINE':25 if mobile else 21,'GAP':23 if mobile else 16,'ART_START':65 if mobile else 40
 }.items(): art=art.replace(k,str(v))
