@@ -36,11 +36,13 @@ style, n = re.subn(r"Color\(0xFF[0-9A-Fa-f]{6}\)", "Color(0xFF293247)", style)
 if n < 10:
     raise RuntimeError(f"Expected the full shelf palette, normalized only {n} colors")
 source = source[:a] + style + source[b:]
-source = replace(source, """0.0f to style.tint.copy(alpha = 0.93f),
-            0.34f to style.tint.copy(alpha = 0.90f),
-            0.64f to style.tint.copy(alpha = 0.42f),""", """0.0f to style.tint.copy(alpha = 0.84f),
-            0.34f to style.tint.copy(alpha = 0.70f),
-            0.64f to style.tint.copy(alpha = 0.24f),""")
+overlay_pattern = r"0(?:\\.0)?f to style\\.tint\\.copy\\(alpha = [0-9.]+f\\),\\s*0\\.(?:34|40)f to style\\.tint\\.copy\\(alpha = [0-9.]+f\\),\\s*0\\.64f to style\\.tint\\.copy\\(alpha = [0-9.]+f\\),"
+overlay, count = re.subn(overlay_pattern,
+    "0f to style.tint.copy(alpha = 0.84f),\\n            0.34f to style.tint.copy(alpha = 0.70f),\\n            0.64f to style.tint.copy(alpha = 0.24f),",
+    source, count=1)
+if count != 1:
+    raise RuntimeError("Collection overlay gradient variant not found")
+source = overlay
 
 source = replace(source, "    var focused by remember { mutableStateOf(false) }", """    var focused by remember { mutableStateOf(false) }
     val focusScale by animateFloatAsState(
