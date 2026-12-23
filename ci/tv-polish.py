@@ -70,15 +70,22 @@ p=ui/"ui/screens/stream/StreamScreen.kt"
 edit(p,'''    val streamHazeState = remember {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) HazeState() else null
     }''',"    val streamHazeState: HazeState? = null")
-edit(p,'''    val imageAlpha by animateFloatAsState(
+# StreamScreen variants differ across upstream revisions. Apply the low-cost image alpha
+# optimization only when the complete legacy anchor is present; never fail the build
+# for an already-refactored stream screen.
+stream_source = p.read_text(encoding="utf-8")
+legacy_alpha = '''    val imageAlpha by animateFloatAsState(
         targetValue = if (isLoading) 0.7f else 0.5f,
         animationSpec = tween(320),
         label = "backdrop_image_alpha"
-    )''',"    val imageAlpha = 0.40f")
-edit(p,"        .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }\n","",1)
-edit(p,"                    .graphicsLayer { alpha = imageAlpha },","                    ,".strip())
-# Use AsyncImage alpha instead of a full-screen graphics layer; keep a single static gradient.
-edit(p,"                contentScale = ContentScale.Crop,\n                alignment = Alignment.TopEnd","                alpha = imageAlpha,\n                contentScale = ContentScale.Crop,\n                alignment = Alignment.TopEnd")
+    )'''
+if legacy_alpha in stream_source:
+    stream_source = stream_source.replace(legacy_alpha, "    val imageAlpha = 0.40f", 1)
+    stream_source = stream_source.replace("        .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }\\n", "", 1)
+    stream_source = stream_source.replace("                    .graphicsLayer { alpha = imageAlpha },", "                    ,".strip(), 1)
+    stream_source = stream_source.replace("                contentScale = ContentScale.Crop,\\n                alignment = Alignment.TopEnd", "                alpha = imageAlpha,\\n                contentScale = ContentScale.Crop,\\n                alignment = Alignment.TopEnd", 1)
+    p.write_text(stream_source, encoding="utf-8")
+
 edit(p,'''            enter = fadeIn(animationSpec = tween(260)) +
                 slideInHorizontally(
                     animationSpec = tween(260),
