@@ -1,4 +1,5 @@
 from pathlib import Path
+import re
 import sys
 
 root = Path(sys.argv[1])
@@ -27,6 +28,22 @@ def add_import(name):
 add_import("androidx.compose.animation.core.animateFloatAsState")
 add_import("androidx.compose.animation.core.spring")
 add_import("androidx.compose.ui.graphics.graphicsLayer")
+
+# Keep the blurred source artwork but remove competing genre-specific color
+# casts. The same graphite/indigo tint lets the covers establish the color.
+a = source.index("private data class ShelfStyle")
+b = source.index("@Composable\\nprivate fun ShelfArt", a)
+style = source[a:b]
+style, n = re.subn(r"Color\\(0xFF[0-9A-Fa-f]{6}\\)", "Color(0xFF293247)", style)
+if n < 10:
+    raise RuntimeError(f"Expected the full shelf palette, normalized only {n} colors")
+source = source[:a] + style + source[b:]
+source = replace(source, """0.0f to style.tint.copy(alpha = 0.93f),
+            0.34f to style.tint.copy(alpha = 0.90f),
+            0.64f to style.tint.copy(alpha = 0.42f),""", """0.0f to style.tint.copy(alpha = 0.84f),
+            0.34f to style.tint.copy(alpha = 0.70f),
+            0.64f to style.tint.copy(alpha = 0.24f),""")
+
 source = replace(source, "    var focused by remember { mutableStateOf(false) }", """    var focused by remember { mutableStateOf(false) }
     val focusScale by animateFloatAsState(
         targetValue = if (focused) 1.018f else 1f,
