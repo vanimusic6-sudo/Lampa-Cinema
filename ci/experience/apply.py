@@ -277,9 +277,9 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.unit.sp''')
 s=sub(s,'    val active = shelves.firstOrNull { it.key == selected }','''    val active = shelves.firstOrNull { it.key == selected }
     val canvas = remember(active?.key) {
-        Brush.verticalGradient(0f to Color(0xFF292A2E), 0.48f to Color(0xFF202125), 1f to Color(0xFF191A1E))
+        Brush.verticalGradient(0f to Color(0xFF242529), 0.48f to Color(0xFF242529), 1f to Color(0xFF242529))
     }''')
-s=sub(s,'\n    Column(Modifier.fillMaxSize().','\n    Column(Modifier.fillMaxSize().background(Color(0xFF202125)).background(canvas).')
+s=sub(s,'\n    Column(Modifier.fillMaxSize().','\n    Column(Modifier.fillMaxSize().background(Color(0xFF242529)).background(canvas).')
 s=sub(s,'            next = providerNext(offset, page.next, fresh.size, page.items.size, duplicatePages)','''            next = providerNext(offset, page.next, fresh.size, page.rawCount, duplicatePages)
             if (offset == 0 && page.items.isEmpty() && next == null) failed = true''')
 s=sub(s,'kotlinx.coroutines.delay(450)','kotlinx.coroutines.delay(145)')
@@ -321,12 +321,10 @@ art=(here/'ShelfArt.kt.inc').read_text()
 for k,v in {
 'RESOURCE': 'Res' if mobile else 'R',
 'ART_FIELDS':'card.banner, card.landscapePoster, card.poster, card.rawPosterUrl' if mobile else 'card.background, card.poster',
-'ART_MODEL':'url' if mobile else 'coil3.request.ImageRequest.Builder(context).data(url).size(540,300).build()',
+'ART_MODEL':'url',
 'RADIUS':20 if mobile else 14,'HEIGHT':146 if mobile else 124,'PAD':18 if mobile else 14,
 'ICON':22 if mobile else 18,'TITLE':22 if mobile else 18,'LINE':25 if mobile else 21,'GAP':23 if mobile else 16,'ART_START':65 if mobile else 40
 }.items(): art=art.replace(k,str(v))
-if not mobile:
-     art=art.replace('    val imageModel = remember(url) { ART_MODEL }','    val context = androidx.compose.ui.platform.LocalContext.current\n    val imageModel = remember(url) { ART_MODEL }')
 p.write_text(s+'\n'+art)
 
 if mobile:
