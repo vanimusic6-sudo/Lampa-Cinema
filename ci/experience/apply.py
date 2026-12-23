@@ -327,7 +327,7 @@ for k,v in {
 }.items(): art=art.replace(k,str(v))
 if not mobile:
      art=art.replace('    val imageModel = remember(url) { ART_MODEL }','    val context = androidx.compose.ui.platform.LocalContext.current\n    val imageModel = remember(url) { ART_MODEL }')
- p.write_text(s+'\n'+art)
+p.write_text(s+'\n'+art)
 
 if mobile:
     p=details/'components/DetailTrailersSection.kt'
