@@ -28,7 +28,7 @@ def add_import(name):
 a = source.index("private data class ShelfStyle")
 b = source.index("@Composable\nprivate fun ShelfArt", a)
 style = source[a:b]
-style, n = re.subn(r"Color\(0xFF[0-9A-Fa-f]{6}\)", "Color(0xFF293247)", style)
+style, n = re.subn(r"Color\(0xFF[0-9A-Fa-f]{6}\)", "Color(0xFF242529)", style)
 if n < 10:
     raise RuntimeError(f"Expected the full shelf palette, normalized only {n} colors")
 source = source[:a] + style + source[b:]
