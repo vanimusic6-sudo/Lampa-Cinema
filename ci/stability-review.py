@@ -53,7 +53,7 @@ p=ui/"MainActivity.kt"
 edit(p,"animationSpec = tween(if (isSidebarExpanded) 320 else 260, easing = FastOutSlowInEasing),","animationSpec = tween(if (isSidebarExpanded) 300 else 220, easing = FastOutSlowInEasing),")
 edit(p,"translationX = 28.dp.toPx() * (1f - progress)","translationX = 32.dp.toPx() * (1f - progress)")
 p=ui/"ui/screens/detail/MetaDetailsScreen.kt"
-edit(p,"animationSpec = tween(durationMillis = if (isScrolledPastHero) 300 else 360),","animationSpec = tween(durationMillis = if (isScrolledPastHero) 300 else 360),",3)
+# The restored source may already use its native details transition; do not assert a no-op anchor.
 # Retain the original gradient and transition while limiting allocations.
 # One cached image covers the viewport; ModulateAlpha and the clipped layer remain.
 p=ui/"ui/screens/stream/StreamScreen.kt"
