@@ -40,6 +40,8 @@ b=s.index("                if (!SkazRules.hasPrimary",a)
 s=s[:a]+s[b:]
 s=sub(s,"if (!preferResolution || !pending || videos.first().rank() >= targetRank) return videos",
       "if (!preferResolution || !pending || videos.any { it.voiceOrder() == 0 && it.rank() >= targetRank }) return videos")
+s=sub(s,"if (found.any { it.voiceOrder() == 0 }) break",
+      "if (found.any { it.voiceOrder() == 0 && it.rank() >= targetRank }) break")
 s=sub(s,"private suspend fun sourceVideos(origin: HttpUrl, source: Source, timeout: Long): List<VideoServer> {",
       "private suspend fun sourceVideos(origin: HttpUrl, source: Source, timeout: Long, start: List<Task>? = null): List<VideoServer> {")
 s=sub(s,"withTimeoutOrNull(timeout - 2800) { readMenus(origin, source, candidates) }",
