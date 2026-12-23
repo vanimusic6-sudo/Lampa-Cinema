@@ -33,6 +33,7 @@ private fun ShelfArt(entry: ProviderShelf, page: ProviderPage?, modifier: Modifi
     }
     var cover by remember(urls) { mutableIntStateOf(0) }
     val url = urls.getOrNull(cover)
+    val context = androidx.compose.ui.platform.LocalContext.current
     val imageModel = remember(url) { ART_MODEL }
     val shape = androidx.compose.foundation.shape.RoundedCornerShape(RADIUS.dp)
     var focused by remember { mutableStateOf(false) }
