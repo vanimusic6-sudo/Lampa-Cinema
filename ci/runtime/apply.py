@@ -40,6 +40,26 @@ b=s.index("                if (!SkazRules.hasPrimary",a)
 s=s[:a]+s[b:]
 s=sub(s,"if (!preferResolution || !pending || videos.first().rank() >= targetRank) return videos",
       "if (!preferResolution || !pending || videos.any { it.voiceOrder() == 0 && it.rank() >= targetRank }) return videos")
+
+# For resolution-first playback, compare the reserve tier when it can improve
+# the selected voice/quality pair. A same-voice 4K stream in the reserve tier
+# must beat a primary-tier 1080p stream, while a higher-priority voice still wins.
+s = sub(s, """                val mainVideos = resolveTier(true)
+                if (denied.get()) return emptyList()
+                if (mainVideos.isNotEmpty()) return mainVideos
+                val reserveVideos = resolveTier(false)
+                if (denied.get()) return emptyList()
+                if (reserveVideos.isNotEmpty()) return reserveVideos""", """                val mainVideos = resolveTier(true)
+                if (denied.get()) return emptyList()
+                val reserveVideos = resolveTier(false)
+                if (denied.get()) return emptyList()
+                if (preferResolution) {
+                    val combined = orderAutomatic(mainVideos + reserveVideos)
+                    val bestVoice = combined.firstOrNull()?.voiceOrder()
+                    if (bestVoice != null) return combined.filter { it.voiceOrder() == bestVoice }
+                }
+                if (mainVideos.isNotEmpty()) return mainVideos
+                if (reserveVideos.isNotEmpty()) return reserveVideos""")
 s=sub(s,"private suspend fun sourceVideos(origin: HttpUrl, source: Source, timeout: Long): List<VideoServer> {",
       "private suspend fun sourceVideos(origin: HttpUrl, source: Source, timeout: Long, start: List<Task>? = null): List<VideoServer> {")
 s=sub(s,"withTimeoutOrNull(timeout - 2800) { readMenus(origin, source, candidates) }",
