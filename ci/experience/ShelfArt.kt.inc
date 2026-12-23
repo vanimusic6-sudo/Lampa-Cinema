@@ -37,10 +37,7 @@ private fun ShelfArt(entry: ProviderShelf, page: ProviderPage?, modifier: Modifi
     val imageModel = remember(url) { ART_MODEL }
     val shape = androidx.compose.foundation.shape.RoundedCornerShape(RADIUS.dp)
     var focused by remember { mutableStateOf(false) }
-    val media = stringResource(if (entry.type == "movie") RESOURCE.string.pcore_provider_movie else RESOURCE.string.pcore_provider_series)
-    val genre = entry.genre?.trim()?.takeIf { it.isNotEmpty() && it.toIntOrNull() == null }
-    val heading = genre ?: entry.title
-    val line = if (genre != null && entry.title != genre) entry.title else entry.provider
+    val heading = entry.title
     Box(modifier.heightIn(min = HEIGHT.dp).clip(shape).background(style.tint)
         .border(if (focused) 3.dp else 1.dp, if (focused) Color.White else Color.White.copy(alpha = 0.14f), shape)
         .onFocusChanged { focused = it.isFocused }
@@ -55,28 +52,18 @@ private fun ShelfArt(entry: ProviderShelf, page: ProviderPage?, modifier: Modifi
             }
         }
         Box(Modifier.matchParentSize().background(Brush.horizontalGradient(
-            0.0f to style.tint.copy(alpha = 0.93f),
-            0.34f to style.tint.copy(alpha = 0.90f),
-            0.64f to style.tint.copy(alpha = 0.42f),
+            0.0f to style.tint.copy(alpha = 0.78f),
+            0.34f to style.tint.copy(alpha = 0.58f),
+            0.64f to style.tint.copy(alpha = 0.18f),
             0.93f to Color.Transparent)))
         Box(Modifier.matchParentSize().background(Brush.verticalGradient(
             0f to Color.Transparent, 0.55f to Color.Black.copy(alpha = 0.07f),
             1f to Color.Black.copy(alpha = 0.69f))))
-        Column(Modifier.fillMaxWidth(0.76f).padding(PAD.dp)) {
-            Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-                Text(style.icon, fontSize = ICON.sp, color = Color.White)
-                Text(media, color = Color.White.copy(alpha = 0.93f),
-                    style = MaterialTheme.typography.labelLarge, maxLines = 1,
-                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-            }
-            Spacer(Modifier.height(GAP.dp))
+        Column(Modifier.fillMaxWidth(0.76f).padding(PAD.dp),
+            verticalArrangement = Arrangement.Center) {
             Text(heading, color = Color.White, fontSize = TITLE.sp, lineHeight = LINE.sp,
                 fontWeight = androidx.compose.ui.text.font.FontWeight.Bold, maxLines = 2,
                 overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-            Spacer(Modifier.height(4.dp))
-            Text(line, color = Color.White.copy(alpha = 0.80f), style = MaterialTheme.typography.bodySmall,
-                maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
         }
     }
 }
