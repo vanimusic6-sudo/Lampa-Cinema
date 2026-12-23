@@ -135,6 +135,9 @@ jobs:
       - name: Add personal shelves and paged catalogs
         if: steps.parts.outputs.ready == 'true'
         run: python3 "$GITHUB_WORKSPACE/ci/personal/apply.py" source mobile
+      - name: Polish collection visuals and image transitions
+        if: steps.parts.outputs.ready == 'true'
+        run: python3 "$GITHUB_WORKSPACE/ci/visual-performance.py" source mobile
 
       - name: Apply stream priority patch
         run: python3 "$GITHUB_WORKSPACE/ci/stream-priority.py" source mobile
