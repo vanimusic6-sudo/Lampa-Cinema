@@ -20,10 +20,10 @@ def add_import(name):
     global source
     line = "import " + name + "\n"
     if line not in source:
-        marker = "\n\nimport "
-        if marker not in source:
-            raise RuntimeError(f"Cannot add import to {p}")
-        source = source.replace(marker, marker + line, 1)
+        package_end = source.find("\n")
+        if package_end < 0 or not source.startswith("package "):
+            raise RuntimeError(f"Cannot locate package declaration in {p}")
+        source = source[:package_end + 1] + line + source[package_end + 1:]
 
 add_import("androidx.compose.animation.core.animateFloatAsState")
 add_import("androidx.compose.animation.core.spring")
