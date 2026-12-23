@@ -31,8 +31,7 @@ s=s[:a]+'''                // Resolve primary providers before considering any r
                 val mainVideos = collectTier(origin, primary)
                 if (denied.get()) return emptyList()
                 if (mainVideos.isNotEmpty()) return mainVideos
-                // Do not fall back while the catalog is still incomplete.
-                if (pending) continue
+                // Polling has already been bounded; a stale pending flag must not block fallback.
                 val reserve = sources.entries.filterNot { SkazRules.isPrimary(it.key) }
                     .sortedBy { SkazRules.priority(it.key, series) }.map { it.value }
                 val reserveVideos = collectTier(origin, reserve)
@@ -42,8 +41,9 @@ a=s.index('        private suspend fun trySources('); b=s.index('        private
 s=s[:a]+'''        private val providerFamilies = java.util.concurrent.ConcurrentHashMap<String,String>()
 
         private suspend fun collectTier(origin: HttpUrl, sources: List<Source>): List<VideoServer> {
+            if (sources.isEmpty()) return emptyList()
             val found = PcoreCompletionRace.collectUntilDeadline(sources, 22_000L, 4) { source ->
-                if (denied.get()) emptyList() else sourceVideos(origin, source, 8_200L).also { videos ->
+                if (denied.get()) emptyList() else (try { sourceVideos(origin, source, 8_200L) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { emptyList() }).also { videos ->
                     videos.forEach { providerFamilies[it.id] = source.family }
                 }
             }
