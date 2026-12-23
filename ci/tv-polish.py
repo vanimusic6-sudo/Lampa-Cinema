@@ -10,7 +10,7 @@ def edit(p,old,new,n=1):
 
 # A focused poster has a single width animation; do not fight it with a second scrolling job.
 p=ui/"ui/components/FocusedBackdropReveal.kt"
-edit(p,"FOCUSED_BACKDROP_OPEN_MS = 350","FOCUSED_BACKDROP_OPEN_MS = 480")
+edit(p,"FOCUSED_BACKDROP_OPEN_MS = 350","FOCUSED_BACKDROP_OPEN_MS = 360")
 edit(p,"FOCUSED_BACKDROP_CLOSE_MS = 280","FOCUSED_BACKDROP_CLOSE_MS = 280")
 edit(p,"(delaySeconds.coerceAtLeast(0) * 1_000L).coerceAtLeast(140L)","delaySeconds.coerceIn(2, 10) * 1_000L")
 p=ui/"data/local/LayoutPreferenceDataStore.kt"
@@ -72,7 +72,7 @@ edit(p,'''    val streamHazeState = remember {
     }''',"    val streamHazeState: HazeState? = null")
 edit(p,'''    val imageAlpha by animateFloatAsState(
         targetValue = if (isLoading) 0.7f else 0.5f,
-        animationSpec = tween(500),
+        animationSpec = tween(320),
         label = "backdrop_image_alpha"
     )''',"    val imageAlpha = 0.40f")
 edit(p,"        .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }\n","",1)
