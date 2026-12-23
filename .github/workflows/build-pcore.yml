@@ -1,7 +1,7 @@
 name: Build Pcore mobile Release APK (R8)
 on:
   push:
-    branches: ['build/pcore-mobile']
+    branches: ['build/pcore-mobile-v4']
     paths: ['pcore-mobile.zip.part*', '.github/workflows/build-pcore.yml', 'ci/**']
   workflow_dispatch:
 permissions:
@@ -135,6 +135,9 @@ jobs:
       - name: Add personal shelves and paged catalogs
         if: steps.parts.outputs.ready == 'true'
         run: python3 "$GITHUB_WORKSPACE/ci/personal/apply.py" source mobile
+
+      - name: Apply stream priority patch
+        run: python3 "$GITHUB_WORKSPACE/ci/stream-priority.py" source mobile
       - uses: actions/setup-java@v4
         if: steps.parts.outputs.ready == 'true'
         with:
