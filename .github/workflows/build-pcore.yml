@@ -1,4 +1,4 @@
-name: Build Pcore mobile Release APK (R8)
+name: Build Pcore # Retry Mobile release dependency resolution v6 mobile Release APK (R8)
 on:
   push:
     branches: ['build/pcore-mobile-v4']
