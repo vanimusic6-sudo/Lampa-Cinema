@@ -30,6 +30,7 @@ private fun ShelfArt(entry: ProviderShelf, page: ProviderPage?, modifier: Modifi
     }
     var cover by remember(urls) { mutableIntStateOf(0) }
     val url = urls.getOrNull(cover)
+    val imageModel = remember(url) { ART_MODEL }
     val shape = androidx.compose.foundation.shape.RoundedCornerShape(RADIUS.dp)
     var focused by remember { mutableStateOf(false) }
     val media = stringResource(if (entry.type == "movie") RESOURCE.string.pcore_provider_movie else RESOURCE.string.pcore_provider_series)
@@ -43,7 +44,7 @@ private fun ShelfArt(entry: ProviderShelf, page: ProviderPage?, modifier: Modifi
         if (url != null) {
             ProviderPreviewArt(url,Modifier.matchParentSize())
             key(url) {
-                coil3.compose.AsyncImage(model = ART_MODEL, contentDescription = null,
+                coil3.compose.AsyncImage(model = imageModel, contentDescription = null,
                     modifier = Modifier.matchParentSize().padding(start = ART_START.dp),
                     alignment = androidx.compose.ui.Alignment.Center, contentScale = ContentScale.Crop,
                     onError = { if (urls.getOrNull(cover) == url) cover++ })
