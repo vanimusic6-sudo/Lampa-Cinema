@@ -1,24 +1,21 @@
 private data class ShelfStyle(val tint: Color, val icon: String)
 
 private fun shelfStyle(entry: ProviderShelf): ShelfStyle {
+    // One coherent graphite/indigo surface across every shelf. The artwork
+    // supplies the color; the overlay only protects text contrast.
     val text = (entry.genre.orEmpty() + " " + entry.title + " " + entry.provider).lowercase()
-    fun matches(vararg names: String) = names.any { text.contains(it) }
-    return when {
-        matches("ужас","horror","триллер","thriller") -> ShelfStyle(Color(0xFF591F34), "🌘")
-        matches("фантаст","sci-fi","science fiction","фэнтези") -> ShelfStyle(Color(0xFF373077), "🪐")
-        matches("комеди","comedy","юмор") -> ShelfStyle(Color(0xFF81421B), "🎭")
-        matches("анимац","animation","мульт","anime") -> ShelfStyle(Color(0xFF135D61), "✨")
-        matches("детектив","криминал","mystery","crime") -> ShelfStyle(Color(0xFF1B3F5E), "🔎")
-        matches("боевик","action","приключен") -> ShelfStyle(Color(0xFF7A302B), "⚡")
-        matches("романт","драма","drama","romance") -> ShelfStyle(Color(0xFF722E54), "🎭")
-        matches("лучш","рейтинг","top","best") -> ShelfStyle(Color(0xFF72521F), "🏆")
-        matches("новы","премьер","new","latest") -> ShelfStyle(Color(0xFF20547A), "✨")
-        matches("популяр","popular","trending") -> ShelfStyle(Color(0xFF743145), "🔥")
-        matches("netflix") -> ShelfStyle(Color(0xFF831925), "🎬")
-        matches("кинопоиск") -> ShelfStyle(Color(0xFF8F3E16), "🎬")
-        else -> if (entry.type == "movie") ShelfStyle(Color(0xFF394578), "🎬")
-            else ShelfStyle(Color(0xFF1B5750), "📺")
+    val icon = when {
+        listOf("ужас","horror","триллер","thriller").any(text::contains) -> "🌘"
+        listOf("фантаст","sci-fi","science fiction","фэнтези").any(text::contains) -> "🪐"
+        listOf("комеди","comedy","юмор").any(text::contains) -> "🎭"
+        listOf("анимац","animation","мульт","anime").any(text::contains) -> "✨"
+        listOf("детектив","криминал","mystery","crime").any(text::contains) -> "🔎"
+        listOf("боевик","action","приключен").any(text::contains) -> "⚡"
+        listOf("лучш","рейтинг","top","best").any(text::contains) -> "🏆"
+        listOf("популяр","popular","trending").any(text::contains) -> "🔥"
+        else -> if (entry.type == "movie") "🎬" else "📺"
     }
+    return ShelfStyle(Color(0xFF293247), icon)
 }
 
 @Composable
@@ -53,9 +50,9 @@ private fun ShelfArt(entry: ProviderShelf, page: ProviderPage?, modifier: Modifi
             }
         }
         Box(Modifier.matchParentSize().background(Brush.horizontalGradient(
-            0.0f to style.tint.copy(alpha = 0.93f),
-            0.34f to style.tint.copy(alpha = 0.90f),
-            0.64f to style.tint.copy(alpha = 0.42f),
+            0.0f to style.tint.copy(alpha = 0.84f),
+            0.34f to style.tint.copy(alpha = 0.70f),
+            0.64f to style.tint.copy(alpha = 0.24f),
             0.93f to Color.Transparent)))
         Box(Modifier.matchParentSize().background(Brush.verticalGradient(
             0f to Color.Transparent, 0.55f to Color.Black.copy(alpha = 0.07f),
