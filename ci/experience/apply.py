@@ -325,7 +325,9 @@ for k,v in {
 'RADIUS':20 if mobile else 14,'HEIGHT':146 if mobile else 124,'PAD':18 if mobile else 14,
 'ICON':22 if mobile else 18,'TITLE':22 if mobile else 18,'LINE':25 if mobile else 21,'GAP':23 if mobile else 16,'ART_START':65 if mobile else 40
 }.items(): art=art.replace(k,str(v))
-p.write_text(s+'\n'+art)
+if not mobile:
+     art=art.replace('    val imageModel = remember(url) { ART_MODEL }','    val context = androidx.compose.ui.platform.LocalContext.current\n    val imageModel = remember(url) { ART_MODEL }')
+ p.write_text(s+'\n'+art)
 
 if mobile:
     p=details/'components/DetailTrailersSection.kt'
