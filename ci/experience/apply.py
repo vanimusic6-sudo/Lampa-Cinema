@@ -301,8 +301,7 @@ s=sub(s,'                item { Text(listOfNotNull(active.provider,active.genre)
                     Row(Modifier.fillMaxWidth().padding(vertical = 8.dp),
                         verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Text(shelfStyle(active).icon, fontSize = 24.sp, color = Color.White)
-                        Text(listOfNotNull(active.provider,active.genre).joinToString(" · "),
+                        Text(active.title,
                             modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleMedium,
                             maxLines = 2, color = Color.White, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                         if (hits.isNotEmpty()) Text(hits.size.toString() + if (next != null) "+" else "",
