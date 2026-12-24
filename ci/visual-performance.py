@@ -32,7 +32,7 @@ style, n = re.subn(r"Color\(0xFF[0-9A-Fa-f]{6}\)", "Color(0xFF242529)", style)
 if n < 10:
     raise RuntimeError(f"Expected the full shelf palette, normalized only {n} colors")
 source = source[:a] + style + source[b:]
-overlay_pattern = r"0(?:\.0)?f to style\.tint\.copy\(alpha = [0-9.]+f\),\s*0\.(?:34|40)f to style\.tint\.copy\(alpha = [0-9.]+f\),\s*0\.64f to style\.tint\.copy\(alpha = [0-9.]+f\),"
+overlay_pattern = r"0(?:\.0)?f to shelfBackground\.copy\(alpha = [0-9.]+f\),\s*0\.(?:34|40)f to shelfBackground\.copy\(alpha = [0-9.]+f\),\s*0\.64f to shelfBackground\.copy\(alpha = [0-9.]+f\),"
 overlay, count = re.subn(overlay_pattern,
     "0f to shelfBackground.copy(alpha = 0.78f),\n            0.34f to shelfBackground.copy(alpha = 0.58f),\n            0.64f to shelfBackground.copy(alpha = 0.18f),",
     source, count=1)
