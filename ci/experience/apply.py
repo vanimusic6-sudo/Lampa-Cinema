@@ -360,7 +360,7 @@ if mobile:
         raise RuntimeError("Unbalanced detail destination call")
     args=s[opening+1:closing]
     if "enterTransition" not in args:
-        motion=""",
+        motion = """
             enterTransition = {
                 androidx.compose.animation.fadeIn(
                     animationSpec = androidx.compose.animation.core.tween(
