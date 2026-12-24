@@ -276,10 +276,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.unit.sp''')
 s=sub(s,'    val active = shelves.firstOrNull { it.key == selected }','''    val active = shelves.firstOrNull { it.key == selected }
-    val canvas = remember(active?.key) {
-        Brush.verticalGradient(0f to Color(0xFF242529), 0.48f to Color(0xFF242529), 1f to Color(0xFF242529))
-    }''')
-s=sub(s,'\n    Column(Modifier.fillMaxSize().','\n    Column(Modifier.fillMaxSize().background(Color(0xFF242529)).background(canvas).')
+    val collectionBackground = MaterialTheme.colorScheme.background''')
+s=sub(s,'\n    Column(Modifier.fillMaxSize().','\n    Column(Modifier.fillMaxSize().background(collectionBackground).')
 s=sub(s,'            next = providerNext(offset, page.next, fresh.size, page.items.size, duplicatePages)','''            next = providerNext(offset, page.next, fresh.size, page.rawCount, duplicatePages)
             if (offset == 0 && page.items.isEmpty() && next == null) failed = true''')
 s=sub(s,'kotlinx.coroutines.delay(450)','kotlinx.coroutines.delay(145)')
