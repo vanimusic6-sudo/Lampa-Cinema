@@ -21,11 +21,19 @@ private fun ShelfArt(entry: ProviderShelf, page: ProviderPage?, modifier: Modifi
         animationSpec = androidx.compose.animation.core.tween(durationMillis = 180),
         label = "shelf-focus-border"
     )
+    val interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val cardScale by androidx.compose.animation.core.animateFloatAsState(
+        targetValue = if (pressed) 0.985f else if (focused) 1.012f else 1f,
+        animationSpec = androidx.compose.animation.core.tween(durationMillis = 170),
+        label = "shelf-card-scale"
+    )
     val heading = entry.title
     Box(modifier.heightIn(min = HEIGHT.dp).clip(shape).background(shelfBackground)
         .border(focusBorder, if (focused) Color.White else Color.White.copy(alpha = 0.14f), shape)
         .onFocusChanged { focused = it.isFocused }
-        .clickable(onClick = onClick)) {
+        .graphicsLayer { scaleX = cardScale; scaleY = cardScale }
+        .clickable(interactionSource = interactionSource, indication = null, onClick = onClick)) {
         if (url != null) {
             ProviderPreviewArt(url,Modifier.matchParentSize())
             key(url) {
