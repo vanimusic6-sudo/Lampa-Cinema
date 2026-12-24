@@ -65,8 +65,8 @@ internal object SidebarRevealGeometry {
         start + (end - start) * progress.coerceIn(0f, 1f)
 }
 ''',encoding="utf-8")
-# Let the new detail surface fade over the unchanged old screen. Only one
-# full-screen opacity animation runs, and no content is scaled or stretched.
+# Let the new detail surface fade and scale subtly over the unchanged old screen.
+# Keep the motion short and avoid scaling the poster bitmap independently.
 p=ui/"ui/navigation/NuvioNavHost.kt"
 edit(p,'''            if (isStreamToPlayer(from, to) && isAutoPlayNav) {
                 fadeIn(animationSpec = tween(260))''','''            if (isStreamToPlayer(from, to) && isAutoPlayNav) {
