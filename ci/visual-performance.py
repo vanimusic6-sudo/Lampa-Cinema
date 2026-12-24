@@ -1,12 +1,112 @@
 from pathlib import Path
 import sys
 
-root = Path(sys.argv[1])
+root = Path(sys.argv[1]).resolve()
 variant = sys.argv[2]
 if variant not in {"mobile", "tv"}:
     raise SystemExit("Expected variant: mobile or tv")
 
-# Keep Coil's single application-scoped ImageLoader and its default memory/disk
-# caches. Per-card ImageRequest instances and cache-policy overrides add work
-# without improving the existing cache hit path.
-print("Visual performance: shared Coil defaults retained; no per-card cache overrides")
+def replace_once(path: Path, old: str, new: str) -> None:
+    source = path.read_text(encoding="utf-8")
+    count = source.count(old)
+    if count != 1:
+        raise SystemExit(f"{path}: expected one anchor, found {count}: {old[:120]!r}")
+    path.write_text(source.replace(old, new, 1), encoding="utf-8")
+
+# Android Mobile: make image cache capacity explicit and tune the image-only
+# OkHttp dispatcher by the device's low-RAM classification. API/player clients
+# are deliberately untouched.
+if variant == "mobile":
+    app = root / "composeApp/src/androidMain/kotlin/com/nuvio/app/NuvioApplication.kt"
+    source = app.read_text(encoding="utf-8")
+    imports = [
+        ("import android.app.Application\n", "import android.app.ActivityManager\nimport android.app.Application\n"),
+        ("import coil3.ImageLoader\n", "import coil3.ImageLoader\nimport coil3.disk.DiskCache\nimport coil3.memory.MemoryCache\nimport coil3.bitmapFactoryMaxParallelism\n"),
+        ("import io.ktor.client.engine.okhttp.OkHttp\n", "import io.ktor.client.engine.okhttp.OkHttp\nimport okio.Path.Companion.toOkioPath\n"),
+    ]
+    for old, new in imports:
+        if old not in source:
+            raise SystemExit(f"{app}: missing import anchor {old!r}")
+        source = source.replace(old, new, 1)
+    old = """        MediaNetworkSettings.initialize(context)
+        return ImageLoader.Builder(context)"""
+    new = """        MediaNetworkSettings.initialize(context)
+        val activityManager = context.getSystemService(android.content.Context.ACTIVITY_SERVICE) as ActivityManager
+        val lowRam = activityManager.isLowRamDevice
+        return ImageLoader.Builder(context)
+            .memoryCache {
+                MemoryCache.Builder()
+                    .maxSizePercent(context, if (lowRam) 0.12 else 0.20)
+                    .build()
+            }
+            .diskCache {
+                DiskCache.Builder()
+                    .directory(context.cacheDir.resolve("image_cache").toOkioPath())
+                    .maxSizeBytes(200L * 1024L * 1024L)
+                    .build()
+            }
+            .bitmapFactoryMaxParallelism(if (lowRam) 2 else 4)"""
+    if source.count(old) != 1:
+        raise SystemExit(f"{app}: ImageLoader initialization anchor mismatch")
+    source = source.replace(old, new, 1)
+    old = """                                        dispatcher(okhttp3.Dispatcher().apply {
+                                            maxRequests = 16
+                                            maxRequestsPerHost = 6
+                                        })"""
+    new = """                                        dispatcher(okhttp3.Dispatcher().apply {
+                                            maxRequests = if (lowRam) 12 else 24
+                                            maxRequestsPerHost = if (lowRam) 4 else 8
+                                        })"""
+    if source.count(old) != 1:
+        raise SystemExit(f"{app}: image dispatcher anchor mismatch")
+    source = source.replace(old, new, 1)
+    app.write_text(source, encoding="utf-8")
+
+# Both platforms: keep the primary image request unchanged, but bound the
+# secondary fallback chain so one bad CDN URL cannot hold a poster slot open
+# for a long sequence of serial requests.
+fallback = (
+    root / "composeApp/src/commonMain/kotlin/com/nuvio/app/core/poster/CustomPosterFallbackInterceptor.kt"
+    if variant == "mobile"
+    else root / "app/src/main/java/com/nuvio/tv/core/image/CustomPosterFallbackInterceptor.kt"
+)
+old = """        val known = listOfNotNull(
+            extras[FALLBACK_URL_KEY], extras["pcore_poster_alternate_0"], extras["pcore_poster_alternate_1"],
+            extras["pcore_poster_alternate_2"], identity?.metahub(),
+        )
+        for (url in known) {
+            if (url.isBlank() || !tried.add(url)) continue
+            result = tryImage(url)
+            if (result !is ErrorResult) return result
+        }
+        if (identity == null) return result
+
+        val candidates = withTimeoutOrNull(6_500) { resolve(identity) }.orEmpty()
+        for (url in candidates.take(4)) {
+            if (!tried.add(url)) continue
+            result = tryImage(url)
+            if (result !is ErrorResult) return result
+        }"""
+new = """        val known = listOfNotNull(
+            extras[FALLBACK_URL_KEY], identity?.metahub(),
+            extras["pcore_poster_alternate_0"], extras["pcore_poster_alternate_1"],
+            extras["pcore_poster_alternate_2"],
+        ).distinct()
+        for (url in known.take(2)) {
+            if (url.isBlank() || !tried.add(url)) continue
+            result = withTimeoutOrNull(1_500) { tryImage(url) } ?: result
+            if (result !is ErrorResult) return result
+        }
+        if (identity == null) return result
+
+        // Resolve only after direct artwork sources fail, with a strict budget.
+        val candidates = withTimeoutOrNull(1_800) { resolve(identity) }.orEmpty()
+        for (url in candidates.take(1)) {
+            if (!tried.add(url)) continue
+            result = withTimeoutOrNull(1_500) { tryImage(url) } ?: result
+            if (result !is ErrorResult) return result
+        }"""
+replace_once(fallback, old, new)
+
+print(f"{variant}: bounded serial poster fallback; " +
+      ("adaptive image cache and low-RAM request limits applied" if variant == "mobile" else "existing TV cache policy preserved"))
