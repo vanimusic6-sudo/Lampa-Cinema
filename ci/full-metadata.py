@@ -162,7 +162,7 @@ edit(p,'        val items = if (id == "cub-search" && query.isNotBlank()) unifie
 s=p.read_text(encoding="utf-8")
 a=s.index("        val decorated = withTimeoutOrNull(2_000) { cub.withRegionalArtwork(items) }")
 s=s[:a]+'''        val strongTitleMatch = id == "cub-search" && items.any {
-            SearchQueryPlanner.score(query, it.name) >= 24
+            SearchQueryPlanner.words(it.name) == SearchQueryPlanner.keywords(query)
         }
         if (strongTitleMatch) actor.cancel()
         val credits = if (strongTitleMatch) emptyList() else try {
