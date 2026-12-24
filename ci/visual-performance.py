@@ -88,8 +88,8 @@ old = """        val known = listOfNotNull(
             if (result !is ErrorResult) return result
         }"""
 new = """        val known = listOfNotNull(
-            extras[FALLBACK_URL_KEY], identity?.metahub(),
-            extras["pcore_poster_alternate_0"], extras["pcore_poster_alternate_1"],
+            extras[FALLBACK_URL_KEY], extras["pcore_poster_alternate_0"],
+            extras["pcore_poster_alternate_1"], identity?.metahub(),
             extras["pcore_poster_alternate_2"],
         ).distinct()
         for (url in known.take(2)) {
