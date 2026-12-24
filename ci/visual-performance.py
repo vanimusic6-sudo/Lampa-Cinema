@@ -108,5 +108,20 @@ new = """        val known = listOfNotNull(
         }"""
 replace_once(fallback, old, new)
 
+
+if variant == "tv":
+    home_vm = root / "app/src/main/java/com/nuvio/tv/ui/screens/home/HomeViewModel.kt"
+    replace_once(
+        home_vm,
+        "private const val MAX_CATALOG_LOAD_CONCURRENCY = 2",
+        "private const val MAX_CATALOG_LOAD_CONCURRENCY = 3",
+    )
+    modern_rows = root / "app/src/main/java/com/nuvio/tv/ui/screens/home/ModernHomeRows.kt"
+    replace_once(
+        modern_rows,
+        "private const val POSTER_PREFETCH_DISTANCE = 1",
+        "private const val POSTER_PREFETCH_DISTANCE = 2",
+    )
+
 print(f"{variant}: bounded serial poster fallback; " +
       ("adaptive image cache and low-RAM request limits applied" if variant == "mobile" else "existing TV cache policy preserved"))
