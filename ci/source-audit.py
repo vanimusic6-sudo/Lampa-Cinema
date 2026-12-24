@@ -85,4 +85,41 @@ for path in sorted(root.rglob("*")):
         for number, line in hits[:35]:
             print(f"  {number}: {line[:200]}")
 
+
+selected_names = {
+    "NuvioApplication.kt",
+    "App.kt",
+    "CustomPosterFallbackInterceptor.kt",
+    "HomeRepository.kt",
+    "HomeScreen.kt",
+    "HomeContinueWatchingSection.kt",
+    "ContentCard.kt",
+    "CollectionCardRemoteImage.android.kt",
+    "SearchRepository.kt",
+    "TmdbMetadataService.kt",
+    "ApiHttpClient.android.kt",
+    "PlatformImageLoader.android.kt",
+    "ArtworkBackdrop.kt",
+    "HomeCatalogSettingsRepository.kt",
+    "TmdbMetadataService.kt",
+    "MetaDetailsViewModel.kt",
+    "MetaDetailsScreen.kt",
+}
+selected = sorted(
+    (p for p in files if p.name in selected_names),
+    key=lambda p: (p.name, p.as_posix())
+)
+dump = [f"=== CORE SOURCE DUMP: {variant} ==="]
+for path in selected:
+    rel = path.relative_to(root).as_posix()
+    try:
+        source = path.read_text(encoding="utf-8")
+    except (UnicodeDecodeError, OSError):
+        continue
+    dump.append(f"\n===== {rel} ({len(source)} chars) =====\n")
+    dump.append(source)
+core_path = Path.cwd() / f"source-core-{variant}.txt"
+core_path.write_text("\n".join(dump), encoding="utf-8")
+print(f"Core source files exported: {len(selected)} -> {core_path.name}")
+
 print("\n=== END SOURCE AUDIT ===")
