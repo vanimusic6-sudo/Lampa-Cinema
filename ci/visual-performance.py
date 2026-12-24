@@ -34,8 +34,8 @@ if n < 10:
 source = source[:a] + style + source[b:]
 source = replace(source,
     "val style = remember(entry.key) { shelfStyle(entry) }",
-    "val style = remember(entry.key) { shelfStyle(entry) }\\n    val shelfBackground = androidx.compose.material3.MaterialTheme.colorScheme.background")
-source = replace(source, ".background(style.tint)\\n        .border(", ".background(shelfBackground)\\n        .border(")
+    "val style = remember(entry.key) { shelfStyle(entry) }\n    val shelfBackground = androidx.compose.material3.MaterialTheme.colorScheme.background")
+source = replace(source, ".background(style.tint)\n        .border(", ".background(shelfBackground)\n        .border(")
 source = source.replace("style.tint.copy(alpha = ", "shelfBackground.copy(alpha = ")
 source = replace(source, ".filter { it.isNotBlank() }.distinct().take(5)",
     ".filter { it.isNotBlank() }.distinct().take(12)")
