@@ -39,6 +39,9 @@ jobs:
           unzip -q "$RUNNER_TEMP/pcore.zip" -d "$RUNNER_TEMP/pcore-src"
           mv "$RUNNER_TEMP/pcore-src/Pcore-1.0.15-Source" "$GITHUB_WORKSPACE/source"
           chmod +x source/gradlew
+      - name: Audit image, HTTP and Compose source pipeline
+        if: steps.parts.outputs.ready == 'true'
+        run: python3 "$GITHUB_WORKSPACE/ci/source-audit.py" source mobile
       - name: Apply actor filmography and metadata fixes
         if: steps.parts.outputs.ready == 'true'
         run: python3 "$GITHUB_WORKSPACE/ci/actor-metadata.py" source mobile
