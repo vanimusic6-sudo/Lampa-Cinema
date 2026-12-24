@@ -154,19 +154,30 @@ edit(p,'        val items = if (id == "cub-search" && query.isNotBlank()) unifie
             if (id != "cub-search" || query.isBlank()) return@async emptyList<FilmCredit>()
             val terms = SearchQueryPlanner.keywords(query)
             if (terms.size !in 2..5 || terms.any { term -> term.any(Char::isDigit) }) return@async emptyList<FilmCredit>()
-            withTimeoutOrNull(25_000) {
+            withTimeoutOrNull(4_000) {
                 optional { WikidataFilmography.findActingCredits(terms.joinToString(" ")) }
             }.orEmpty().filter { it.type == type }
         }
         val items = if (id == "cub-search" && query.isNotBlank()) unifiedTitleSearch(sourceType, query) else optional {''')
 s=p.read_text(encoding="utf-8")
 a=s.index("        val decorated = withTimeoutOrNull(2_000) { cub.withRegionalArtwork(items) }")
-s=s[:a]+'''        val exact = id == "cub-search" && items.any { SearchQueryPlanner.words(it.name) == SearchQueryPlanner.keywords(query) }
-        if (exact && !actor.isCompleted) actor.cancel()
-        val credits = if (exact) emptyList() else try { actor.await() } catch (cancelled: CancellationException) {
+s=s[:a]+'''        val strongTitleMatch = id == "cub-search" && items.any {
+            SearchQueryPlanner.score(query, it.name) >= 24
+        }
+        if (strongTitleMatch) actor.cancel()
+        val credits = if (strongTitleMatch) emptyList() else try {
+            withTimeoutOrNull(4_000) { actor.await() } ?: run {
+                actor.cancel()
+                emptyList()
+            }
+        } catch (cancelled: CancellationException) {
             if (!kotlinx.coroutines.currentCoroutineContext().isActive) throw cancelled
+            actor.cancel()
             emptyList()
-        } catch (_: Exception) { emptyList() }
+        } catch (_: Exception) {
+            actor.cancel()
+            emptyList()
+        }
         items to credits
         }
         val actorRows = actorWorks.distinctBy { it.imdbId }.take(100).map { credit ->
