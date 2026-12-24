@@ -11,8 +11,17 @@ ui = root / ("composeApp/src/commonMain/kotlin/com/nuvio/app" if mobile else "ap
 card = ui / "ui/components/ContentCard.kt"
 if card.exists():
     source = card.read_text(encoding="utf-8")
-    if ".crossfade(160)" in source:
-        source = source.replace(".crossfade(160)", ".crossfade(180)")
+    if ".data(imageUrl)" in source and "diskCachePolicy" not in source:
+        source = source.replace(
+            ".data(imageUrl)\n                .crossfade(true)",
+            ".data(imageUrl)\n                .crossfade(180)\n                .memoryCachePolicy(coil3.request.CachePolicy.ENABLED)\n                .diskCachePolicy(coil3.request.CachePolicy.ENABLED)"
+        )
+        source = source.replace(
+            ".data(imageUrl)\n                .crossfade(160)",
+            ".data(imageUrl)\n                .crossfade(180)\n                .memoryCachePolicy(coil3.request.CachePolicy.ENABLED)\n                .diskCachePolicy(coil3.request.CachePolicy.ENABLED)"
+        )
+        if "diskCachePolicy" not in source:
+            raise RuntimeError("ContentCard image request anchor not found")
         card.write_text(source, encoding="utf-8")
 
 print("Unified shelf surface, 12 artwork candidates, animated focus border and refined poster reveal applied:", "mobile" if mobile else "tv")
