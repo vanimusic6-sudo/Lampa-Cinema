@@ -60,6 +60,11 @@ if variant == "mobile":
     if source.count(old) != 1:
         raise SystemExit(f"{app}: image dispatcher anchor mismatch")
     source = source.replace(old, new, 1)
+    old = "                                        callTimeout(10, java.util.concurrent.TimeUnit.SECONDS)"
+    new = "                                        callTimeout(8, java.util.concurrent.TimeUnit.SECONDS)"
+    if source.count(old) != 1:
+        raise SystemExit(f"{app}: image call timeout anchor mismatch")
+    source = source.replace(old, new, 1)
     app.write_text(source, encoding="utf-8")
 
 # Both platforms: keep the primary image request unchanged, but bound the
@@ -88,8 +93,8 @@ old = """        val known = listOfNotNull(
             if (result !is ErrorResult) return result
         }"""
 new = """        val known = listOfNotNull(
-            extras[FALLBACK_URL_KEY], identity?.metahub(),
-            extras["pcore_poster_alternate_0"], extras["pcore_poster_alternate_1"],
+            extras[FALLBACK_URL_KEY], extras["pcore_poster_alternate_0"],
+            extras["pcore_poster_alternate_1"], identity?.metahub(),
             extras["pcore_poster_alternate_2"],
         ).distinct()
         for (url in known.take(2)) {
