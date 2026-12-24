@@ -75,7 +75,9 @@ s=p.read_text(encoding="utf-8")
 a=s.index("        enterTransition = {",s.index("    NavHost("))
 b=s.index("\n    ) {",a)
 part=s[a:b]
-part=part.replace("            } else {\n                fadeIn(animationSpec = tween(260))\n            }","            } else if (to == Screen.Detail.route) {\n                fadeIn(animationSpec = tween(240, easing = androidx.compose.animation.core.FastOutSlowInEasing))\n            } else {\n                fadeIn(animationSpec = tween(260))\n            }",1)
+part=part.replace("            } else {\n                fadeIn(animationSpec = tween(260))\n            }","            } else if (to == Screen.Detail.route) {\n                fadeIn(animationSpec = tween(240, easing = androidx.compose.animation.core.FastOutSlowInEasing)) +
+                    androidx.compose.animation.scaleIn(initialScale = 0.985f,
+                        animationSpec = tween(240, easing = androidx.compose.animation.core.FastOutSlowInEasing))\n            } else {\n                fadeIn(animationSpec = tween(260))\n            }",1)
 part=part.replace("            } else {\n                fadeOut(animationSpec = tween(220))\n            }","            } else if (to == Screen.Detail.route) {\n                ExitTransition.None\n            } else {\n                fadeOut(animationSpec = tween(220))\n            }",1)
 # Returning from detail: the underlying screen is already there.
 i=part.index("        popEnterTransition = {")
