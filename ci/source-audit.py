@@ -1,0 +1,88 @@
+from pathlib import Path
+import re
+import sys
+
+root = Path(sys.argv[1]).resolve()
+variant = sys.argv[2]
+if variant not in {"mobile", "tv"}:
+    raise SystemExit("Expected variant: mobile or tv")
+
+excluded = {".gradle", "build", ".git", "generated", "node_modules"}
+files = [
+    p for p in root.rglob("*")
+    if p.is_file()
+    and p.suffix in {".kt", ".kts"}
+    and not any(part in excluded for part in p.parts)
+]
+
+patterns = {
+    "Coil loader/config": re.compile(r"ImageLoader|SingletonImageLoader|setSingletonImageLoaderFactory|newImageLoader|memoryCache|diskCache|networkCache|BitmapFactory", re.I),
+    "Image requests/rendering": re.compile(r"AsyncImage|SubcomposeAsyncImage|rememberAsyncImagePainter|ImageRequest|crossfade|placeholder\(|\.size\(|\.precision\(|\.scale\(", re.I),
+    "HTTP/cache/dispatcher": re.compile(r"OkHttpClient|HttpClient|Cache-Control|Cache\(|maxRequests|Dispatcher\(|connectionPool|callTimeout|connectTimeout|readTimeout|retryOnConnectionFailure", re.I),
+    "Image URLs/transforms": re.compile(r"posterPath|backdropPath|thumbnail|imageUrl|image_url|BlurTransformation|Transformation", re.I),
+    "Lazy UI/prefetch": re.compile(r"LazyRow|LazyColumn|LazyVerticalGrid|LazyHorizontalGrid|contentType\s*=|key\s*=|prefetchStrategy|LazyLayoutCacheWindow|beyondBoundsItemCount", re.I),
+}
+print(f"=== SOURCE AUDIT: {variant} ===")
+print(f"Root: {root}")
+print(f"Kotlin/KTS source files: {len(files)}")
+
+all_lines = {}
+scores = {}
+for path in files:
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except (UnicodeDecodeError, OSError):
+        continue
+    rel = path.relative_to(root).as_posix()
+    all_lines[rel] = lines
+    score = 0
+    for title, rx in patterns.items():
+        count = sum(1 for line in lines if rx.search(line))
+        if count:
+            score += min(count, 25)
+    if score:
+        scores[rel] = score
+
+print("\n=== HIGHEST-DENSITY SOURCE FILES ===")
+for rel, score in sorted(scores.items(), key=lambda x: (-x[1], x[0]))[:35]:
+    print(f"{score:4d}  {rel}")
+
+for title, rx in patterns.items():
+    print(f"\n=== {title} ===")
+    emitted = 0
+    for rel in sorted(all_lines):
+        lines = all_lines[rel]
+        hits = [i for i, line in enumerate(lines) if rx.search(line)]
+        if not hits:
+            continue
+        # Prefer source/configuration files over tests and generated fixtures.
+        for i in hits:
+            if emitted >= 55:
+                break
+            lo, hi = max(0, i - 1), min(len(lines), i + 2)
+            snippet = " | ".join(f"{n+1}:{lines[n].strip()[:180]}" for n in range(lo, hi))
+            print(f"{rel}: {snippet}")
+            emitted += 1
+        if emitted >= 55:
+            break
+    if emitted == 0:
+        print("(no matches)")
+
+print("\n=== IMAGE/NETWORK DEPENDENCIES ===")
+for path in sorted(root.rglob("*")):
+    if not path.is_file() or path.name not in {"libs.versions.toml", "build.gradle.kts"}:
+        continue
+    if any(part in excluded for part in path.parts):
+        continue
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except (UnicodeDecodeError, OSError):
+        continue
+    hits = [(i + 1, line.strip()) for i, line in enumerate(lines)
+            if re.search(r"coil|okhttp|ktor|coroutines|compose.foundation|compose.ui", line, re.I)]
+    if hits:
+        print(path.relative_to(root).as_posix())
+        for number, line in hits[:35]:
+            print(f"  {number}: {line[:200]}")
+
+print("\n=== END SOURCE AUDIT ===")
