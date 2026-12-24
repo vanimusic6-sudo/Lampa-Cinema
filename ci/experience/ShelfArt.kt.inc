@@ -9,8 +9,10 @@ private fun ShelfArt(entry: ProviderShelf, page: ProviderPage?, modifier: Modifi
     }
     var cover by remember(urls) { mutableIntStateOf(0) }
     val url = urls.getOrNull(cover)
-    ART_CONTEXT
-    val imageModel = remember(url) { ART_MODEL }
+    val context = coil3.compose.LocalPlatformContext.current
+    val imageModel = remember(url, context) { coil3.request.ImageRequest.Builder(context).data(url).crossfade(180)
+        .memoryCachePolicy(coil3.request.CachePolicy.ENABLED)
+        .diskCachePolicy(coil3.request.CachePolicy.ENABLED).build() }
     val shape = androidx.compose.foundation.shape.RoundedCornerShape(RADIUS.dp)
     val shelfBackground = androidx.compose.material3.MaterialTheme.colorScheme.background
     var focused by remember { mutableStateOf(false) }
