@@ -358,11 +358,9 @@ import androidx.compose.ui.graphics.graphicsLayer''')
                             drawRect(mask, blendMode = androidx.compose.ui.graphics.BlendMode.DstIn)
                         }
                     },''')
-    edit(p,'0.34f to style.tint.copy(alpha = 0.58f)','0.34f to style.tint.copy(alpha = 0.58f)')
 else:
     p=folder/'SmartCollectionsScreen.kt'
     edit(p,'padding(start = 40.dp)','fillMaxSize().padding(start = 92.dp)')
-    edit(p,'0.34f to style.tint.copy(alpha = 0.58f)','0.34f to style.tint.copy(alpha = 0.58f)')
 tests=root/("composeApp/src/androidHostTest/kotlin/com/nuvio/app/features/collection" if mobile else "app/src/test/java/com/nuvio/tv/ui/screens/collection")
 p=tests/'DiscoveryPolicyTest.kt'
 s=p.read_text()
