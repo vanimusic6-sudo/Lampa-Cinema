@@ -271,6 +271,7 @@ p.write_text(s)
 p=folder/'SmartCollectionsScreen.kt'
 s=p.read_text()
 s=sub(s,'import androidx.compose.foundation.layout.*','''import androidx.compose.foundation.layout.*
+import coil3.request.crossfade
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.collectIsPressedAsState
