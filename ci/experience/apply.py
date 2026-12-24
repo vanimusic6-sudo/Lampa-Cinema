@@ -271,17 +271,14 @@ p.write_text(s)
 p=folder/'SmartCollectionsScreen.kt'
 s=p.read_text()
 s=sub(s,'import androidx.compose.foundation.layout.*','''import androidx.compose.foundation.layout.*
-import coil3.request.crossfade
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.collectIsPressedAsState
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.unit.sp''')
 s=sub(s,'    val active = shelves.firstOrNull { it.key == selected }','''    val active = shelves.firstOrNull { it.key == selected }
     val collectionBackground = MaterialTheme.colorScheme.background''')
 s=sub(s,'\n    Column(Modifier.fillMaxSize().','\n    Column(Modifier.fillMaxSize().background(collectionBackground).')
-s=sub(s,'            next = providerNext(offset, page.next, fresh.size, page.items.size, duplicatePages)','''            next = providerNext(offset, page.next, fresh.size, page.rawCount, duplicatePages)
+s=sub(s,'            next = providerNext(offset, page.next, fresh.size, page.items.size, duplicatePages)','''            next = providerNext(offset, page.next, fresh.size, page.items.size, duplicatePages)
             if (offset == 0 && page.items.isEmpty() && next == null) failed = true''')
 s=sub(s,'kotlinx.coroutines.delay(450)','kotlinx.coroutines.delay(145)')
 s=sub(s,'withTimeoutOrNull(5000L) { entry.load(0) }','withTimeoutOrNull(8100L) { entry.load(0) }')
