@@ -34,7 +34,7 @@ if n < 10:
 source = source[:a] + style + source[b:]
 overlay_pattern = r"0(?:\.0)?f to style\.tint\.copy\(alpha = [0-9.]+f\),\s*0\.(?:34|40)f to style\.tint\.copy\(alpha = [0-9.]+f\),\s*0\.64f to style\.tint\.copy\(alpha = [0-9.]+f\),"
 overlay, count = re.subn(overlay_pattern,
-    "0f to style.tint.copy(alpha = 0.78f),\n            0.34f to style.tint.copy(alpha = 0.58f),\n            0.64f to style.tint.copy(alpha = 0.18f),",
+    "0f to shelfBackground.copy(alpha = 0.78f),\n            0.34f to shelfBackground.copy(alpha = 0.58f),\n            0.64f to shelfBackground.copy(alpha = 0.18f),",
     source, count=1)
 if count != 1:
     raise RuntimeError("Collection overlay gradient variant not found")
