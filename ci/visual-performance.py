@@ -71,8 +71,8 @@ fallback = (
     else root / "app/src/main/java/com/nuvio/tv/core/image/CustomPosterFallbackInterceptor.kt"
 )
 old = """        val known = listOfNotNull(
-            extras[FALLBACK_URL_KEY], extras["pcore_poster_alternate_0"], extras["pcore_poster_alternate_1"],
-            extras["pcore_poster_alternate_2"], identity?.metahub(),
+            extras[FALLBACK_URL_KEY], extras["pcore_poster_alternate_0"], identity?.metahub(),
+            extras["pcore_poster_alternate_1"], extras["pcore_poster_alternate_2"],
         )
         for (url in known) {
             if (url.isBlank() || !tried.add(url)) continue
@@ -114,13 +114,18 @@ if variant == "tv":
     replace_once(
         home_vm,
         "private const val MAX_CATALOG_LOAD_CONCURRENCY = 2",
-        "private const val MAX_CATALOG_LOAD_CONCURRENCY = 3",
+        "private val MAX_CATALOG_LOAD_CONCURRENCY = if (com.nuvio.tv.ui.screens.settings.MemoryBudget.isLowRamTier) 2 else 3",
+    )
+    replace_once(
+        home_vm,
+        "    internal val catalogLoadSemaphore = Semaphore(MAX_CATALOG_LOAD_CONCURRENCY)",
+        "    internal val catalogLoadSemaphore = Semaphore(MAX_CATALOG_LOAD_CONCURRENCY)\\n    internal val catalogPageLoadGenerations = ConcurrentHashMap<String, Long>()",
     )
     modern_rows = root / "app/src/main/java/com/nuvio/tv/ui/screens/home/ModernHomeRows.kt"
     replace_once(
         modern_rows,
         "private const val POSTER_PREFETCH_DISTANCE = 1",
-        "private const val POSTER_PREFETCH_DISTANCE = 2",
+        "private val POSTER_PREFETCH_DISTANCE = if (com.nuvio.tv.ui.screens.settings.MemoryBudget.isLowRamTier) 1 else 2",
     )
 
 
@@ -140,7 +145,7 @@ if variant == "tv":
             }
         }""",
         """        delay(500)
-        val sampleLimiter = kotlinx.coroutines.sync.Semaphore(4)
+        val sampleLimiter = kotlinx.coroutines.sync.Semaphore(if (com.nuvio.tv.ui.screens.settings.MemoryBudget.isLowRamTier) 2 else 4)
         kotlinx.coroutines.coroutineScope {
             ids.map { (type, id) ->
                 async {
@@ -222,6 +227,7 @@ if variant == "tv":
     if (currentRow.isLoading || !currentRow.hasMore || key in _loadingCatalogs.value) return
 
     val generation = catalogLoadGeneration
+    catalogPageLoadGenerations[key] = generation
     updateCatalogRow(key) { it.copy(isLoading = true) }
     _loadingCatalogs.update { it + key }
 
@@ -258,17 +264,54 @@ if variant == "tv":
                 }
             }
         } finally {
-            _loadingCatalogs.update { it - key }
-            if (generation == catalogLoadGeneration) {
-                updateCatalogRow(key) { row ->
-                    if (row.isLoading) row.copy(isLoading = false) else row
+            if (catalogPageLoadGenerations.remove(key, generation)) {
+                _loadingCatalogs.update { it - key }
+                if (generation == catalogLoadGeneration) {
+                    updateCatalogRow(key) { row ->
+                        if (row.isLoading) row.copy(isLoading = false) else row
+                    }
+                    scheduleUpdateCatalogRows()
                 }
-                scheduleUpdateCatalogRows()
             }
         }
     }
 }"""
     replace_once(pipeline, old_pagination, new_pagination)
+
+    # Exceptional or empty initial catalog flows must not strand the global
+    # pending count or leave skeleton rows on screen indefinitely.
+    replace_once(
+        pipeline,
+        """        var hasCountedCompletion = False
+        catalogLoadSemaphore.withPermit {""".replace("False", "false"),
+        """        var hasCountedCompletion = false
+        try {
+        catalogLoadSemaphore.withPermit {"""
+    )
+    replace_once(
+        pipeline,
+        """        }
+    }
+    registerCatalogLoadJob(loadJob)""",
+        """        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            Log.w(HomeViewModel.TAG, "Home catalog request failed addonId=" + addon.id +
+                " catalogId=" + catalog.id + ": " + error.message)
+        } finally {
+            if (!hasCountedCompletion && generation == catalogLoadGeneration) {
+                pendingCatalogLoads = (pendingCatalogLoads - 1).coerceAtLeast(0)
+                val failedKey = catalogKey(addonId = addon.id, type = catalog.apiType, catalogId = catalog.id)
+                synchronized(catalogStateLock) {
+                    placeholderDescriptors.removeAll { it.catalogKey == failedKey }
+                }
+                if (pendingCatalogLoads == 0) catalogsLoadInProgress = false
+                scheduleUpdateCatalogRows()
+            }
+        }
+    }
+    registerCatalogLoadJob(loadJob)"""
+    )
 
     details = root / "app/src/main/java/com/nuvio/tv/ui/screens/detail/MetaDetailsViewModel.kt"
     helper_anchor = "    private fun loadMoreLikeThisAsync(meta: Meta) {"

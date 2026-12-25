@@ -23,7 +23,8 @@ replace(p,'            merged[key] = merged[key]?.let { JsonObject(it + row) } ?
             } ?: row''')
 replace(p,'    private fun mergeEpisodeRows(primary: List<JsonObject>, reserve: List<JsonObject>): List<JsonObject> {','''    private suspend fun localizedEpisodes(showId: Int, parent: String, rows: List<JsonObject>): List<JsonObject> = supervisorScope {
         if (showId <= 0 || tmdbKey.isBlank()) return@supervisorScope emptyList()
-        val needed = rows.filter { !it.str("name").hasRussianLetters() ||
+        val needed = rows.filter { it.str("thumbnail").isBlank() ||
+            !it.str("name").hasRussianLetters() ||
             it.str("name").startsWith("Серия ") || !it.str("overview").hasRussianLetters() }
             .mapNotNull { it.str("season").toIntOrNull()?.takeIf { n -> n in 1..100 } }.distinct().take(6)
         val limiter = Semaphore(3)
