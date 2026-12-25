@@ -101,6 +101,7 @@ edit(p,"        if (!isSidebarExpanded && showSidebar) runCatching { contentFocu
 # Keep the detail screen's play-button requester local. The global requester belongs
 # to the home content focus-restorer; sharing it steals focus and can move the row.
 # Deliberately do not replace heroPlayButtonFocusRequester here.
+p=ui/"ui/screens/detail/MetaDetailsScreen.kt"
 # Keep the user-controlled background and manual trailer modes separate from
 # the sidebar. Stop an active preview when the global navigation takes focus.
 edit(p,"    val currentIsTrailerPlaying by rememberUpdatedState(uiState.isTrailerPlaying)","""    val sidebarOpen = com.nuvio.tv.LocalSidebarExpanded.current
