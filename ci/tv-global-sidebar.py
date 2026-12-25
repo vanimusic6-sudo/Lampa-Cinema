@@ -13,9 +13,9 @@ def edit(p,old,new,n=1):
 (ui/"ui/navigation/SidebarRoutePolicy.kt").write_text('''package com.nuvio.tv.ui.navigation
 
 internal object SidebarRoutePolicy {
-    private val immersive = setOf("player", "profile_selection", "auth_sign_in",
-        "auth_qr_sign_in", "sync_code_generate", "sync_code_claim",
-        "experience_mode_selection", "layout_selection")
+    private val immersive = setOf("player", "detail", "cast_detail", "person_detail",
+        "profile_selection", "auth_sign_in", "auth_qr_sign_in", "sync_code_generate",
+        "sync_code_claim", "experience_mode_selection", "layout_selection")
     fun visible(route: String?): Boolean =
         !route.isNullOrBlank() && route.substringBefore('/').substringBefore('?') !in immersive
 }
@@ -94,12 +94,13 @@ edit(p,'''    Box(Modifier.fillMaxSize()) {
         val contentStartPadding = if (showSidebar && !sidebarCollapsed)''')
 # Keep the film layout full-width when the classic drawer is configured to
 # auto-hide. The modern floating pill continues to reserve no layout space.
-edit(p,"        runCatching { contentFocusRequester.requestFocus() }\n        pendingContentFocusTransfer = false","        if (!runCatching { contentFocusRequester.requestFocus() }.getOrDefault(false)) {\n            runCatching { focusManager.moveFocus(if (isRtl) FocusDirection.Left else FocusDirection.Right) }\n        }\n        pendingContentFocusTransfer = false")
-edit(p,"        if (!isSidebarExpanded && showSidebar) runCatching { contentFocusRequester.requestFocus() }\n        pendingContentFocusTransfer = false","        if (!isSidebarExpanded && showSidebar && !runCatching { contentFocusRequester.requestFocus() }.getOrDefault(false)) {\n            runCatching { focusManager.moveFocus(if (isRtl) FocusDirection.Left else FocusDirection.Right) }\n        }\n        pendingContentFocusTransfer = false")
+edit(p,"        runCatching { contentFocusRequester.requestFocus() }\n        pendingContentFocusTransfer = false","        runCatching { contentFocusRequester.requestFocus() }\n        pendingContentFocusTransfer = false")
+edit(p,"        if (!isSidebarExpanded && showSidebar) runCatching { contentFocusRequester.requestFocus() }\n        pendingContentFocusTransfer = false","        if (!isSidebarExpanded && showSidebar) runCatching { contentFocusRequester.requestFocus() }\n        pendingContentFocusTransfer = false")
 # Re-use the existing hero focus node as a return target, without replacing
 # the detail screen's own focus requester or forcing focus on initial load.
-p=ui/"ui/screens/detail/MetaDetailsScreen.kt"
-edit(p,"    val heroPlayButtonFocusRequester = remember { FocusRequester() }","    val sidebarContentRequester = com.nuvio.tv.LocalContentFocusRequester.current\n    val localHeroFocusRequester = remember { FocusRequester() }\n    val heroPlayButtonFocusRequester = if (sidebarContentRequester == FocusRequester.Default) localHeroFocusRequester else sidebarContentRequester")
+# Keep the detail screen's play-button requester local. The global requester belongs
+# to the home content focus-restorer; sharing it steals focus and can move the row.
+# Deliberately do not replace heroPlayButtonFocusRequester here.
 # Keep the user-controlled background and manual trailer modes separate from
 # the sidebar. Stop an active preview when the global navigation takes focus.
 edit(p,"    val currentIsTrailerPlaying by rememberUpdatedState(uiState.isTrailerPlaying)","""    val sidebarOpen = com.nuvio.tv.LocalSidebarExpanded.current
@@ -168,9 +169,14 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class SidebarRoutePolicyTest {
-    @Test fun allBrowsingRoutesKeepNavigation() {
-        for (route in listOf("home", "detail/{itemId}/{itemType}?poster={poster}",
-            "cast_detail/{personId}/{personName}", "stream/{videoId}", "catalog_see_all/{id}",
+    @Test fun detailCardsHideTheGlobalSidebar() {
+        for (route in listOf("detail/{itemId}/{itemType}?poster={poster}",
+            "cast_detail/{personId}/{personName}", "person_detail/{id}")) {
+            assertFalse(route, SidebarRoutePolicy.visible(route))
+        }
+    }
+    @Test fun browsingRoutesKeepNavigation() {
+        for (route in listOf("home", "stream/{videoId}", "catalog_see_all/{id}",
             "library", "settings", "tmdb_settings", "folder_detail/{id}")) {
             assertTrue(route, SidebarRoutePolicy.visible(route))
         }
