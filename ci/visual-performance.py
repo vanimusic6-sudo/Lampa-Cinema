@@ -376,5 +376,120 @@ if variant == "tv":
         """                if (state.meta?.let { it.id == meta.id && it.apiType == meta.apiType } == true) {"""
     )
 
+
+if variant == "tv":
+    # Do not make ExoPlayer wait for the full AFR network-probe deadline.
+    # Keep AFR alive in the background so frame-rate matching is still applied
+    # when detection completes, but cap its contribution to startup latency.
+    afr_preflight = root / "app/src/main/java/com/nuvio/tv/ui/screens/player/PlayerRuntimeControllerAfrPreflight.kt"
+    replace_once(
+        afr_preflight,
+        "internal const val AFR_PREFLIGHT_TOTAL_TIMEOUT_MS = 18_000L",
+        """internal const val AFR_PREFLIGHT_TOTAL_TIMEOUT_MS = 18_000L
+internal const val AFR_PREFLIGHT_EXOPLAYER_STARTUP_WAIT_MS = 1_200L"""
+    )
+
+
+    afr_policy_test = root / "app/src/test/java/com/nuvio/tv/ui/screens/player/AfrPreflightPolicyTest.kt"
+    replace_once(
+        afr_policy_test,
+        "        assertEquals(18_000L, AFR_PREFLIGHT_TOTAL_TIMEOUT_MS)",
+        """        assertEquals(18_000L, AFR_PREFLIGHT_TOTAL_TIMEOUT_MS)
+        assertEquals(1_200L, AFR_PREFLIGHT_EXOPLAYER_STARTUP_WAIT_MS)
+        assertTrue(AFR_PREFLIGHT_EXOPLAYER_STARTUP_WAIT_MS < AFR_PREFLIGHT_TOTAL_TIMEOUT_MS)"""
+    )
+
+    initialization = root / "app/src/main/java/com/nuvio/tv/ui/screens/player/PlayerRuntimeControllerInitialization.kt"
+    replace_once(
+        initialization,
+        """            val afrJob = async {
+                runAfrPreflightIfEnabled(
+                    url = url,
+                    headers = headers,
+                    frameRateMatchingMode = playerSettings.frameRateMatchingMode,
+                    resolutionMatchingEnabled = playerSettings.resolutionMatchingEnabled,
+                    mimeType = currentStreamMimeType,
+                    preflightToken = afrPreflightToken
+                )
+            }""",
+        """            val afrJob = async {
+                try {
+                    runAfrPreflightIfEnabled(
+                        url = url,
+                        headers = headers,
+                        frameRateMatchingMode = playerSettings.frameRateMatchingMode,
+                        resolutionMatchingEnabled = playerSettings.resolutionMatchingEnabled,
+                        mimeType = currentStreamMimeType,
+                        preflightToken = afrPreflightToken
+                    )
+                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    Log.w(PlayerRuntimeController.TAG, "AFR background preflight failed: " + error.message)
+                }
+            }"""
+    )
+    replace_once(
+        initialization,
+        """            val awaitedAfr = withTimeoutOrNull(AFR_PREFLIGHT_TOTAL_TIMEOUT_MS) {
+                afrJob.await()
+            }
+            if (awaitedAfr == null) {
+                Log.w(PlayerRuntimeController.TAG, "AFR preflight await timed out in ExoPlayer branch; cancelling afrJob")
+                afrJob.cancel()
+            }""",
+        """            val afrReadyForStartup = withTimeoutOrNull(AFR_PREFLIGHT_EXOPLAYER_STARTUP_WAIT_MS) {
+                afrJob.join()
+                true
+            } ?: false
+            if (!afrReadyForStartup) {
+                Log.i(PlayerRuntimeController.TAG, "Starting ExoPlayer while AFR preflight continues in background")
+            }"""
+    )
+
+    # Switching to another HTTP source reuses an existing ExoPlayer. Start the
+    # media source immediately and run AFR against a token-bound background job.
+    streams = root / "app/src/main/java/com/nuvio/tv/ui/screens/player/PlayerRuntimeControllerStreams.kt"
+    replace_once(
+        streams,
+        """    val playbackUrl = currentStreamUrl
+    val playbackHeaders = currentHeaders
+    persistSelectedStreamForReuse(stream = stream, url = playbackUrl, headers = playbackHeaders)""",
+        """    val playbackUrl = currentStreamUrl
+    val playbackHeaders = currentHeaders
+    val afrPreflightToken = afrPreflightGate.token()
+    persistSelectedStreamForReuse(stream = stream, url = playbackUrl, headers = playbackHeaders)"""
+    )
+    replace_once(
+        streams,
+        """                val playerSettings = playerSettingsDataStore.playerSettings.first()
+                runAfrPreflightIfEnabled(
+                    url = playbackUrl,
+                    headers = playbackHeaders,
+                    frameRateMatchingMode = playerSettings.frameRateMatchingMode,
+                    resolutionMatchingEnabled = playerSettings.resolutionMatchingEnabled,
+                    mimeType = currentStreamMimeType
+                )
+                player.setMediaSource(""",
+        """                scope.launch {
+                    try {
+                        val playerSettings = playerSettingsDataStore.playerSettings.first()
+                        runAfrPreflightIfEnabled(
+                            url = playbackUrl,
+                            headers = playbackHeaders,
+                            frameRateMatchingMode = playerSettings.frameRateMatchingMode,
+                            resolutionMatchingEnabled = playerSettings.resolutionMatchingEnabled,
+                            mimeType = currentStreamMimeType,
+                            preflightToken = afrPreflightToken
+                        )
+                    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                        throw cancelled
+                    } catch (error: Exception) {
+                        Log.w(PlayerRuntimeController.TAG, "AFR preflight failed during source switch: " + error.message)
+                    }
+                }
+                player.setMediaSource("""
+    )
+
 print(f"{variant}: bounded serial poster fallback; " +
       ("adaptive image cache and low-RAM request limits applied" if variant == "mobile" else "existing TV cache policy preserved"))
