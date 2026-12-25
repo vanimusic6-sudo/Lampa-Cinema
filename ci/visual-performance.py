@@ -118,8 +118,9 @@ if variant == "tv":
     )
     replace_once(
         home_vm,
-        "    internal val catalogLoadSemaphore = Semaphore(MAX_CATALOG_LOAD_CONCURRENCY)",
-        "    internal val catalogLoadSemaphore = Semaphore(MAX_CATALOG_LOAD_CONCURRENCY)\\n    internal val catalogPageLoadGenerations = ConcurrentHashMap<String, Long>()",
+        """    internal val catalogLoadSemaphore = Semaphore(MAX_CATALOG_LOAD_CONCURRENCY)""",
+        """    internal val catalogLoadSemaphore = Semaphore(MAX_CATALOG_LOAD_CONCURRENCY)
+    internal val catalogPageLoadTokens = ConcurrentHashMap<String, Any>()""",
     )
     modern_rows = root / "app/src/main/java/com/nuvio/tv/ui/screens/home/ModernHomeRows.kt"
     replace_once(
@@ -227,7 +228,8 @@ if variant == "tv":
     if (currentRow.isLoading || !currentRow.hasMore || key in _loadingCatalogs.value) return
 
     val generation = catalogLoadGeneration
-    catalogPageLoadGenerations[key] = generation
+    val requestToken = Any()
+    catalogPageLoadTokens[key] = requestToken
     updateCatalogRow(key) { it.copy(isLoading = true) }
     _loadingCatalogs.update { it + key }
 
@@ -264,7 +266,7 @@ if variant == "tv":
                 }
             }
         } finally {
-            if (catalogPageLoadGenerations.remove(key, generation)) {
+            if (catalogPageLoadTokens.remove(key, requestToken)) {
                 _loadingCatalogs.update { it - key }
                 if (generation == catalogLoadGeneration) {
                     updateCatalogRow(key) { row ->
@@ -277,41 +279,6 @@ if variant == "tv":
     }
 }"""
     replace_once(pipeline, old_pagination, new_pagination)
-
-    # Exceptional or empty initial catalog flows must not strand the global
-    # pending count or leave skeleton rows on screen indefinitely.
-    replace_once(
-        pipeline,
-        """        var hasCountedCompletion = False
-        catalogLoadSemaphore.withPermit {""".replace("False", "false"),
-        """        var hasCountedCompletion = false
-        try {
-        catalogLoadSemaphore.withPermit {"""
-    )
-    replace_once(
-        pipeline,
-        """        }
-    }
-    registerCatalogLoadJob(loadJob)""",
-        """        } catch (cancelled: kotlinx.coroutines.CancellationException) {
-            throw cancelled
-        } catch (error: Exception) {
-            Log.w(HomeViewModel.TAG, "Home catalog request failed addonId=" + addon.id +
-                " catalogId=" + catalog.id + ": " + error.message)
-        } finally {
-            if (!hasCountedCompletion && generation == catalogLoadGeneration) {
-                pendingCatalogLoads = (pendingCatalogLoads - 1).coerceAtLeast(0)
-                val failedKey = catalogKey(addonId = addon.id, type = catalog.apiType, catalogId = catalog.id)
-                synchronized(catalogStateLock) {
-                    placeholderDescriptors.removeAll { it.catalogKey == failedKey }
-                }
-                if (pendingCatalogLoads == 0) catalogsLoadInProgress = false
-                scheduleUpdateCatalogRows()
-            }
-        }
-    }
-    registerCatalogLoadJob(loadJob)"""
-    )
 
     details = root / "app/src/main/java/com/nuvio/tv/ui/screens/detail/MetaDetailsViewModel.kt"
     helper_anchor = "    private fun loadMoreLikeThisAsync(meta: Meta) {"
