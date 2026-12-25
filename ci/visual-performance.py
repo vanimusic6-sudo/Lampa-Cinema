@@ -97,16 +97,16 @@ new = """        val known = listOfNotNull(
             extras["pcore_poster_alternate_1"], identity?.metahub(),
             extras["pcore_poster_alternate_2"],
         ).distinct()
-        for (url in known.take(2)) {
+        for (url in known.take(3)) {
             if (url.isBlank() || !tried.add(url)) continue
-            result = withTimeoutOrNull(1_500) { tryImage(url) } ?: result
+            result = withTimeoutOrNull(1_000) { tryImage(url) } ?: result
             if (result !is ErrorResult) return result
         }
         if (identity == null) return result
 
         // Resolve only after direct artwork sources fail, with a strict budget.
-        val candidates = withTimeoutOrNull(1_800) { resolve(identity) }.orEmpty()
-        for (url in candidates.take(1)) {
+        val candidates = withTimeoutOrNull(1_500) { resolve(identity) }.orEmpty()
+        for (url in candidates.take(2)) {
             if (!tried.add(url)) continue
             result = withTimeoutOrNull(1_500) { tryImage(url) } ?: result
             if (result !is ErrorResult) return result
