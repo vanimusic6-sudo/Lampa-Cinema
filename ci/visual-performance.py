@@ -70,13 +70,16 @@ if variant == "mobile":
     search = root / "composeApp/src/commonMain/kotlin/com/nuvio/app/features/search/SearchRepository.kt"
     replace_once(
         search,
-        "import kotlinx.coroutines.launch\\n",
-        "import kotlinx.coroutines.launch\\nimport kotlinx.coroutines.sync.Semaphore\\nimport kotlinx.coroutines.sync.withPermit\\n",
+        "import kotlinx.coroutines.launch\n",
+        "import kotlinx.coroutines.launch\nimport kotlinx.coroutines.sync.Semaphore\nimport kotlinx.coroutines.sync.withPermit\n",
     )
     replace_once(
         search,
-        "            val resultChannel = Channel<IndexedSearchResult>(Channel.UNLIMITED)\\n            val jobs = loaders.mapIndexed",
-        "            val resultChannel = Channel<IndexedSearchResult>(Channel.UNLIMITED)\\n            val searchLimiter = Semaphore(4)\\n            val jobs = loaders.mapIndexed",
+        """            val resultChannel = Channel<IndexedSearchResult>(Channel.UNLIMITED)
+            val jobs = loaders.mapIndexed""",
+        """            val resultChannel = Channel<IndexedSearchResult>(Channel.UNLIMITED)
+            val searchLimiter = Semaphore(4)
+            val jobs = loaders.mapIndexed""",
     )
     replace_once(
         search,
