@@ -71,8 +71,8 @@ fallback = (
     else root / "app/src/main/java/com/nuvio/tv/core/image/CustomPosterFallbackInterceptor.kt"
 )
 old = """        val known = listOfNotNull(
-            extras[FALLBACK_URL_KEY], extras["pcore_poster_alternate_0"], identity?.metahub(),
-            extras["pcore_poster_alternate_1"], extras["pcore_poster_alternate_2"],
+            extras[FALLBACK_URL_KEY], extras["pcore_poster_alternate_0"], extras["pcore_poster_alternate_1"],
+            extras["pcore_poster_alternate_2"], identity?.metahub(),
         )
         for (url in known) {
             if (url.isBlank() || !tried.add(url)) continue
