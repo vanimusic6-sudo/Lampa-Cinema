@@ -67,6 +67,27 @@ if variant == "mobile":
     source = source.replace(old, new, 1)
     app.write_text(source, encoding="utf-8")
 
+    search = root / "composeApp/src/commonMain/kotlin/com/nuvio/app/features/search/SearchRepository.kt"
+    replace_once(
+        search,
+        "import kotlinx.coroutines.launch\\n",
+        "import kotlinx.coroutines.launch\\nimport kotlinx.coroutines.sync.Semaphore\\nimport kotlinx.coroutines.sync.withPermit\\n",
+    )
+    replace_once(
+        search,
+        "            val resultChannel = Channel<IndexedSearchResult>(Channel.UNLIMITED)\\n            val jobs = loaders.mapIndexed",
+        "            val resultChannel = Channel<IndexedSearchResult>(Channel.UNLIMITED)\\n            val searchLimiter = Semaphore(4)\\n            val jobs = loaders.mapIndexed",
+    )
+    replace_once(
+        search,
+        """                launch {
+                    runCatching { load() }
+                        .fold(""",
+        """                launch {
+                    val outcome = searchLimiter.withPermit { runCatching { load() } }
+                    outcome.fold("""
+    )
+
 # Both platforms: keep the primary image request unchanged, but bound the
 # secondary fallback chain so one bad CDN URL cannot hold a poster slot open
 # for a long sequence of serial requests.
@@ -94,7 +115,7 @@ old = """        val known = listOfNotNull(
         }"""
 new = """        val known = listOfNotNull(
             extras[FALLBACK_URL_KEY], extras["pcore_poster_alternate_0"],
-            extras["pcore_poster_alternate_1"], identity?.metahub(),
+            identity?.metahub(), extras["pcore_poster_alternate_1"],
             extras["pcore_poster_alternate_2"],
         ).distinct()
         for (url in known.take(3)) {

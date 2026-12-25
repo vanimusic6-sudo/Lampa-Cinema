@@ -101,6 +101,17 @@ selected_names = {
     "PlatformImageLoader.android.kt",
     "ArtworkBackdrop.kt",
     "HomeCatalogSettingsRepository.kt",
+    "SearchScreen.kt",
+    "MetaDetailsScreen.kt",
+    "DetailsViewModel.kt",
+    "PlayerScreen.kt",
+    "PlayerViewModel.kt",
+    "StreamsScreen.kt",
+    "StreamScreen.kt",
+    "PlayerMediaSourceFactory.kt",
+    "EpisodeArtwork.kt",
+    "CapsuleSources.kt",
+    "MainActivity.kt",
 }
 selected = sorted(
     (p for p in files if p.name in selected_names),
