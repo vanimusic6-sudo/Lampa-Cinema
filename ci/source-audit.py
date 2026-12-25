@@ -134,7 +134,25 @@ selected_names = {
     "StreamsScreen.kt",
 }
 selected = sorted(
-    (p for p in files if p.name in selected_names),
+    (
+        p for p in files
+        if p.name in selected_names
+        or p.name.startswith(("PlayerRuntimeController", "AfrPreflight", "FrameRate"))
+        or "afr" in p.name.lower()
+        or p.name in {
+            "NuvioExoPlayerPerformanceHelper.kt",
+            "PlayerPlaybackNetworking.kt",
+            "PlayerSettings.kt",
+            "PlayerSettingsDataStore.kt",
+            "StreamSearchSessionCache.kt",
+            "StreamAutoPlaySelector.kt",
+            "StreamScreenViewModel.kt",
+            "StreamRepositoryImpl.kt",
+            "PlayerMediaSourceFactory.kt",
+            "PlayerStartupCoordinator.kt",
+            "PlayerInitializationCoordinator.kt",
+        }
+    ),
     key=lambda p: (p.name, p.as_posix())
 )
 dump = [f"=== CORE SOURCE DUMP: {variant} ==="]

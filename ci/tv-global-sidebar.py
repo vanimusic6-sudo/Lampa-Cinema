@@ -21,7 +21,36 @@ internal object SidebarRoutePolicy {
 }
 ''',encoding="utf-8")
 p=ui/"MainActivity.kt"
+edit(p,"import androidx.compose.runtime.withFrameNanos","import androidx.compose.runtime.withFrameNanos\nimport androidx.compose.runtime.snapshotFlow\nimport kotlinx.coroutines.flow.first")
 edit(p,"    val showSidebar = currentRoute in rootRoutes","    val showSidebar = com.nuvio.tv.ui.navigation.SidebarRoutePolicy.visible(currentRoute)",2)
+edit(p,'''    LaunchedEffect(drawerState.currentValue, pendingContentFocusTransfer) {
+        if (!pendingContentFocusTransfer || drawerState.currentValue != DrawerValue.Closed) {
+            return@LaunchedEffect
+        }
+        repeat(2) { withFrameNanos { } }
+        runCatching { contentFocusRequester.requestFocus() }
+        pendingContentFocusTransfer = false
+    }''','')
+edit(p,'''    val panelReveal = animateFloatAsState(
+        targetValue = if (drawerState.currentValue == DrawerValue.Open) 1f else 0f,
+        animationSpec = tween(120, easing = FastOutSlowInEasing),
+        label = "legacySidebarReveal",
+    )''','''    val panelReveal = animateFloatAsState(
+        targetValue = if (drawerState.currentValue == DrawerValue.Open) 1f else 0f,
+        animationSpec = tween(120, easing = FastOutSlowInEasing),
+        label = "legacySidebarReveal",
+    )
+    LaunchedEffect(drawerState.currentValue, pendingContentFocusTransfer) {
+        if (!pendingContentFocusTransfer || drawerState.currentValue != DrawerValue.Closed) {
+            return@LaunchedEffect
+        }
+        snapshotFlow { panelReveal.value }.first { it <= 0.01f }
+        repeat(2) { withFrameNanos { } }
+        if (drawerState.currentValue == DrawerValue.Closed) {
+            runCatching { contentFocusRequester.requestFocus() }
+        }
+        pendingContentFocusTransfer = false
+    }''')
 # Retain last selected root when displaying a nested page; no false Home highlight.
 edit(p,'''                    val selectedDrawerRoute = drawerItems.firstOrNull { item ->
                         currentRoute == item.route || currentRoute?.startsWith("${item.route}/") == true
@@ -94,8 +123,13 @@ edit(p,'''    Box(Modifier.fillMaxSize()) {
         val contentStartPadding = if (showSidebar && !sidebarCollapsed)''')
 # Keep the film layout full-width when the classic drawer is configured to
 # auto-hide. The modern floating pill continues to reserve no layout space.
-edit(p,"        runCatching { contentFocusRequester.requestFocus() }\n        pendingContentFocusTransfer = false","        runCatching { contentFocusRequester.requestFocus() }\n        pendingContentFocusTransfer = false")
-edit(p,"        if (!isSidebarExpanded && showSidebar) runCatching { contentFocusRequester.requestFocus() }\n        pendingContentFocusTransfer = false","        if (!isSidebarExpanded && showSidebar) runCatching { contentFocusRequester.requestFocus() }\n        pendingContentFocusTransfer = false")
+
+edit(p,'''        repeat(2) { withFrameNanos { } }
+        if (!isSidebarExpanded && showSidebar) runCatching { contentFocusRequester.requestFocus() }
+        pendingContentFocusTransfer = false''','''        snapshotFlow { sidebarMotion.value }.first { it <= 0.01f }
+        repeat(2) { withFrameNanos { } }
+        if (!isSidebarExpanded && showSidebar) runCatching { contentFocusRequester.requestFocus() }
+        pendingContentFocusTransfer = false''')
 # Re-use the existing hero focus node as a return target, without replacing
 # the detail screen's own focus requester or forcing focus on initial load.
 # Keep the detail screen's play-button requester local. The global requester belongs
