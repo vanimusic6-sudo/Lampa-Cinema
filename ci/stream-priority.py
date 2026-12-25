@@ -45,7 +45,14 @@ s=s[:a]+'''                // Keep the established resolver and its early-succes
                     }
                     return emptyList()
                 }
-                val mainVideos = resolveTier(true)
+                // Resolution preference must compare all providers together:
+                // a lower-priority source may be the only one offering 4K for this voice.
+                val mainVideos = if (preferResolution) {
+                    val allSources = sources.values.distinct().sortedBy { source ->
+                        SkazRules.priority(SkazRules.family(source.name), series)
+                    }
+                    highestQuality(origin, allSources)
+                } else resolveTier(true)
                 if (denied.get()) return emptyList()
                 if (mainVideos.isNotEmpty()) return mainVideos
                 val reserveVideos = resolveTier(false)
