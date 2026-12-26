@@ -86,86 +86,30 @@ for path in sorted(root.rglob("*")):
             print(f"  {number}: {line[:200]}")
 
 
-selected_names = {
-    "NuvioApplication.kt",
-    "App.kt",
-    "CustomPosterFallbackInterceptor.kt",
-    "HomeRepository.kt",
-    "HomeScreen.kt",
-    "HomeContinueWatchingSection.kt",
-    "ContentCard.kt",
-    "CollectionCardRemoteImage.android.kt",
-    "SearchRepository.kt",
-    "TmdbMetadataService.kt",
-    "ApiHttpClient.android.kt",
-    "PlatformImageLoader.android.kt",
-    "ArtworkBackdrop.kt",
-    "HomeCatalogSettingsRepository.kt",
-    "ModernHomeRows.kt",
-    "HomeViewModelCatalogPipeline.kt",
-    "HomeViewModel.kt",
-    "HomeViewModelContinueWatching.kt",
-    "ClassicHomeContent.kt",
-    "GridHomeContent.kt",
-    "ModernHomeContent.kt",
-    "StaleWhileRevalidateCacheStrategy.kt",
-    "MemoryBudget.kt",
-    "TmdbMetadataService.kt",
-    "MetaDetailsViewModel.kt",
-    "MetaDetailsScreen.kt",
-    "MainActivity.kt",
-    "PlayerMediaSourceFactory.kt",
-    "StreamScreen.kt",
-    "StreamScreenViewModel.kt",
-    "StreamRepositoryImpl.kt",
-    "StreamRepository.kt",
-    "PlayerScreen.kt",
-    "PlayerRuntimeController.kt",
-    "PlayerRuntimeControllerStreams.kt",
-    "PlayerViewModel.kt",
-    "SearchScreen.kt",
-    "SearchScreenViewModel.kt",
-    "SearchViewModel.kt",
-    "CapsuleSources.kt",
-    "EpisodeArtwork.kt",
-    "SkazPlayback.kt",
-    "PublicArtworkRoutes.kt",
-    "DetailsViewModel.kt",
-    "StreamsScreen.kt",
-}
-selected = sorted(
-    (
-        p for p in files
-        if p.name in selected_names
-        or p.name.startswith(("PlayerRuntimeController", "AfrPreflight", "FrameRate"))
-        or "afr" in p.name.lower()
-        or p.name in {
-            "NuvioExoPlayerPerformanceHelper.kt",
-            "PlayerPlaybackNetworking.kt",
-            "PlayerSettings.kt",
-            "PlayerSettingsDataStore.kt",
-            "StreamSearchSessionCache.kt",
-            "StreamAutoPlaySelector.kt",
-            "StreamScreenViewModel.kt",
-            "StreamRepositoryImpl.kt",
-            "PlayerMediaSourceFactory.kt",
-            "PlayerStartupCoordinator.kt",
-            "PlayerInitializationCoordinator.kt",
-        }
-    ),
-    key=lambda p: (p.name, p.as_posix())
-)
-dump = [f"=== CORE SOURCE DUMP: {variant} ==="]
-for path in selected:
-    rel = path.relative_to(root).as_posix()
-    try:
-        source = path.read_text(encoding="utf-8")
-    except (UnicodeDecodeError, OSError):
-        continue
-    dump.append(f"\n===== {rel} ({len(source)} chars) =====\n")
-    dump.append(source)
-core_path = Path.cwd() / f"source-core-{variant}.txt"
-core_path.write_text("\n".join(dump), encoding="utf-8")
-print(f"Core source files exported: {len(selected)} -> {core_path.name}")
 
-print("\n=== END SOURCE AUDIT ===")
+# Review only the effective UI and trailer sources from a disposable copy
+# before the signing environment is set up. Do not include Gradle properties.
+import shutil, subprocess, tempfile
+steps = [('actor-metadata.py', 'tv'), ('tv-rendering.py', ''), ('tv-metadata.py', ''), ('snapshot-motion.py', 'tv'), ('character-search.py', 'tv'), ('account-ui.py', 'tv'), ('profile-art.py', 'tv'), ('manual-sources.py', 'tv'), ('regression-repair.py', 'tv'), ('verified-regressions.py', 'tv'), ('full-metadata.py', 'tv'), ('storybook-avatars.py', 'tv'), ('local-avatar.py', 'tv'), ('profile-artwork-preference.py', 'tv'), ('account-polish.py', 'tv'), ('tv-polish.py', ''), ('tv-interaction.py', ''), ('single-abi.py', 'tv'), ('stability-review.py', ''), ('tv-lifecycle.py', ''), ('strict-trailer.py', ''), ('strict-editions.py', 'tv'), ('tv-motion-cache.py', ''), ('tv-global-sidebar.py', ''), ('discovery-ui.py', 'tv'), ('discovery-visibility.py', 'tv'), ('trailer-contract.py', 'tv'), ('smart-discovery.py', 'tv'), ('trailer-http-review.py', 'tv'), ('discovery-correctness.py', 'tv'), ('runtime/apply.py', 'tv'), ('experience/apply.py', 'tv'), ('personal/apply.py', 'tv'), ('visual-performance.py', 'tv'), ('stream-priority.py', 'tv'), ('sidebar-motion.py', '')]
+selected_names = set("""
+MetaDetailsScreen.kt MetaDetailsViewModel.kt MetaDetailsUiState.kt HeroSection.kt
+DetailHero.kt DetailHeroSection.kt DetailHeroActions.kt DetailDiscoveryPreparation.kt
+SearchScreen.kt SearchRepository.kt SearchViewModel.kt CapsuleSources.kt CapsuleTrailer.kt
+TrailerHttpPolicy.kt PublicContentClient.kt TrailerPlayer.kt TrailerService.kt
+TrailerPlayerPopup.kt TrailerPlayer.android.kt TrailerPlaybackSource.kt BuiltinTrailer.android.kt
+AppFeaturePolicy.kt NuvioNavHost.kt TrailerPlayerPool.kt TrailerSessionState.kt
+""".split())
+with tempfile.TemporaryDirectory() as as_tmp:
+    review = Path(as_tmp)/"src"
+    shutil.copytree(root, review)
+    for script, arg in steps:
+        subprocess.run([sys.executable,str(Path(__file__).parent/script),str(review),*arg.split()],check=True,stdout=subprocess.DEVNULL)
+    selected = sorted(p for p in review.rglob("*.kt") if p.name in selected_names or
+        ("detail" in p.as_posix().lower() and any(k in p.name for k in ("Hero","Action","Trailer"))) or
+        ("trailer" in p.as_posix().lower() and ("Playback" in p.name or "Source" in p.name)))
+    dump = [f"=== EFFECTIVE SOURCE: {variant} ==="]
+    for path in selected:
+        source = path.read_text(encoding="utf-8")
+        dump.append(f"\n===== {path.relative_to(review).as_posix()} ({len(source)} chars) =====\n")
+        dump.append(source)
+    (Path.cwd() / f"source-core-{variant}.txt").write_text("\n".join(dump))
