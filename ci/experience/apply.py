@@ -343,22 +343,14 @@ if mobile:
             Text("▶", color = androidx.compose.ui.graphics.Color.White, modifier = Modifier
                 .align(Alignment.Center).clip(androidx.compose.foundation.shape.CircleShape)
                 .background(androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.54f)).padding(12.dp))''')
-    p=folder/'SmartCollectionsScreen.kt'
-    edit(p,'import androidx.compose.ui.draw.blur','''import androidx.compose.ui.draw.blur
-import androidx.compose.ui.draw.drawWithCache
-import androidx.compose.ui.graphics.graphicsLayer''')
-    edit(p,'modifier = Modifier.matchParentSize().padding(start = 65.dp),','''modifier = Modifier.matchParentSize().graphicsLayer {
-                        compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen
-                    }.drawWithCache {
-                        val mask = Brush.horizontalGradient(0.30f to Color.Transparent, 0.68f to Color.Black)
-                        onDrawWithContent {
-                            drawContent()
-                            drawRect(mask, blendMode = androidx.compose.ui.graphics.BlendMode.DstIn)
-                        }
-                    },''')
-else:
-    p=folder/'SmartCollectionsScreen.kt'
-    edit(p,'padding(start = 40.dp)','fillMaxSize().padding(start = 92.dp)')
+# Draw the cover once. No additional blur request, clipping mask or offscreen buffer.
+p=folder/'SmartCollectionsScreen.kt'
+s=p.read_text()
+if 'import androidx.compose.ui.graphics.graphicsLayer\n' not in s:
+    s=sub(s,'import androidx.compose.ui.focus.onFocusChanged','import androidx.compose.ui.focus.onFocusChanged\nimport androidx.compose.ui.graphics.graphicsLayer')
+write_cover = s.index('@Composable\nprivate fun ProviderPreviewArt(')
+end_cover = s.index('\n}', write_cover) + 2
+p.write_text(s[:write_cover]+s[end_cover:])
 tests=root/("composeApp/src/androidHostTest/kotlin/com/nuvio/app/features/collection" if mobile else "app/src/test/java/com/nuvio/tv/ui/screens/collection")
 p=tests/'DiscoveryPolicyTest.kt'
 s=p.read_text()
