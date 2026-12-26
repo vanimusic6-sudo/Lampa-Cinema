@@ -58,18 +58,49 @@ replace(p,'    private fun mergeEpisodeRows(primary: List<JsonObject>, reserve: 
     private fun mergeEpisodeRows(primary: List<JsonObject>, reserve: List<JsonObject>): List<JsonObject> {''')
 
 p=base/"tv/ui/screens/search/SearchViewModel.kt"
-replace(p,'                catalogRows = filteredRows','                catalogRows = combinedSearchRows(filteredRows, state.submittedQuery)')
-replace(p,'    private suspend fun searchAddons(): List<Addon> =','''    private fun combinedSearchRows(rows: List<CatalogRow>, query: String): List<CatalogRow> {
+# Suggestions and results must use the same load. Previously, every settled
+# keystroke started two independent searches against the same catalogs.
+s=p.read_text()
+a=s.index("    private fun fetchSuggestions(")
+b=s.index("    private fun submitSearch()",a)
+s=s[:a]+s[b:]
+a=s.index("        const val SUGGESTION_DEBOUNCE_MS")
+b=s.index("        const val LIVE_SEARCH_DEBOUNCE_MS",a)
+p.write_text(s[:a]+s[b:])
+replace(p,"    private var suggestionJob: Job? = null","    private var showLiveSuggestions = false")
+replace(p,"        fetchSuggestions(trimmed)","")
+replace(p,"        if (!keepSuggestions) {\n            suggestionJob?.cancel()\n        }",
+        "        showLiveSuggestions = keepSuggestions")
+replace(p,"suggestions = if (narrowed.isEmpty()) it.suggestions else narrowed,",
+          "suggestions = if (trimmedInput.length < MIN_SEARCH_QUERY_LENGTH) emptyList() else narrowed,")
+replace(p,"        searchGeneration++","""        searchGeneration++
+        catalogRowsUpdateJob?.cancel()""")
+replace(p,"                catalogRows = filteredRows","""                suggestions = if (showLiveSuggestions && state.query.trim() == state.submittedQuery.trim()) {
+                    val names = filteredRows.mapIndexed { i, row ->
+                        i to row.items.asSequence().filterNot { it.id.startsWith("__placeholder_") }
+                            .take(32).map { it.name }.toList()
+                    }.toMap()
+                    rankedSuggestions(mergedCatalogNames(names, filteredRows.size), state.query.trim().lowercase())
+                } else emptyList(),
+                catalogRows = combinedSearchRows(filteredRows, state.submittedQuery)""")
+replace(p,"    private suspend fun searchAddons(): List<Addon> =", """    private fun combinedSearchRows(rows: List<CatalogRow>, query: String): List<CatalogRow> {
         val entries = rows.flatMap { row -> row.items.filterNot { it.id.startsWith("__placeholder_") }
             .map { item -> item.copy(sourceAddonBaseUrl = item.sourceAddonBaseUrl ?: row.addonBaseUrl) } }
         if (entries.isEmpty()) return rows.filter { it.isLoading }.take(1)
-        val words = query.lowercase().replace('ё', 'е').split(WORD_SEPARATOR).filter { it.length > 1 }
+        // Calculate once per title, not from every comparison in the sort.
+        val normalized = query.trim().lowercase().replace('ё', 'е')
+        val words = normalized.split(WORD_SEPARATOR).filter { it.isNotEmpty() }
         val items = com.nuvio.tv.domain.model.mergePersonWorks(entries)
-            .sortedWith(compareByDescending<MetaPreview> { item ->
+            .map { item ->
                 val name = item.name.lowercase().replace('ё', 'е')
-                (if (name == query.lowercase().replace('ё', 'е')) 100 else 0) +
-                    words.count { name.contains(it) } * 4
-            }.thenByDescending { it.imdbRating ?: 0f })
+                val tokens = name.split(WORD_SEPARATOR).filter { it.isNotEmpty() }
+                val score = (if (tokens == words) 100 else 0) +
+                    words.count { term -> tokens.any { it == term || (term.length >= 3 && it.startsWith(term)) } } * 6
+                score to item
+            }
+            .sortedWith(compareByDescending<Pair<Int,MetaPreview>> { it.first }
+                .thenByDescending { it.second.imdbRating ?: 0f })
+            .map { it.second }
         fun row(id: String, name: Int, type: ContentType, entries: List<MetaPreview>): CatalogRow? {
             if (entries.isEmpty()) return null
             return CatalogRow(addonId = "pcore-search", addonName = "", addonBaseUrl = "",
@@ -83,7 +114,7 @@ replace(p,'    private suspend fun searchAddons(): List<Addon> =','''    private
         )
     }
 
-    private suspend fun searchAddons(): List<Addon> =''')
+    private suspend fun searchAddons(): List<Addon> =""")
 for folder,values in [("values",["Top results","Movies","TV series"]),("values-ru",["Лучшие","Фильмы","Сериалы"])]:
     p=root/"app/src/main/res"/folder/"strings.xml"
     existing={x.get("name") for x in ET.parse(p).getroot()}

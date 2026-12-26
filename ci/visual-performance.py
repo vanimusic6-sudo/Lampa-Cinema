@@ -247,31 +247,31 @@ if variant == "tv":
                 if (!rowToLoad.hasMore) return@withPermit
                 val addon = addonsCache.find { it.id == addonId } ?: return@withPermit
                 withTimeoutOrNull(12_000L) {
-                catalogRepository.getCatalog(
-                    addonBaseUrl = addon.baseUrl,
-                    addonId = addon.id,
-                    addonName = addon.displayName,
-                    catalogId = catalogId,
-                    catalogName = rowToLoad.catalogName,
-                    type = rowToLoad.apiType,
-                    skip = rowToLoad.nextCatalogSkip(),
-                    skipStep = rowToLoad.skipStep,
-                    supportsSkip = rowToLoad.supportsSkip
-                ).collect { result ->
-                    if (generation != catalogLoadGeneration) return@collect
-                    when (result) {
-                        is NetworkResult.Success -> {
-                            updateCatalogRow(key) { latestRow -> latestRow.mergeCatalogPage(result.data) }
-                            scheduleUpdateCatalogRows()
-                            onCatalogRowItemsChanged(key)
+                    catalogRepository.getCatalog(
+                        addonBaseUrl = addon.baseUrl,
+                        addonId = addon.id,
+                        addonName = addon.displayName,
+                        catalogId = catalogId,
+                        catalogName = rowToLoad.catalogName,
+                        type = rowToLoad.apiType,
+                        skip = rowToLoad.nextCatalogSkip(),
+                        skipStep = rowToLoad.skipStep,
+                        supportsSkip = rowToLoad.supportsSkip
+                    ).collect { result ->
+                        if (generation != catalogLoadGeneration) return@collect
+                        when (result) {
+                            is NetworkResult.Success -> {
+                                updateCatalogRow(key) { latestRow -> latestRow.mergeCatalogPage(result.data) }
+                                scheduleUpdateCatalogRows()
+                                onCatalogRowItemsChanged(key)
+                            }
+                            is NetworkResult.Error -> {
+                                Log.w(HomeViewModel.TAG, "Failed to load next catalog page")
+                            }
+                            NetworkResult.Loading -> Unit
                         }
-                        is NetworkResult.Error -> {
-                            Log.w(HomeViewModel.TAG, "Failed to load next catalog page")
-                        }
-                        NetworkResult.Loading -> Unit
                     }
                 }
-            }
             }
         } finally {
             if (catalogPageLoadTokens.remove(key, requestToken)) {
@@ -598,3 +598,49 @@ if variant == "tv":
 else:
     replace_once(root / "composeApp/src/commonMain/kotlin/com/nuvio/app/features/search/SearchScreen.kt",
                  "delay(350)", "delay(240)")
+
+if variant == "tv":
+    # Track the actual active/scrolling values. Stable function references in
+    # LaunchedEffect used to leave the old row fetching after focus moved.
+    s = modern_rows.read_text()
+    a = s.index("        val rowItemCount = row.items.list.size")
+    b = s.index("        val layoutDirection = LocalLayoutDirection.current", a)
+    block = s[a:b].replace("            isActiveRow,\n            isVerticalRowsScrollingState,",
+        """            isActiveRow(),
+            isVerticalRowsScrollingState.value,
+            useLandscapePosters,
+            alwaysShowLandscapeClearlogo,""")
+    a1 = block.index("            fun imageUrlAndKey(")
+    b1 = block.index("                    is ModernPayload.ContinueWatching ->", a1)
+    block = block[:a1] + """            fun imageUrlAndKey(item: ModernCarouselItem, widthPx: Int, heightPx: Int): Pair<String, String>? {
+                return when (val payload = item.payload) {
+                    is ModernPayload.Catalog, is ModernPayload.CollectionFolder -> {
+                        val model = if (payload is ModernPayload.Catalog && useLandscapePosters) {
+                            val backdrop = item.heroPreview.frozenBackdropUrl?.takeUnless { it.isPlaceholder() }
+                                ?: item.heroPreview.backdrop
+                            item.metaPreview?.landscapePoster?.takeUnless { alwaysShowLandscapeClearlogo }
+                                ?: backdrop ?: item.heroPreview.poster
+                        } else item.imageUrl ?: item.heroPreview.poster ?: item.heroPreview.backdrop
+                        val url = model?.takeUnless { it.isPlaceholder() } ?: return null
+                        // Only warm the first revision. A later revalidation
+                        // must invalidate this entry just as it does on screen.
+                        url to "${url}_${widthPx}x${heightPx}_v0"
+                    }
+""" + block[b1:]
+    block = block.replace("imageUrlAndKey(item) ?: return","imageUrlAndKey(item, widthPx, heightPx) ?: return")
+    a1 = block.index("            // Prefetch initial visible")
+    b1 = block.index("                    val currentItems =",a1)
+    block = block[:a1] + """            // Visible items already have an active Coil request.
+            snapshotFlow {
+                if (isRowScrollingState.value) null
+                else rowListState.layoutInfo.visibleItemsInfo.lastOrNull()?.index
+            }
+                .distinctUntilChanged()
+                .collectLatest { lastVisibleIndex ->
+                    if (lastVisibleIndex == null) return@collectLatest
+                    delay(65)
+                    if (!isActiveRow() || isVerticalRowsScrollingState.value) return@collectLatest
+""" + block[b1:]
+    if "isActiveRow()," not in block or "imageUrlAndKey(item) ?: return" in block:
+        raise RuntimeError("Unexpected prefetch implementation")
+    modern_rows.write_text(s[:a]+block+s[b:])
