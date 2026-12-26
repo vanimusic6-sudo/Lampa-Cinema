@@ -86,29 +86,49 @@ for path in sorted(root.rglob("*")):
             print(f"  {number}: {line[:200]}")
 
 
-
-# Review only the effective UI and trailer sources from a disposable copy
-# before the signing environment is set up. Do not include Gradle properties.
-import shutil, subprocess, tempfile
-steps = [('actor-metadata.py', 'mobile'), ('ux-search.py', 'mobile'), ('snapshot-motion.py', 'mobile'), ('character-search.py', 'mobile'), ('account-ui.py', 'mobile'), ('profile-art.py', 'mobile'), ('manual-sources.py', 'mobile'), ('regression-repair.py', 'mobile'), ('verified-regressions.py', 'mobile'), ('full-metadata.py', 'mobile'), ('storybook-avatars.py', 'mobile'), ('local-avatar.py', 'mobile'), ('profile-artwork-preference.py', 'mobile'), ('account-polish.py', 'mobile'), ('single-abi.py', 'mobile'), ('stability-review.py', ''), ('strict-editions.py', 'mobile'), ('discovery-ui.py', 'mobile'), ('discovery-visibility.py', 'mobile'), ('trailer-contract.py', 'mobile'), ('smart-discovery.py', 'mobile'), ('trailer-http-review.py', 'mobile'), ('discovery-correctness.py', 'mobile'), ('runtime/apply.py', 'mobile'), ('experience/apply.py', 'mobile'), ('personal/apply.py', 'mobile'), ('visual-performance.py', 'mobile'), ('stream-priority.py', 'mobile')]
-selected_names = set("""
-CollectionSection.kt MoreLikeThisSection.kt GridContentCard.kt PosterCard.kt PosterCardStyle.kt
-PcoreCompletionRace.kt PublicMediaRoutes.kt PublicDns.kt CapsuleTrailerTest.kt TrailerHttpPolicyTest.kt
-MediaNetworkSettings.kt MetaPreview.kt PlayerSurface.android.kt PlatformPlayerSurface.android.kt 
-TrailerSessionStateTest.kt TrailerServiceUseTrailersGateTest.kt TrailerServiceCancellationTest.kt
-AnimeDetailsDto.kt CubCatalog.kt Meta.kt TrailerFailureCode.kt
-""".split())
-with tempfile.TemporaryDirectory() as as_tmp:
-    review = Path(as_tmp)/"src"
-    shutil.copytree(root, review)
-    for script, arg in steps:
-        subprocess.run([sys.executable,str(Path(__file__).parent/script),str(review),*arg.split()],check=True,stdout=subprocess.DEVNULL)
-    selected = sorted(path for path in review.rglob("*.kt") if path.name in selected_names or
-        any(x in path.read_text() for x in ["fun CollectionSection(", "fun JsonObject.rows(", "fun capsuleTrailer(", "LocalTrailerPlayerPool provides", "fun PlatformPlayerSurface(", "class AnimeDetailsDto(", "object PcoreCompletionRace", "object PublicDns "]))
-    dump = [f"=== EFFECTIVE SOURCE: {variant} ==="]
-    for path in selected:
+selected_names = {
+    "NuvioApplication.kt",
+    "App.kt",
+    "CustomPosterFallbackInterceptor.kt",
+    "HomeRepository.kt",
+    "HomeScreen.kt",
+    "HomeContinueWatchingSection.kt",
+    "ContentCard.kt",
+    "CollectionCardRemoteImage.android.kt",
+    "SearchRepository.kt",
+    "TmdbMetadataService.kt",
+    "ApiHttpClient.android.kt",
+    "PlatformImageLoader.android.kt",
+    "ArtworkBackdrop.kt",
+    "HomeCatalogSettingsRepository.kt",
+    "SearchScreen.kt",
+    "MetaDetailsScreen.kt",
+    "DetailsViewModel.kt",
+    "PlayerScreen.kt",
+    "PlayerViewModel.kt",
+    "StreamsScreen.kt",
+    "StreamScreen.kt",
+    "PlayerMediaSourceFactory.kt",
+    "EpisodeArtwork.kt",
+    "CapsuleSources.kt",
+    "MainActivity.kt",
+}
+selected = sorted(
+    (p for p in files if p.name in selected_names),
+    key=lambda p: (p.name, p.as_posix())
+)
+dump = []
+dump.append(f"=== CORE SOURCE DUMP: {variant} ===")
+for path in selected:
+    rel = path.relative_to(root).as_posix()
+    try:
         source = path.read_text(encoding="utf-8")
-        dump.append(f"\n===== {path.relative_to(review).as_posix()} ({len(source)} chars) =====\n")
-        dump.append(source)
-    (Path.cwd() / f"source-core-{variant}.txt").write_text("\n".join(dump))
+    except (UnicodeDecodeError, OSError):
+        continue
+    dump.append(f"\n===== {rel} ({len(source)} chars) =====\n")
+    dump.append(source)
+core_path = Path.cwd() / f"source-core-{variant}.txt"
+core_path.write_text("\n".join(dump), encoding="utf-8")
+print(f"Core source files exported: {len(selected)} -> {core_path.name}")
 
+print("\n=== END SOURCE AUDIT ===")
