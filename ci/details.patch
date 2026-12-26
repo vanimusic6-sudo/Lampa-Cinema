@@ -1,0 +1,788 @@
+--- a/app/src/main/java/com/nuvio/capsule/CapsuleSources.kt
++++ b/app/src/main/java/com/nuvio/capsule/CapsuleSources.kt
+@@ -246,12 +246,9 @@
+         val strongTitleMatch = id == "cub-search" && items.any {
+             SearchQueryPlanner.words(it.name) == SearchQueryPlanner.keywords(query)
+         }
+-        if (strongTitleMatch) actor.cancel()
+-        val credits = if (strongTitleMatch) emptyList() else try {
+-            withTimeoutOrNull(if (items.isEmpty()) 4_000L else 450L) { actor.await() } ?: run {
+-                actor.cancel()
+-                emptyList()
+-            }
++        val credits = try {
++            // The actor lookup already has its own deadline. Wait before ranking.
++            actor.await().takeUnless { strongTitleMatch }.orEmpty()
+         } catch (cancelled: CancellationException) {
+             if (!kotlinx.coroutines.currentCoroutineContext().isActive) throw cancelled
+             actor.cancel()
+@@ -886,7 +883,7 @@
+         val directRequests = async {
+             PcoreCompletionRace.collectUntilDeadline(
+                 listOf(0, 1), 3_300L, 2,
+-                grace = { rows: List<AnimeDto> -> if (rows.any(::exact)) 140L else null }
++                grace = { _: List<AnimeDto> -> null }
+             ) { provider -> lookup(clean, provider) }
+         }
+         val publicTitles=async {
+@@ -940,30 +937,16 @@
+         val direct = mergeTitleHits(directRequests.await())
+         val fullMatch = direct.any(::exact)
+         val local = localCharacterHits(type, keywords)
+-        suspend fun finish(job: kotlinx.coroutines.Deferred<List<AnimeDto>>, budget: Long): List<AnimeDto> {
+-            if (job.isCompleted) return optional { job.await() }.orEmpty()
+-            val rows = withTimeoutOrNull(budget) { optional { job.await() } }
+-            if (rows == null) job.cancel()
+-            return rows.orEmpty()
+-        }
+-        if (fullMatch) {
+-            publicTitles.cancel()
+-            if (genre == null) personOrGenre.cancel()
+-        }
+-        val people = when {
+-            genre != null -> finish(personOrGenre, 3_000L)
+-            fullMatch -> emptyList()
+-            direct.isNotEmpty() -> finish(personOrGenre, 380L)
+-            else -> finish(personOrGenre, 1_600L)
+-        }
++        val people = optional { personOrGenre.await() }.orEmpty()
++            .takeUnless { fullMatch && genre == null }.orEmpty()
+         val extended = mergeTitleHits(people + local)
+         val fallback = if (!fullMatch && keywords.isNotEmpty() && extended.isEmpty()) {
+             val variants = (PcoreTitleQuery.variants(clean,keywords) + SearchQueryPlanner.variants(clean))
+                 .filterNot { it.equals(clean, ignoreCase = true) }.distinct().take(4)
+             val inputs = variants.flatMap { listOf(it to 0, it to 1) }
+             PcoreCompletionRace.collectUntilDeadline(
+-                inputs, if (direct.isEmpty()) 2_200L else 550L, 4,
+-                grace = { rows: List<AnimeDto> -> if (rows.any(::exact)) 100L else null }
++                inputs, 2_400L, 4,
++                grace = { _: List<AnimeDto> -> null }
+             ) { (term, provider) -> withTimeoutOrNull(1_100L) { lookup(term, provider) }.orEmpty() }
+                 .filter { hit ->
+                     val names = searchWords(listOfNotNull(hit.name,hit.originalName,hit.originalTitle).joinToString(" "))
+@@ -976,8 +959,7 @@
+                 searchLimiter.withPermit { optional { characterKeywordHits(type, keywords) } }
+             }.orEmpty()
+         } else emptyList()
+-        val publicMatches = if (fullMatch) emptyList()
+-            else finish(publicTitles, if (direct.isEmpty() && fallback.isEmpty()) 1_500L else 120L)
++        val publicMatches = optional { publicTitles.await() }.orEmpty()
+         val verified = if (type == "tv" && PcoreTitleQuery.matchesNewDaughters(words)) {
+             val row = buildJsonObject {
+                 put("id",234291)
+--- a/app/src/main/java/com/nuvio/capsule/CapsuleTrailer.kt
++++ b/app/src/main/java/com/nuvio/capsule/CapsuleTrailer.kt
+@@ -79,9 +79,10 @@
+                         // Try each available transport before spending all attempts on MP4 variants.
+                         val distinct = (resolved.distinctBy { it.mime } + resolved).distinctBy { it.url }
+                         for (stream in distinct.asSequence().filter { it.url !in excluded && seen.add(it.url) }.take(4)) {
+-                            when (withTimeoutOrNull(3_500L) { http.probeTrailerMedia(stream) }
++                            var verified = stream
++                            when (withTimeoutOrNull(3_500L) { http.probeTrailerMedia(stream) { verified = it } }
+                                 ?: TrailerHttpPolicy.Decision.STOP) {
+-                                TrailerHttpPolicy.Decision.ACCEPT -> { winner = stream to candidate.second; break }
++                                TrailerHttpPolicy.Decision.ACCEPT -> { winner = verified to candidate.second; break }
+                                 TrailerHttpPolicy.Decision.INVALID -> Unit
+                                 TrailerHttpPolicy.Decision.STOP -> { denied = true; break }
+                             }
+@@ -123,10 +124,14 @@
+ 
+     private suspend fun okSearch(query: String): List<Candidate> {
+         val url = endpoint("https://ok.ru/video/search", mapOf("st.cmd" to "anonymVideo", "st.ft" to "search", "st.gsq" to query, "st.m" to "SEARCH"))
+-        val html = http.read(Request.Builder().url(url), limit = 3_000_000, sameHostRedirects = true)
+-        val data = parse(Jsoup.parse(html).selectFirst("video-search-result[data-props]")?.attr("data-props").orEmpty()) ?: return emptyList()
+-        return data.obj("videos")?.rows("list").orEmpty().take(30).mapNotNull { row ->
+-            val movie = row.obj("movie") ?: return@mapNotNull null
++        val html = http.read(Request.Builder().url(url), limit = 6_000_000, sameHostRedirects = true)
++        val rows = Jsoup.parse(html).select("[data-props]").asSequence()
++            .map { it.attr("data-props") }.filter { "videos" in it }.mapNotNull(::parse)
++            .flatMap { block ->
++                (block.obj("videos")?.rows("list").orEmpty() + block.rows("videos")).asSequence()
++            }.take(40).toList()
++        return rows.mapNotNull { row ->
++            val movie = row.obj("movie") ?: row
+             val id = movie.str("id").takeIf { it.matches(Regex("-?[0-9]{1,20}")) } ?: return@mapNotNull null
+             if (movie.str("blocked") in setOf("1", "true") || movie.str("provider").replace("_", "").uppercase() !in setOf("", "UPLOADEDODKL", "LIVETVAPP")) return@mapNotNull null
+             Candidate(TrailerProvider.OK, id, row.str("name").ifBlank { movie.str("title") }, (movie.str("duration").toIntOrNull() ?: 0).let { if (it > 1000) it / 1000 else it })
+@@ -165,7 +170,7 @@
+             "content_type" to "video", "access_token" to token
+         ))
+         return read(url)?.obj("response")?.rows("catalog_videos").orEmpty().mapNotNull { row ->
+-            val video = row.obj("video") ?: return@mapNotNull null
++            val video = row.obj("video") ?: row
+             val id = "${video.str("owner_id")}_${video.str("id")}".takeIf(vkId::matches) ?: return@mapNotNull null
+             Candidate(TrailerProvider.VK, id, video.str("title"), video.str("duration").toIntOrNull() ?: 0, video.obj("files"))
+         }
+@@ -180,7 +185,9 @@
+                 if (options.str("isExternalPlayer") == "true") return emptyList()
+                 val data = options.obj("flashvars") ?: return emptyList()
+                 val metadata = data.obj("metadata") ?: parse(data.str("metadata")) ?: run {
+-                    val raw = URLDecoder.decode(data.str("metadataUrl"), "UTF-8")
++                    val source = data.str("metadataUrl")
++                    val raw = if (source.startsWith("/") || source.startsWith("https://")) source
++                        else URLDecoder.decode(source, "UTF-8")
+                     if (raw.isBlank()) return emptyList()
+                     val url = item.provider.home.toHttpUrl().resolve(raw)?.takeIf { it.isHttps && it.port == 443 && it.host in setOf("ok.ru", "www.ok.ru") && it.username.isEmpty() && it.password.isEmpty() } ?: return emptyList()
+                     read(url, referer = item.provider.home, form = mapOf("st.location" to data.str("location")))
+@@ -202,7 +209,9 @@
+                 (one + raw + (video.str("id") to 0)).mapNotNull { (url, rank) -> media(item.provider, url, rank) }
+             }
+             TrailerProvider.VK -> {
+-                val files = item.details ?: run {
++                val files = item.details?.takeIf { fs ->
++                    fs.keys.any { key -> (key.startsWith("mp4_") || key == "hls" || key == "dash") && fs.str(key).isNotBlank() }
++                } ?: run {
+                     val token = vkToken() ?: return emptyList()
+                     read(endpoint("https://api.vk.com/method/video.getByIds", mapOf("v" to "5.282", "client_id" to "52461373")),
+                         form = mapOf("access_token" to token, "videos" to item.id, "video_fields" to "files"))
+--- a/app/src/main/java/com/nuvio/capsule/PublicContentClient.kt
++++ b/app/src/main/java/com/nuvio/capsule/PublicContentClient.kt
+@@ -48,7 +48,7 @@
+ 
+     private data class TrailerResponse(val status: Int, val contentType: String?, val location: String?)
+ 
+-    suspend fun probeTrailerMedia(stream: TrailerStream): TrailerHttpPolicy.Decision {
++    suspend fun probeTrailerMedia(stream: TrailerStream, onVerified: (TrailerStream) -> Unit = {}): TrailerHttpPolicy.Decision {
+         var url = stream.url.toHttpUrlOrNull()?.takeIf(stream.provider::acceptsMedia)
+             ?: return TrailerHttpPolicy.Decision.INVALID
+         repeat(3) {
+@@ -59,7 +59,16 @@
+                     ?: return TrailerHttpPolicy.Decision.STOP
+                 url = target
+             } else {
+-                val decision = TrailerHttpPolicy.classify(response.status, response.contentType, stream.mime)
++                // A CDN may switch an extensionless stream from MP4 to a manifest.
++                // Use the verified transport both for classification and for Media3.
++                val format = when (response.contentType?.substringBefore(';')?.trim()?.lowercase()) {
++                    "application/vnd.apple.mpegurl", "application/x-mpegurl", "audio/mpegurl", "audio/x-mpegurl", "application/mpegurl" -> "application/x-mpegURL"
++                    "application/dash+xml" -> "application/dash+xml"
++                    "video/mp4", "application/mp4" -> "video/mp4"
++                    else -> stream.mime
++                }
++                val decision = TrailerHttpPolicy.classify(response.status, response.contentType, format)
++                if (decision == TrailerHttpPolicy.Decision.ACCEPT) onVerified(stream.copy(mime = format))
+                 android.util.Log.d("PcoreTrailer", "Public media check: " + stream.provider.name +
+                     " HTTP " + response.status + " " + decision.name)
+                 return decision
+--- a/app/src/main/java/com/nuvio/tv/ui/navigation/NuvioNavHost.kt
++++ b/app/src/main/java/com/nuvio/tv/ui/navigation/NuvioNavHost.kt
+@@ -126,7 +126,7 @@
+             if (isStreamToPlayer(from, to) && isAutoPlayNav) {
+                 EnterTransition.None
+             } else if (to == Screen.Detail.route) {
+-                fadeIn(animationSpec = tween(240, easing = androidx.compose.animation.core.FastOutSlowInEasing))
++                fadeIn(animationSpec = tween(155, easing = androidx.compose.animation.core.LinearOutSlowInEasing))
+             } else {
+                 fadeIn(animationSpec = tween(260))
+             }
+--- a/app/src/main/java/com/nuvio/tv/ui/screens/detail/HeroSection.kt
++++ b/app/src/main/java/com/nuvio/tv/ui/screens/detail/HeroSection.kt
+@@ -113,6 +113,7 @@
+     isMovieWatchedPending: Boolean,
+     onToggleMovieWatched: () -> Unit,
+     trailerAvailable: Boolean = false,
++    trailerPending: Boolean = false,
+     onTrailerClick: () -> Unit = {},
+     showRandomEpisodeButton: Boolean = false,
+     episodeShuffle: com.nuvio.tv.domain.model.EpisodeShuffleSettings = com.nuvio.tv.domain.model.EpisodeShuffleSettings(),
+@@ -271,6 +272,27 @@
+                             }
+                         )
+ 
++                        if (trailerAvailable) {
++                            Button(
++                                onClick = onTrailerClick,
++                                modifier = Modifier.onFocusChanged { if (it.isFocused) onHeroActionFocused() }
++                                    .focusProperties { up = FocusRequester.Cancel },
++                                colors = ButtonDefaults.colors(
++                                    containerColor = Color.White.copy(alpha = 0.16f),
++                                    focusedContainerColor = Color.White,
++                                    contentColor = Color.White,
++                                    focusedContentColor = Color.Black
++                                ),
++                                shape = ButtonDefaults.shape(shape = CircleShape),
++                                contentPadding = PaddingValues(horizontal = 18.dp, vertical = 14.dp)
++                            ) {
++                                Icon(painter = trailerPainter, contentDescription = null, modifier = Modifier.size(18.dp))
++                                Spacer(Modifier.size(8.dp))
++                                Text(if (trailerPending) "Поиск…" else "Трейлер",
++                                    style = MaterialTheme.typography.labelLarge, maxLines = 1)
++                            }
++                        }
++
+                         ActionIconButton(
+                             icon = if (isInLibrary) Icons.Default.Check else null,
+                             painter = if (!isInLibrary) {
+@@ -314,15 +336,6 @@
+                             )
+                         }
+ 
+-                        if (trailerAvailable) {
+-                            ActionIconButtonPainter(
+-                                painter = trailerPainter,
+-                                contentDescription = stringResource(R.string.hero_play_trailer),
+-                                onClick = onTrailerClick,
+-                                onFocused = onHeroActionFocused
+-                            )
+-                        }
+-
+                         if (showRandomEpisodeButton) {
+                             ActionIconButton(
+                                 icon = if (episodeShuffle.enabled) Icons.Default.Stop else Icons.Default.Shuffle,
+@@ -469,7 +482,7 @@
+                 }
+             ),
+         colors = ButtonDefaults.colors(
+-            containerColor = androidx.compose.ui.graphics.Color.White,
++            containerColor = androidx.compose.ui.graphics.Color.White.copy(alpha = 0.83f),
+             focusedContainerColor = androidx.compose.ui.graphics.Color.White,
+             contentColor = androidx.compose.ui.graphics.Color.Black,
+             focusedContentColor = androidx.compose.ui.graphics.Color.Black
+@@ -527,10 +540,10 @@
+             }
+             .focusProperties { up = FocusRequester.Cancel },
+         colors = IconButtonDefaults.colors(
+-            containerColor = NuvioTheme.colors.BackgroundCard,
+-            focusedContainerColor = NuvioTheme.colors.Secondary,
++            containerColor = Color.White.copy(alpha = 0.14f),
++            focusedContainerColor = Color.White,
+             contentColor = NuvioTheme.colors.TextPrimary,
+-            focusedContentColor = NuvioTheme.colors.OnSecondary
++            focusedContentColor = Color.Black
+         ),
+         border = IconButtonDefaults.border(
+             focusedBorder = Border(
+@@ -627,9 +640,9 @@
+             },
+         colors = IconButtonDefaults.colors(
+             containerColor = if (selected) selectedContainerColor else NuvioTheme.colors.BackgroundCard,
+-            focusedContainerColor = NuvioTheme.colors.Secondary,
++            focusedContainerColor = Color.White,
+             contentColor = if (selected) selectedContentColor else NuvioTheme.colors.TextPrimary,
+-            focusedContentColor = NuvioTheme.colors.OnSecondary
++            focusedContentColor = Color.Black
+         ),
+         border = IconButtonDefaults.border(
+             focusedBorder = Border(
+--- a/app/src/main/java/com/nuvio/tv/ui/screens/detail/MetaDetailsScreen.kt
++++ b/app/src/main/java/com/nuvio/tv/ui/screens/detail/MetaDetailsScreen.kt
+@@ -671,32 +671,7 @@
+                 if (playOnLoad && !playOnLoadReturnContentRevealed) {
+                     PlaybackHandoffBackdrop(backdropUrl = heroBackdropUrl)
+                 } else {
+-                    if (!heroBackdropUrl.isNullOrBlank()) {
+-                        val localContext = LocalContext.current
+-                        val localDensity = LocalDensity.current
+-                        val configuration = LocalConfiguration.current
+-                        val loadingBackdropWidthPx = remember(configuration, localDensity) {
+-                            with(localDensity) { configuration.screenWidthDp.dp.roundToPx() }
+-                        }
+-                        val loadingBackdropHeightPx = remember(configuration, localDensity) {
+-                            with(localDensity) { configuration.screenHeightDp.dp.roundToPx() }
+-                        }
+-                        val loadingBackdropRequest = remember(localContext, heroBackdropUrl, loadingBackdropWidthPx, loadingBackdropHeightPx) {
+-                            ImageRequest.Builder(localContext)
+-                                .data(heroBackdropUrl)
+-                                .crossfade(false)
+-                                .size(width = loadingBackdropWidthPx, height = loadingBackdropHeightPx)
+-                                .build()
+-                        }
+-                        AsyncImage(
+-                            model = loadingBackdropRequest,
+-                            contentDescription = null,
+-                            modifier = Modifier.fillMaxSize(),
+-                            contentScale = ContentScale.Crop,
+-                            alignment = Alignment.TopEnd
+-                        )
+-                    }
+-                    MetaDetailsSkeleton(backdropAware = !heroBackdropUrl.isNullOrBlank())
++                    DetailLoadingBackdrop(heroBackdropUrl)
+                 }
+             }
+             uiState.error != null -> {
+@@ -1020,6 +995,8 @@
+                     showTrailerControls = uiState.showTrailerControls,
+                     hideLogoDuringTrailer = uiState.hideLogoDuringTrailer,
+                     trailerButtonEnabled = uiState.trailerButtonEnabled,
++                    resolvingTrailer = uiState.isTrailerLoading,
++                    awaitDetailRows = viewModel::awaitDetailRows,
+                     isSharedTrailerOverlayVisible = uiState.isSharedTrailerOverlayVisible,
+                     isSharedTrailerLoading = uiState.isSharedTrailerLoading,
+                     sharedTrailerUrl = uiState.sharedTrailerUrl,
+@@ -1320,6 +1297,8 @@
+     showTrailerControls: Boolean,
+     hideLogoDuringTrailer: Boolean,
+     trailerButtonEnabled: Boolean,
++    resolvingTrailer: Boolean,
++    awaitDetailRows: suspend () -> Unit,
+     isSharedTrailerOverlayVisible: Boolean,
+     isSharedTrailerLoading: Boolean,
+     sharedTrailerUrl: String?,
+@@ -1354,6 +1333,78 @@
+     onNavigateToDetail: (itemId: String, itemType: String, addonBaseUrl: String?) -> Unit = { _, _, _ -> },
+     onPosterLongPress: (MetaPreview) -> Unit = {}
+ ) {
++    val remoteDetails by androidx.compose.runtime.key(meta.id, meta.apiType, meta.imdbId, meta.genres) {
++        androidx.compose.runtime.produceState<com.nuvio.tv.ui.screens.collection.DetailDiscoveryPreparation.Sources<MetaPreview>?>(null, meta.id) {
++        val pending = kotlinx.coroutines.coroutineScope {
++            val local = launch { awaitDetailRows() }
++            val remote = com.nuvio.tv.ui.screens.collection.DetailDiscoveryPreparation.load(
++            franchise = { catalogFranchise(meta.apiType,meta.id,meta.imdbId) },
++            candidates = { catalogSimilar(meta.apiType,meta.id,meta.imdbId,meta.genres) },
++            tags = { discoveryTags(meta.apiType,meta.id,meta.imdbId) }
++            )
++            local.join()
++            remote
++        }
++        value = pending
++        }
++    }
++    val preparedRows by androidx.compose.runtime.key(meta.id, meta.apiType) {
++    androidx.compose.runtime.produceState<Pair<List<MetaPreview>, List<MetaPreview>>?>(
++        null, remoteDetails, meta.genres, meta.runtime, meta.cast, moreLikeThis, collection, relatedWatchedStatus, recommendationTasteGenres
++    ) {
++        val prepared = remoteDetails ?: return@produceState
++        val providerSimilar = prepared.candidates
++        val titleHits = (collection+prepared.franchise).distinctBy { it.id }
++        val targetTags = prepared.tags
++        val profiles = try { kotlinx.coroutines.withTimeoutOrNull(700) {
++            discoveryProfiles((moreLikeThis+providerSimilar).distinctBy { it.id }.take(2))
++        }.orEmpty() } catch (cancelled: kotlinx.coroutines.CancellationException) {
++            throw cancelled
++        } catch (_: Exception) { emptyMap() }
++        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
++        fun candidate(item: MetaPreview, related: Boolean = false) = DiscoveryPolicy.Candidate(
++            DiscoveryPolicy.aliases(item.apiType, item.id, item.imdbId),
++            item.genres,
++            relatedWatchedStatus["${item.id}|${item.apiType}"] == true ||
++                (item.imdbId?.let { relatedWatchedStatus["$it|${item.apiType}"] } == true),
++            providerRelated = related,
++            profile = profiles[item.id] ?: DiscoveryPolicy.Profile(item.runtime, item.description, item.ageRating, tags = item.genres)
++        )
++        val profile = DiscoveryPolicy.Profile(meta.runtime, meta.description, meta.ageRating, meta.cast, meta.genres + targetTags)
++        val current = DiscoveryPolicy.aliases(meta.apiType, meta.id, meta.imdbId)
++        fun compatible(item: MetaPreview) = DiscoveryPolicy.sameMediaFamily(meta.apiType, meta.genres, item.apiType, item.genres)
++        val explicit = titleHits.filter { DiscoveryPolicy.mediaKind(it.apiType) == DiscoveryPolicy.mediaKind(meta.apiType) }
++        val provider = (providerSimilar + moreLikeThis).filter(::compatible).distinctBy { it.id }
++        // Only verified parts belong to the franchise. In particular a
++        // one-item recommendation list must not lose its only candidate.
++        val near = explicit
++        val remainder = provider
++        val all = near + remainder
++        val ranked = DiscoveryPolicy.rank(current, meta.genres, recommendationTasteGenres,
++            near.map { candidate(it) }, remainder.map { candidate(it, related = true) }, profile)
++        val verifiedParts = explicit.filter { item ->
++            DiscoveryPolicy.aliases(item.apiType,item.id,item.imdbId).none(current::contains)
++        }
++        val nearItems = (verifiedParts.sortedWith(compareBy<MetaPreview> { it.releaseInfo.orEmpty().take(4).toIntOrNull() ?: Int.MAX_VALUE }.thenBy { it.releaseInfo.orEmpty() }) + ranked.similar.map(all::get)).distinctBy { it.id }.take(32)
++        val nearAliases = nearItems.flatMap { DiscoveryPolicy.aliases(it.apiType,it.id,it.imdbId) }.toSet()
++        val recommendations = ranked.recommended.map(all::get).filter { item ->
++            DiscoveryPolicy.aliases(item.apiType,item.id,item.imdbId).none(nearAliases::contains)
++        }
++        nearItems to recommendations
++        }
++    }
++    }
++
++    val discoveryRows = preparedRows
++    if (discoveryRows == null) {
++        DetailLoadingBackdrop(heroBackdropUrl ?: meta.backdropUrl)
++        return
++    }
++    val entrance = remember(meta.id) { androidx.compose.animation.core.Animatable(0f) }
++    LaunchedEffect(entrance) {
++        entrance.animateTo(1f, androidx.compose.animation.core.tween(300,
++            easing = androidx.compose.animation.core.CubicBezierEasing(0.18f, 0.76f, 0.20f, 1f)))
++    }
+     val playbackAvailability = LocalPlaybackAvailability.current
+     val canLoadMoreComments = commentsCurrentPage in 1 until commentsPageCount
+     val selectedCommentIndex = remember(comments, selectedComment?.id) {
+@@ -1923,63 +1974,6 @@
+             meta.apiType in listOf("series", "tv")
+     }
+     val hasCastSection = directorWriterMembers.isNotEmpty() || normalCastMembers.isNotEmpty()
+-    val remoteDetails by androidx.compose.runtime.key(meta.id, meta.apiType, meta.imdbId, meta.genres) {
+-        androidx.compose.runtime.produceState<com.nuvio.tv.ui.screens.collection.DetailDiscoveryPreparation.Sources<MetaPreview>?>(null, meta.id) {
+-        value = com.nuvio.tv.ui.screens.collection.DetailDiscoveryPreparation.load(
+-            franchise = { catalogFranchise(meta.apiType,meta.id,meta.imdbId) },
+-            candidates = { catalogSimilar(meta.apiType,meta.id,meta.imdbId,meta.genres) },
+-            tags = { discoveryTags(meta.apiType,meta.id,meta.imdbId) },
+-            onPartial = { partial -> value = partial }
+-        )
+-        }
+-    }
+-    val preparedRows by androidx.compose.runtime.key(meta.id, meta.apiType) {
+-    androidx.compose.runtime.produceState<Pair<List<MetaPreview>, List<MetaPreview>>?>(
+-        null, remoteDetails, meta.genres, meta.runtime, meta.cast, moreLikeThis, collection, relatedWatchedStatus, recommendationTasteGenres
+-    ) {
+-        val prepared = remoteDetails ?: com.nuvio.tv.ui.screens.collection.DetailDiscoveryPreparation.Sources<MetaPreview>(emptyList(),emptyList(),emptyList())
+-        val providerSimilar = prepared.candidates
+-        val titleHits = (collection+prepared.franchise).distinctBy { it.id }
+-        val targetTags = prepared.tags
+-        val profiles = if (remoteDetails == null) emptyMap() else kotlinx.coroutines.withTimeoutOrNull(700) {
+-            discoveryProfiles((moreLikeThis+providerSimilar).distinctBy { it.id }.take(2))
+-        }.orEmpty()
+-        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+-        fun candidate(item: MetaPreview, related: Boolean = false) = DiscoveryPolicy.Candidate(
+-            DiscoveryPolicy.aliases(item.apiType, item.id, item.imdbId),
+-            item.genres,
+-            relatedWatchedStatus["${item.id}|${item.apiType}"] == true ||
+-                (item.imdbId?.let { relatedWatchedStatus["$it|${item.apiType}"] } == true),
+-            providerRelated = related,
+-            profile = profiles[item.id] ?: DiscoveryPolicy.Profile(item.runtime, item.description, item.ageRating, tags = item.genres)
+-        )
+-        val profile = DiscoveryPolicy.Profile(meta.runtime, meta.description, meta.ageRating, meta.cast, meta.genres + targetTags)
+-        val current = DiscoveryPolicy.aliases(meta.apiType, meta.id, meta.imdbId)
+-        fun compatible(item: MetaPreview) = DiscoveryPolicy.sameMediaFamily(meta.apiType, meta.genres, item.apiType, item.genres)
+-        val explicit = titleHits.filter { DiscoveryPolicy.mediaKind(it.apiType) == DiscoveryPolicy.mediaKind(meta.apiType) }
+-        val provider = (providerSimilar + moreLikeThis).filter(::compatible).distinctBy { it.id }
+-        // Only verified parts belong to the franchise. In particular a
+-        // one-item recommendation list must not lose its only candidate.
+-        val near = explicit
+-        val remainder = provider
+-        val all = near + remainder
+-        val ranked = DiscoveryPolicy.rank(current, meta.genres, recommendationTasteGenres,
+-            near.map { candidate(it) }, remainder.map { candidate(it, related = true) }, profile)
+-        val verifiedParts = explicit.filter { item ->
+-            DiscoveryPolicy.aliases(item.apiType,item.id,item.imdbId).none(current::contains)
+-        }
+-        val nearItems = (verifiedParts.sortedWith(compareBy<MetaPreview> { it.releaseInfo.orEmpty().take(4).toIntOrNull() ?: Int.MAX_VALUE }.thenBy { it.releaseInfo.orEmpty() }) + ranked.similar.map(all::get)).distinctBy { it.id }.take(32)
+-        val nearAliases = nearItems.flatMap { DiscoveryPolicy.aliases(it.apiType,it.id,it.imdbId) }.toSet()
+-        val recommendations = ranked.recommended.map(all::get).filter { item ->
+-            DiscoveryPolicy.aliases(item.apiType,item.id,item.imdbId).none(nearAliases::contains)
+-        }
+-        if (nearItems.isEmpty() && recommendations.isEmpty() && remoteDetails == null) null
+-        else nearItems to recommendations
+-        }
+-    }
+-    }
+-
+-    val discoveryRows = preparedRows ?: (emptyList<MetaPreview>() to emptyList<MetaPreview>())
+     val recommendedListState = rememberLazyListState(prefetchStrategy = nestedPrefetchStrategy)
+     val recommendedSectionFocusRequester = remember { FocusRequester() }
+     val hasMoreLikeThisSection = discoveryRows.first.isNotEmpty()
+@@ -2459,6 +2453,12 @@
+             modifier = Modifier
+                 .fillMaxSize()
+                 .recompositionHighlighter()
++                .graphicsLayer {
++                    val t = entrance.value
++                    translationY = (1f - t) * 12.dp.toPx()
++                    alpha = t
++                    compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
++                }
+                 .fadeBelowHero(listState, belowHeroAlpha)
+                 .onPreviewKeyEvent { event ->
+                     val native = event.nativeKeyEvent
+@@ -2621,8 +2621,8 @@
+                         tmdbRating = tmdbRating.takeIf { showStandardOverallRatings },
+                         showFullReleaseDate = showFullReleaseDate,
+                         trailerAvailable = (com.nuvio.tv.core.build.AppFeaturePolicy.inAppTrailerPlaybackEnabled &&
+-                            meta.apiType in setOf("movie", "series", "tv") && meta.name.isNotBlank()) ||
+-                            (trailerButtonEnabled && !trailerUrl.isNullOrBlank()),
++                            meta.name.isNotBlank()) || (trailerButtonEnabled && !trailerUrl.isNullOrBlank()),
++                        trailerPending = resolvingTrailer,
+                         onTrailerClick = onTrailerButtonClick,
+                         showRandomEpisodeButton = showRandomEpisodeButton,
+                         onRandomEpisodeClick = {
+@@ -3322,6 +3322,14 @@
+ }
+ 
+ @Composable
++private fun DetailLoadingBackdrop(url: String?) {
++    PlaybackHandoffBackdrop(url)
++    Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.46f))) {
++        MetaDetailsSkeleton(backdropAware = !url.isNullOrBlank())
++    }
++}
++
++@Composable
+ private fun PlaybackHandoffBackdrop(backdropUrl: String?) {
+     Box(
+         modifier = Modifier
+--- a/app/src/main/java/com/nuvio/tv/ui/screens/detail/MetaDetailsViewModel.kt
++++ b/app/src/main/java/com/nuvio/tv/ui/screens/detail/MetaDetailsViewModel.kt
+@@ -1116,7 +1116,20 @@
+         }
+     }
+ 
++    private var enrichmentReady = kotlinx.coroutines.CompletableDeferred<Unit>()
++
++    internal suspend fun awaitDetailRows() {
++        withTimeoutOrNull(5_600L) {
++            enrichmentReady.await()
++            collectionJob?.join()
++            moreLikeThisJob?.join()
++        }
++    }
++
+     private suspend fun applyMetaWithEnrichment(meta: Meta) {
++        val ready = kotlinx.coroutines.CompletableDeferred<Unit>()
++        enrichmentReady.complete(Unit)
++        enrichmentReady = ready
+         if (!isServerItem) loadMoreLikeThisAsync(meta)
+         syncEffectiveContentId(meta)
+         val cachedNextToWatch = metaDetailsSessionState.getNextToWatch(
+@@ -1126,7 +1139,11 @@
+             contentType = meta.apiType
+         )?.resolveForMeta(meta)
+         applyMeta(meta, initialNextToWatch = cachedNextToWatch)
+-        val enriched = if (isServerItem) meta else enrichMeta(meta)
++        val enriched = try {
++            if (isServerItem) meta else enrichMeta(meta)
++        } finally {
++            ready.complete(Unit)
++        }
+         if (enriched != meta) {
+             syncEffectiveContentId(enriched)
+             _uiState.update { current ->
+@@ -3008,7 +3025,7 @@
+     private var trailerLookupManual = false
+ 
+     private fun fetchTrailerUrl(playWhenReady: Boolean = false) {
+-        if (isServerItem) return
++        if (!playWhenReady && (isServerItem || !trailerAutoplayEnabled)) return
+         val meta = _uiState.value.meta ?: return
+         val identity = meta.apiType to meta.id
+         if (trailerFetchJob?.isActive == true && trailerLookupIdentity == identity &&
+@@ -3033,7 +3050,8 @@
+                     tmdbService.ensureTmdbId(meta.id, meta.apiType, fallbackImdbId = meta.imdbId)
+                 }
+ 
+-            val source = if (AppFeaturePolicy.inAppTrailerPlaybackEnabled) {
++            val source = withTimeoutOrNull(24_000L) {
++            if (AppFeaturePolicy.inAppTrailerPlaybackEnabled) {
+                 trailerService.getTrailerPlaybackSource(
+                     title = meta.name,
+                     year = year,
+@@ -3060,6 +3078,7 @@
+                 }
+                 externalUrl?.let { com.nuvio.tv.data.trailer.TrailerPlaybackSource(videoUrl = it) }
+             }
++            }
+             val current = _uiState.value.meta
+             if (current?.id != meta.id || current.apiType != meta.apiType) return@launch
+             val url = source?.videoUrl
+@@ -3081,7 +3100,7 @@
+             }
+ 
+             if (playWhenReady) {
+-                if (url != null) handleTrailerButtonClick()
++                if (url != null) handleTrailerButtonClick(resolved = true)
+                 else showMessage(localizedContext.getString(R.string.pcore_trailer_no_result), isError = true)
+             } else if (url != null && isPlayButtonFocused && AppFeaturePolicy.inAppTrailerPlaybackEnabled) {
+                 startIdleTimer()
+@@ -3160,8 +3179,9 @@
+     }
+ 
+     private var manualTrailerRetry = false
+-    private fun handleTrailerButtonClick() {
+-        manualTrailerRetry = false
++    private fun handleTrailerButtonClick(resolved: Boolean = false) {
++        if (!resolved && trailerFetchJob?.isActive == true && trailerLookupManual) return
++        if (!resolved) manualTrailerRetry = false
+         val state = _uiState.value
+         if (state.trailerUrl.isNullOrBlank()) {
+             if (AppFeaturePolicy.inAppTrailerPlaybackEnabled) {
+@@ -3193,7 +3213,8 @@
+         handleTrailerEnded()
+         _uiState.update { it.copy(trailerUrl = null, trailerAudioUrl = null, isTrailerLoading = false) }
+         if (state.showTrailerControls && !manualTrailerRetry && state.trailerUrl != null &&
+-            listOf("400","404","410").any { code.contains(it) } &&
++            (code in setOf("HTTP_400","HTTP_404","HTTP_410") ||
++                code.contains("DECOD") || code.contains("PARSING") || code.contains("TIMEOUT")) &&
+             com.nuvio.capsule.CapsuleSources.existing()?.markInvalidTrailer(state.trailerUrl) == true) {
+             manualTrailerRetry = true
+             fetchTrailerUrl(playWhenReady = true)
+--- a/app/src/main/java/com/nuvio/tv/ui/screens/search/SearchViewModel.kt
++++ b/app/src/main/java/com/nuvio/tv/ui/screens/search/SearchViewModel.kt
+@@ -263,14 +263,12 @@
+                 query = query,
+                 suggestions = if (trimmedInput.length < MIN_SEARCH_QUERY_LENGTH) emptyList() else narrowed,
+                 error = null,
+-                isSearching = false,
+-                // Keep whatever is on screen while a keystroke waits to run. Clearing here flashed
+-                // the no-results state on every letter, because on a remote each letter outlasts the
+-                // debounce. The screen renders skeleton rows for this window instead.
+-                catalogRows = if (trimmedInput.length < MIN_SEARCH_QUERY_LENGTH) emptyList() else it.catalogRows
++                isSearching = trimmedInput.length >= MIN_SEARCH_QUERY_LENGTH,
++                catalogRows = emptyList()
+             )
+         }
+ 
++        lastCompletedRequestKey = null
+         // Drop in-flight requests for the previous keystroke before scheduling the next run.
+         cancelSearchRun()
+ 
+@@ -463,10 +461,11 @@
+         cancelSearchRun()
+         val generation = searchGeneration
+         activeSearchQuery = query
++        _uiState.update { it.copy(isSearching = true, error = null, catalogRows = emptyList()) }
+ 
+         val job = viewModelScope.launch {
+             val addons = try {
+-                searchAddons()
++                kotlinx.coroutines.withTimeoutOrNull(6_000L) { searchAddons() } ?: error("Каталоги не ответили")
+             } catch (e: CancellationException) {
+                 throw e
+             } catch (e: Exception) {
+@@ -489,6 +488,7 @@
+             val alreadySatisfied = requestKey == lastRequestKey &&
+                 (requestKey == lastCompletedRequestKey || activeSearchJobs.any { it.isActive })
+             if (alreadySatisfied) {
++                updateCatalogRowsNow(settled = true)
+                 // An explicit submit that lands on a query the live search already finished still
+                 // counts as a search the user confirmed, so remember it instead of skipping out
+                 // of the history save below.
+@@ -535,64 +535,20 @@
+                 }
+             }
+ 
+-            // Emit placeholder rows with shimmer items so the UI shows
+-            // skeleton rows immediately instead of a spinner.
+-            val placeholderRows = searchTargets.map { (addon, catalog) ->
+-                val key = catalogKey(
+-                    addonId = addon.id,
+-                    addonBaseUrl = addon.baseUrl,
+-                    type = catalog.apiType,
+-                    catalogId = catalog.id
+-                )
+-                val fakeItems = (0 until 8).map { i ->
+-                    MetaPreview(
+-                        id = "__placeholder_${key}_$i",
+-                        type = ContentType.fromString(catalog.apiType),
+-                        rawType = catalog.apiType,
+-                        name = " ",
+-                        poster = PLACEHOLDER_IMAGE_URL,
+-                        posterShape = PosterShape.POSTER,
+-                        background = null,
+-                        logo = null,
+-                        description = null,
+-                        releaseInfo = " ",
+-                        imdbRating = null,
+-                        genres = emptyList()
+-                    )
+-                }
+-                CatalogRow(
+-                    addonId = addon.id,
+-                    addonName = addon.displayName,
+-                    addonBaseUrl = addon.baseUrl,
+-                    catalogId = catalog.id,
+-                    catalogName = catalog.name,
+-                    type = ContentType.fromString(catalog.apiType),
+-                    rawType = catalog.apiType,
+-                    items = fakeItems,
+-                    isLoading = true,
+-                    hasMore = false,
+-                    currentPage = 0,
+-                    supportsSkip = false,
+-                    skipStep = 0,
+-                    extraArgs = emptyMap()
+-                )
+-            }
+-            // Only shimmer when there is nothing real to look at. If the previous query's results
+-            // are still up, they stay until this query's results replace them, so refining a search
+-            // is a single swap rather than results -> shimmer -> results on every letter.
+-            _uiState.update { state ->
+-                val showingRealRows = state.catalogRows.any { row ->
+-                    row.items.firstOrNull()?.id?.startsWith("__placeholder_") != true
+-                }
+-                if (showingRealRows) state else state.copy(catalogRows = placeholderRows)
+-            }
+-
++            pendingCatalogResponses = searchTargets.size
+             val jobs = searchTargets.map { (addon, catalog) ->
+                 launch {
+-                    loadCatalog(addon, catalog, query, generation)
+-                }
+-            }
+-            pendingCatalogResponses = jobs.size
++                    try {
++                        kotlinx.coroutines.withTimeoutOrNull(12_000L) {
++                            loadCatalog(addon, catalog, query, generation)
++                        }
++                    } catch (cancelled: CancellationException) {
++                        throw cancelled
++                    } catch (_: Exception) {
++                        // Other catalogs still contribute to this request.
++                    }
++                }
++            }
+             activeSearchJobs = jobs
+ 
+             // Wait for all jobs to complete so we can stop showing the global loading state.
+@@ -604,8 +560,9 @@
+                     activeSearchQuery == query &&
+                     uiState.value.submittedQuery.trim() == query
+                 ) {
+-                    lastCompletedRequestKey = requestKey
+-                    _uiState.update { it.copy(isSearching = false) }
++                    pendingCatalogResponses = 0
++                    lastCompletedRequestKey = requestKey.takeIf { catalogsMap.isNotEmpty() }
++                    updateCatalogRowsNow(settled = true)
+                     // Only explicit submit (or moving into results from the text input — see
+                     // rememberSearchFromTextInput)
+                     // writes history. Live search fires per keystroke and would otherwise record
+@@ -652,18 +609,8 @@
+                         catalogId = catalog.id
+                     )
+                     catalogsMap[key] = result.data
+-                    pendingCatalogResponses = (pendingCatalogResponses - 1).coerceAtLeast(0)
+-                    scheduleCatalogRowsUpdate()
+-                }
+-                is NetworkResult.Error -> {
+-                    if (!isCurrentSearch(generation, query)) return@collect
+-                    pendingCatalogResponses = (pendingCatalogResponses - 1).coerceAtLeast(0)
+-                    // Ignore per-catalog errors unless we have nothing to show.
+-                    if (catalogsMap.isEmpty()) {
+-                        _uiState.update { it.copy(error = result.message ?: context.getString(com.nuvio.tv.R.string.search_error_failed)) }
+-                    }
+-                    scheduleCatalogRowsUpdate()
+-                }
++                }
++                is NetworkResult.Error -> Unit
+                 NetworkResult.Loading -> {
+                     // No-op; screen shows global loading when empty.
+                 }
+@@ -747,6 +694,7 @@
+     }
+ 
+     private fun scheduleCatalogRowsUpdate() {
++        if (uiState.value.isSearching) return
+         catalogRowsUpdateJob?.cancel()
+         catalogRowsUpdateJob = viewModelScope.launch {
+             if (!hasRenderedFirstCatalog && catalogsMap.isNotEmpty()) {
+@@ -764,20 +712,10 @@
+         }
+     }
+ 
+-    private fun updateCatalogRowsNow() {
++    private fun updateCatalogRowsNow(settled: Boolean = false) {
++        if (!settled && uiState.value.isSearching) return
+         _uiState.update { state ->
+-            val orderedRows = catalogOrder.map { key ->
+-                catalogsMap[key]
+-                    ?: state.catalogRows.find {
+-                        it.stableKey() == key
+-                    }
+-            }.filterNotNull().filter { row ->
+-                // Keep placeholder rows (shimmer) and rows with real items.
+-                // Drop rows that came back empty from the API.
+-                val isPlaceholder = row.isLoading &&
+-                    row.items.firstOrNull()?.id?.startsWith("__placeholder_") == true
+-                isPlaceholder || row.items.isNotEmpty()
+-            }
++            val orderedRows = catalogOrder.mapNotNull { catalogsMap[it] }.filter { it.items.isNotEmpty() }
+             val filteredRows = if (hideUnreleasedContent) {
+                 val today = LocalDate.now()
+                 orderedRows.map { row ->
+@@ -798,6 +736,8 @@
+                     }.toMap()
+                     rankedSuggestions(mergedCatalogNames(names, filteredRows.size), state.query.trim().lowercase())
+                 } else emptyList(),
++                isSearching = if (settled) false else state.isSearching,
++                error = if (settled && catalogsMap.isEmpty()) context.getString(R.string.search_error_failed) else null,
+                 catalogRows = combinedSearchRows(filteredRows, state.submittedQuery)
+             )
+         }
