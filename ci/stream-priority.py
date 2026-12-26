@@ -79,3 +79,5 @@ for p in root.rglob('SkazRulesTest.kt'):
 import subprocess
 changes = Path(__file__).with_name("details.patch").resolve()
 subprocess.run(["patch", "--batch", "--fuzz=0", "--forward", "-p1", "-i", str(changes)], cwd=root, check=True)
+changes = Path(__file__).with_name("trailer38.patch").resolve()
+subprocess.run(["patch", "--batch", "--fuzz=0", "--forward", "-p1", "-i", str(changes)], cwd=root, check=True)

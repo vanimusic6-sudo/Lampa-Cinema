@@ -68,12 +68,12 @@ edit(p,'        val offset = next ?: return@LaunchedEffect','''        val offse
 # first page on manual retry. A new profile is a separate navigation session.
 if mobile:
     p=root/'iosApp/Configuration/Version.xcconfig'
-    edit(p,'CURRENT_PROJECT_VERSION=193','CURRENT_PROJECT_VERSION=196')
-    edit(p,'MARKETING_VERSION=1.0.34','MARKETING_VERSION=1.0.37')
+    edit(p,'CURRENT_PROJECT_VERSION=193','CURRENT_PROJECT_VERSION=197')
+    edit(p,'MARKETING_VERSION=1.0.34','MARKETING_VERSION=1.0.38')
 else:
     p=root/'app/build.gradle.kts'
-    edit(p,'versionCode = 1114','versionCode = 1117')
-    edit(p,'versionName = "1.1.34"','versionName = "1.1.37"')
+    edit(p,'versionCode = 1114','versionCode = 1118')
+    edit(p,'versionName = "1.1.34"','versionName = "1.1.38"')
     p=ui/'MainActivity.kt'
     edit(p,'Screen.SmartCollections.route','Screen.Personal.route',2)
     edit(p,'val strNavCollections = stringResource(R.string.pcore_smart_collections)','val strNavCollections = stringResource(R.string.pcore_personal_home)')
