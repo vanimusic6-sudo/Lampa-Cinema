@@ -86,4 +86,45 @@ class SeasonPlaybackTest {
         assertEquals(listOf("/direct1.mp4","/direct4.mp4"),fake.probes)
         assertEquals(1,fake.listings)
     }
+
+    @Test fun closedCatalogDoesNotRetryAnEmptyReserve() = runBlocking {
+        var attempts = 0
+        val transport = object : SkazMediaTransport {
+            override suspend fun menu(url: HttpUrl, limit: Long): String {
+                if (url.encodedPath == "/lite/events")
+                    return """[{"name":"Vibix","url":"/lite/empty"}]"""
+                attempts++
+                return "[]"
+            }
+            override suspend fun probe(url: HttpUrl, headers: Map<String,String>): String =
+                error("Empty menus cannot produce media probes")
+        }
+        val selected = SkazPlayback.Resolver(transport, CapsuleSecrets.Account("demo@example.com","fixture"),
+            MediaIdentity(tmdbId=7936, tmdbType="tv", title="Demo", season=1, episode=1),
+            false, 2160, origins=SkazRules.mirrors.take(1), preferResolution=true).find()
+        assertTrue(selected.isEmpty())
+        assertEquals(1, attempts)
+    }
+
+    @Test fun exactHitCancelsStalledSibling() = runBlocking {
+        val started = kotlinx.coroutines.CompletableDeferred<Unit>()
+        var cancelled = false
+        val hits = PcoreCompletionRace.collectUntilDeadline(listOf(0,1), 2_000L, 2,
+            grace = { items: List<String> -> if ("match" in items) 20L else null }) { provider ->
+            if (provider == 0) {
+                started.complete(Unit)
+                try {
+                    kotlinx.coroutines.delay(600)
+                    listOf("late")
+                } finally {
+                    cancelled = !kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]!!.isActive
+                }
+            } else {
+                started.await()
+                listOf("match")
+            }
+        }
+        assertEquals(listOf("match"), hits)
+        assertTrue(cancelled)
+    }
 }

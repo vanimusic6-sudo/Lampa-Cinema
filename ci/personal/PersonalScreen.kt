@@ -19,6 +19,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.font.FontWeight
@@ -70,38 +71,44 @@ private fun Shelf.symbol() = when (this) {
     Shelf.SEARCH -> Icons.Default.Search
     Shelf.SETTINGS -> Icons.Default.Settings
 }
-private val backdrop = Brush.verticalGradient(listOf(Color(0xFF172439),Color(0xFF0C111C),Color(0xFF090C12)))
+private val backdrop = Brush.verticalGradient(listOf(Color(0xFF191A1F),Color(0xFF101115),Color(0xFF090A0D)))
 private val white = Color.White
-private val faint = Color(0xFFB2C3D8)
+private val faint = Color(0xFFB8B9C1)
 
 @Composable private fun Tile(shelf:Shelf, label:String, count:Int?, selected:Boolean=false,
-    focus:FocusRequester?=null, onFocus:()->Unit={}, action:()->Unit) {
+    focus:FocusRequester?=null, onFocus:()->Unit={}, edge: Boolean? = null, action:()->Unit) {
     var highlighted by remember { mutableStateOf(false) }
-    val shade = when(shelf) {
-        Shelf.RESUME, Shelf.HISTORY, Shelf.FEED -> Color(0xFF213D58)
-        Shelf.FAVORITE, Shelf.LIKE, Shelf.PEOPLE -> Color(0xFF4B293F)
-        Shelf.PICKS, Shelf.CUSTOM, Shelf.ANIME, Shelf.CARTOONS -> Color(0xFF383459)
-        Shelf.CALENDAR, Shelf.FOLLOWING, Shelf.WAITING -> Color(0xFF164340)
-        else -> Color(0xFF1B2739)
+    val scale = androidx.compose.animation.core.animateFloatAsState(
+        targetValue = if (highlighted) 1.042f else 1f,
+        animationSpec = androidx.compose.animation.core.tween(if (highlighted) 150 else 110),
+        label = "tileFocus"
+    )
+    val ink = if (highlighted) Color(0xFF101114) else white
+    val shape = RoundedCornerShape(16.dp)
+    val shade = when {
+        highlighted -> white
+        selected -> Color(0xFF393A40)
+        else -> Color(0xFF24252A)
     }
-    val ink = if(highlighted) Color(0xFF122239) else white
-    val shape = RoundedCornerShape(15.dp)
-    Row(Modifier.fillMaxWidth().height(68.dp).clip(shape)
-        .background(if(highlighted) white else shade)
-        .border(if(selected) 2.dp else 1.dp, if(selected) Color(0xFF71E6C8) else white.copy(alpha=0.10f),shape)
+    Row(Modifier.fillMaxWidth().height(64.dp)
+        .graphicsLayer { scaleX = scale.value; scaleY = scale.value }
+        .clip(shape).background(shade)
+        .border(1.dp, white.copy(alpha = if (selected) 0.50f else 0.055f), shape)
+        .then(if(focus != null && edge != null) com.nuvio.tv.sidebarItem(focus,edge) else Modifier)
         .then(if(focus!=null) Modifier.focusRequester(focus) else Modifier)
         .onFocusChanged { highlighted=it.isFocused; if(it.isFocused) onFocus() }
         .clickable(onClick=action).padding(horizontal=13.dp),
         verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(9.dp)) {
         Icon(if(selected) Icons.Default.CheckCircle else shelf.symbol(),null,
-            tint=if(selected && !highlighted) Color(0xFF71E6C8) else ink,modifier=Modifier.size(21.dp))
+            tint=if(highlighted || selected) ink else faint,modifier=Modifier.size(21.dp))
         Text(label,Modifier.weight(1f),color=ink,fontSize=15.sp,lineHeight=18.sp,
             fontWeight=FontWeight.SemiBold,maxLines=2,overflow=TextOverflow.Ellipsis)
-        if(count!=null) Text(count.toString(),color=ink.copy(alpha=0.76f),fontSize=13.sp)
+        if(count!=null && count>0) Text(count.toString(),color=ink.copy(alpha=0.72f),fontSize=13.sp)
     }
 }
 
 @Composable private fun RequestOnce(requester:FocusRequester) {
+    if (com.nuvio.tv.LocalSidebarExpanded.current) return
     LaunchedEffect(requester) {
         repeat(4) {
             withFrameNanos { }
@@ -117,25 +124,25 @@ private val faint = Color(0xFFB2C3D8)
     var last by rememberSaveable(profile) { mutableStateOf(Shelf.RESUME.name) }
     var restore by remember(profile) { mutableStateOf(true) }
     val grid=rememberLazyGridState()
-    val groups=listOf(
+    val groups=remember(russian) { listOf(
         (if(russian) "Моё" else "My space") to listOf(Shelf.RESUME,Shelf.HISTORY,Shelf.FAVORITE,Shelf.BOOKMARKS,
             Shelf.LATER,Shelf.LIKE,Shelf.WATCHING,Shelf.PLANNED,Shelf.SEEN,Shelf.WAITING,Shelf.DROPPED,Shelf.PEOPLE),
         (if(russian) "Обновления" else "Updates") to listOf(Shelf.FOLLOWING,Shelf.CALENDAR,Shelf.FEED,Shelf.STATS),
         (if(russian) "Что посмотреть" else "Explore") to listOf(Shelf.PICKS,Shelf.CUSTOM,Shelf.MOVIES,Shelf.SERIES,
             Shelf.CARTOONS,Shelf.ANIME,Shelf.NEW,Shelf.CATALOG,Shelf.FILTER,Shelf.CLOUD,Shelf.SEARCH,Shelf.SETTINGS)
-    )
+    ) }
     LazyVerticalGrid(GridCells.Fixed(4),state=grid,modifier=Modifier.fillMaxSize().background(backdrop),
-        contentPadding=PaddingValues(start=38.dp,end=32.dp,top=16.dp,bottom=42.dp),
-        horizontalArrangement=Arrangement.spacedBy(11.dp),verticalArrangement=Arrangement.spacedBy(11.dp)) {
+        contentPadding=PaddingValues(start=52.dp,end=46.dp,top=42.dp,bottom=54.dp),
+        horizontalArrangement=Arrangement.spacedBy(14.dp),verticalArrangement=Arrangement.spacedBy(14.dp)) {
         groups.forEachIndexed { i, group ->
             item(span={GridItemSpan(maxLineSpan)}) {
-                Text(group.first,Modifier.padding(top=if(i==0) 4.dp else 10.dp,bottom=3.dp),
-                    color=white,fontWeight=FontWeight.Bold,fontSize=if(i==0) 29.sp else 20.sp)
+                Text(group.first,Modifier.padding(top=if(i==0) 10.dp else 15.dp,bottom=5.dp),
+                    color=white,fontWeight=FontWeight.Bold,fontSize=if(i==0) 31.sp else 21.sp)
             }
-            items(group.second,key={ it.name }) { shelf ->
+            itemsIndexed(group.second,key={ _, item -> item.name }) { index, shelf ->
                 val focus=remember { FocusRequester() }
                 if (restore && shelf.name==last) RequestOnce(focus)
-                Tile(shelf,shelf.label(russian),rows[shelf]?.size,focus=focus,onFocus={
+                Tile(shelf,shelf.label(russian),rows[shelf]?.size,focus=focus,edge=index%4==0,onFocus={
                     last=shelf.name
                     restore=false
                 }) {
@@ -203,9 +210,9 @@ private val faint = Color(0xFFB2C3D8)
                 val goal = listOf(10,50,10,10)[i]
                 Column(Modifier.fillMaxWidth().padding(bottom=10.dp).clip(RoundedCornerShape(13.dp))
                         .background(Color(0xFF1B293F)).padding(15.dp)) {
-                    Row { Text(names[i],Modifier.weight(1f),color=white); Text(if(count>=goal) "★  $count" else "$count / $goal",color=Color(0xFF85EAD0)) }
+                    Row { Text(names[i],Modifier.weight(1f),color=white); Text(if(count>=goal) "★  $count" else "$count / $goal",color=Color(0xFFE6E7EA)) }
                     Box(Modifier.padding(top=9.dp).fillMaxWidth().height(4.dp).background(white.copy(alpha=0.12f))) {
-                        Box(Modifier.fillMaxHeight().fillMaxWidth((count.toFloat()/goal).coerceIn(0f,1f)).background(Color(0xFF85EAD0)))
+                        Box(Modifier.fillMaxHeight().fillMaxWidth((count.toFloat()/goal).coerceIn(0f,1f)).background(Color(0xFFE6E7EA)))
                     }
                 }
             }
@@ -222,14 +229,15 @@ private val faint = Color(0xFFB2C3D8)
             if(shelf==Shelf.CALENDAR && subscriptions.size>capacity) Button(onClick={ capacity+=12 }) {
                 Text(if(russian) "Загрузить ещё" else "Load more")
             }
-            val restoreKey = remember(list,last) { last.takeIf { key -> list.any { it.episodeKey==key } } ?: list.firstOrNull()?.episodeKey }
+            val restoreKey = if (restore) last.takeIf { key -> list.any { it.episodeKey==key } }
+                ?: list.firstOrNull()?.episodeKey else null
             LazyVerticalGrid(GridCells.Fixed(5),state=grid,modifier=Modifier.fillMaxWidth().weight(1f),
                 contentPadding=PaddingValues(horizontal=8.dp,vertical=12.dp),
                 horizontalArrangement=Arrangement.spacedBy(17.dp),verticalArrangement=Arrangement.spacedBy(20.dp)) {
-                items(list,key={ it.episodeKey }) { title ->
+                itemsIndexed(list,key={ _, item -> item.episodeKey }) { index, title ->
                     val cardFocus = remember { FocusRequester() }
                     if(restore && title.episodeKey==restoreKey) RequestOnce(cardFocus)
-                    Column {
+                    Column(com.nuvio.tv.sidebarItem(cardFocus,index%5==0)) {
                         val item = remember(title) {
                             MetaPreview(id=title.id,type=ContentType.fromString(title.type),rawType=title.type,
                                 name=title.title,poster=title.art,posterShape=PosterShape.POSTER,
@@ -241,15 +249,15 @@ private val faint = Color(0xFFB2C3D8)
                                 else navigate(Screen.Detail.createRoute(title.id,title.type,title.source,
                                     returnFocusSeason=title.season,returnFocusEpisode=title.episode,heroBackdropUrl=title.art))
                             },onLongPress={ selected=title })
-                        val info = buildList {
+                        val info = remember(title,isHistory) { buildList {
                             if(title.extra.isNotBlank()) add(title.extra)
                             else if(isHistory && title.time>0) add(DateFormat.getDateInstance(DateFormat.SHORT).format(Date(title.time)))
                             if(title.episode!=null) add("S${title.season ?: 1} E${title.episode}")
                             if(title.active) add("${title.percent}%")
-                        }.joinToString(" · ")
+                        }.joinToString(" · ") }
                         if(info.isNotBlank()) Text(info,color=faint,fontSize=12.sp,maxLines=2)
                         if(title.active) Box(Modifier.fillMaxWidth().height(3.dp).background(white.copy(alpha=0.14f))) {
-                            Box(Modifier.fillMaxHeight().fillMaxWidth((title.percent ?: 0)/100f).background(Color(0xFF80E6CC)))
+                            Box(Modifier.fillMaxHeight().fillMaxWidth((title.percent ?: 0)/100f).background(Color(0xFFE6E7EA)))
                         }
                     }
                 }
@@ -291,8 +299,8 @@ private val faint = Color(0xFFB2C3D8)
         it!=Shelf.FOLLOWING || title.type in setOf("tv","series","anime")
     }
     Dialog(onDismissRequest=close) {
-        Column(Modifier.width(490.dp).clip(RoundedCornerShape(18.dp)).background(Color(0xFF101827)).padding(18.dp),
-            verticalArrangement=Arrangement.spacedBy(11.dp)) {
+        Column(Modifier.width(490.dp).clip(RoundedCornerShape(18.dp)).background(Color(0xFF202126)).padding(18.dp),
+            verticalArrangement=Arrangement.spacedBy(14.dp)) {
             Text(title.title,color=white,fontSize=20.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
             if(error) Text(if(russian) "Изменение не сохранено" else "Could not save change",color=Color(0xFFFFB6B6))
             if(confirm) {

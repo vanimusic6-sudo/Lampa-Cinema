@@ -22,43 +22,52 @@ p=base/'SkazPlayback.kt'; s=p.read_text(); s=edit(s,'if (family.isNotEmpty() && 
 import re
 s,n=re.subn(r'(data class Source\(val name: String, val path: HttpUrl)(\))',r'\1, val family: String = SkazRules.family(name)\2',s); assert n==1
 a=s.index('                if (!SkazRules.hasPrimary(sources.keys, series))'); b=s.index('\n            }\n            return emptyList()',a)
-s=s[:a]+'''                // Keep the established resolver and its early-success behavior within each tier.
-                if (!SkazRules.hasPrimary(sources.keys, series)) poll(7_800) {
-                    SkazRules.hasPrimary(sources.keys, series)
-                }
-                val tierAttempted = mutableSetOf<Source>()
-                suspend fun resolveTier(primary: Boolean): List<VideoServer> {
-                    repeat(3) {
-                        if (denied.get()) return emptyList()
-                        val available = sources.entries.filter {
-                            SkazRules.isPrimary(it.key) == primary && it.value !in tierAttempted
-                        }.sortedBy { SkazRules.priority(it.key, series) }.map { it.value }
-                        tierAttempted.addAll(available)
-                        if (available.isNotEmpty()) {
-                            val videos = if (preferResolution) highestQuality(origin, available) else trySources(origin, available)
-                            if (videos.isNotEmpty()) return videos
-                        }
-                        if (!pending) return emptyList()
-                        poll(2_800) { sources.entries.any {
-                            SkazRules.isPrimary(it.key) == primary && it.value !in tierAttempted
-                        } }
+s=s[:a]+'''                // Resolve each advertised path once. A late primary may arrive
+                // even while we are waiting for a reserve on a pending catalog.
+                val tried = mutableSetOf<Source>()
+                fun available(primary: Boolean) = sources.values.filter {
+                    SkazRules.isPrimary(it.family) == primary && it !in tried
+                }.sortedBy { SkazRules.priority(it.family, series) }
+
+                if (available(true).isEmpty() && pending) {
+                    poll(if (sources.isEmpty()) 4_500L else 1_400L) {
+                        available(true).isNotEmpty()
                     }
-                    return emptyList()
                 }
-                // Resolution preference must compare all providers together:
-                // a lower-priority source may be the only one offering 4K for this voice.
-                val mainVideos = if (preferResolution) {
-                    val allSources = sources.values.distinct().sortedBy { source ->
-                        SkazRules.priority(SkazRules.family(source.name), series)
+                var pollsLeft = 2
+                while (!denied.get()) {
+                    val primary = available(true)
+                    val batch = if (preferResolution) primary + available(false)
+                        else primary.ifEmpty { available(false) }
+                    if (batch.isEmpty()) {
+                        if (!pending || pollsLeft-- <= 0) break
+                        poll(1_800L) { sources.values.any { it !in tried } }
+                        continue
                     }
-                    highestQuality(origin, allSources)
-                } else resolveTier(true)
-                if (denied.get()) return emptyList()
-                if (mainVideos.isNotEmpty()) return mainVideos
-                val reserveVideos = resolveTier(false)
-                if (denied.get()) return emptyList()
-                if (reserveVideos.isNotEmpty()) return reserveVideos'''+s[b:]
+                    tried.addAll(batch)
+                    val videos = if (preferResolution) highestQuality(origin, batch)
+                        else trySources(origin, batch)
+                    if (denied.get()) return emptyList()
+                    if (videos.isNotEmpty()) return videos
+                    // A ready reserve should not wait through another polling window.
+                }
+                if (denied.get()) return emptyList()'''+s[b:]
 s=s.replace('                val attempted = mutableSetOf<Source>()\n','')
+# Candidates are already sorted by voice and height. Once a batch
+# succeeds, subsequent batches cannot improve its first playable entry
+# unless the earlier, higher-ranked probes failed.
+s=edit(s, "                for (batch in ranked.chunked(4)) {", """                for (batch in ranked.chunked(4)) {
+                    if (!allSources && manualResults.isNotEmpty()) {
+                        val best = orderAutomatic(manualResults).first()
+                        val next = batch.first()
+                        if (next.voiceRank > best.voiceOrder() ||
+                            (next.voiceRank == best.voiceOrder() && next.quality.selectionRank() <= best.rank())) break
+                    }""")
+s=edit(s, "PcoreCompletionRace.collectUntilDeadline(sources,22_000L,4,",
+          "PcoreCompletionRace.collectUntilDeadline(sources,12_000L,4,")
+s=edit(s, "entries.any { it.voiceOrder() == 50 && it.rank() >= targetRank } -> 1250L", """entries.any { it.voiceOrder() <= 6 && it.rank() >= targetRank } -> 650L
+                        entries.any { it.voiceOrder() <= 7 } -> 1_450L
+                        entries.any { it.voiceOrder() == 50 && it.rank() >= targetRank } -> 1_750L""")
 p.write_text(s)
 for p in root.rglob('SkazRulesTest.kt'):
     t=p.read_text()

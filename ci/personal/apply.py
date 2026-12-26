@@ -39,7 +39,10 @@ edit(p,'                shelf.genre != null -> "discover/$sourceType"','''      
 edit(p,'        val decorated = withTimeoutOrNull(2_000) { cub.withRegionalArtwork(items) } ?: items','''        val scoped = if (id == "cub-anime") items.filter {
             it.originalLanguage == "ja" && 16 in it.genreIds.orEmpty()
         } else items
-        val decorated = withTimeoutOrNull(2_000) { cub.withRegionalArtwork(scoped) } ?: scoped''')
+        val decorated = if (scoped.none { it.posterPath.isNullOrBlank() }) scoped
+            else withTimeoutOrNull(if (id == "cub-search") 180L else 420L) {
+                cub.withRegionalArtwork(scoped)
+            } ?: scoped''')
 p=base/'CubCatalog.kt'
 edit(p,'    suspend fun popularPage(','''    suspend fun anime(type: String, page: Int): List<AnimeDto> =
         read(type, "", mapOf("cat" to type,"sort" to "top","genre" to "16",
@@ -65,12 +68,12 @@ edit(p,'        val offset = next ?: return@LaunchedEffect','''        val offse
 # first page on manual retry. A new profile is a separate navigation session.
 if mobile:
     p=root/'iosApp/Configuration/Version.xcconfig'
-    edit(p,'CURRENT_PROJECT_VERSION=193','CURRENT_PROJECT_VERSION=194')
-    edit(p,'MARKETING_VERSION=1.0.34','MARKETING_VERSION=1.0.35')
+    edit(p,'CURRENT_PROJECT_VERSION=193','CURRENT_PROJECT_VERSION=195')
+    edit(p,'MARKETING_VERSION=1.0.34','MARKETING_VERSION=1.0.36')
 else:
     p=root/'app/build.gradle.kts'
-    edit(p,'versionCode = 1114','versionCode = 1115')
-    edit(p,'versionName = "1.1.34"','versionName = "1.1.35"')
+    edit(p,'versionCode = 1114','versionCode = 1116')
+    edit(p,'versionName = "1.1.34"','versionName = "1.1.36"')
     p=ui/'MainActivity.kt'
     edit(p,'Screen.SmartCollections.route','Screen.Personal.route',2)
     edit(p,'val strNavCollections = stringResource(R.string.pcore_smart_collections)','val strNavCollections = stringResource(R.string.pcore_personal_home)')

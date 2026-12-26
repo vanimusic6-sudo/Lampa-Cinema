@@ -166,7 +166,7 @@ s=s[:a]+'''        val strongTitleMatch = id == "cub-search" && items.any {
         }
         if (strongTitleMatch) actor.cancel()
         val credits = if (strongTitleMatch) emptyList() else try {
-            withTimeoutOrNull(4_000) { actor.await() } ?: run {
+            withTimeoutOrNull(if (items.isEmpty()) 4_000L else 450L) { actor.await() } ?: run {
                 actor.cancel()
                 emptyList()
             }

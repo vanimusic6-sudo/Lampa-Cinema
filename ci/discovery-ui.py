@@ -243,16 +243,11 @@ else:
                                 DrawerItem(
                                     route = Screen.Settings.route,""")
     # Ensure panel content is not abruptly exposed by the animated clip.
-    edit(p,"                    .graphicsLayer { alpha = 1f - sidebarMotion.value },","                    .graphicsLayer { alpha = (1f - sidebarMotion.value * 3f).coerceIn(0f, 1f) },")
+    edit(p,"                    .graphicsLayer { alpha = 1f - sidebarMotion.value },","                    .graphicsLayer { alpha = (1f - sidebarMotion.value * 1.6f).coerceIn(0f, 1f) },")
     edit(p,"                    panelShape = panelShape,\n                    drawerItemFocusRequesters","                    panelShape = panelShape,\n                    revealProgress = sidebarMotion,\n                    drawerItemFocusRequesters")
     p=ui/"ModernSidebarBlurPanel.kt"
     edit(p,"    panelShape: RoundedCornerShape,\n    drawerItemFocusRequesters","    panelShape: RoundedCornerShape,\n    revealProgress: androidx.compose.runtime.State<Float>,\n    drawerItemFocusRequesters")
-    edit(p,"                modifier = Modifier.offset(y = (-12).dp),","""                modifier = Modifier.offset(y = (-12).dp).graphicsLayer {
-                    val progress = revealProgress.value
-                    alpha = ((progress - 0.2f) / 0.65f).coerceIn(0f, 1f)
-                    translationY = 10.dp.toPx() * (1f - progress)
-                    compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
-                },""")
+    # Motion is applied once by the outer panel. Keep child text and icons together.
     # Use existing profile-scoped library and watched-state flows, no network fan-out.
     p=ui/"ui/screens/detail/MetaDetailsUiState.kt"
     edit(p,"    val relatedWatchedStatus: Map<String, Boolean> = emptyMap(),","    val relatedWatchedStatus: Map<String, Boolean> = emptyMap(),\n    val recommendationTasteGenres: List<String> = emptyList(),")

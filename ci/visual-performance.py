@@ -90,22 +90,28 @@ old = """        val known = listOfNotNull(
 new = """        val known = listOfNotNull(
             extras[FALLBACK_URL_KEY], extras["pcore_poster_alternate_0"],
             extras["pcore_poster_alternate_1"], identity?.metahub(),
-            extras["pcore_poster_alternate_2"],
-        ).distinct()
-        for (url in known.take(3)) {
-            if (url.isBlank() || !tried.add(url)) continue
-            result = withTimeoutOrNull(1_000) { tryImage(url) } ?: result
-            if (result !is ErrorResult) return result
+            extras["pcore_poster_alternate_2"]
+        )
+        suspend fun recover(urls: List<String>, limit: Long): ImageResult? {
+            for (url in urls) {
+                if (url.isBlank() || !tried.add(url)) continue
+                val next = withTimeoutOrNull(limit) { tryImage(url) } ?: continue
+                if (next !is ErrorResult) return next
+                result = next
+            }
+            return null
         }
+        withTimeoutOrNull(1_650L) { recover(known, 950L) }?.let { return it }
         if (identity == null) return result
-
-        // Resolve only after direct artwork sources fail, with a strict budget.
-        val candidates = withTimeoutOrNull(1_500) { resolve(identity) }.orEmpty()
-        for (url in candidates.take(2)) {
-            if (!tried.add(url)) continue
-            result = withTimeoutOrNull(1_500) { tryImage(url) } ?: result
-            if (result !is ErrorResult) return result
-        }"""
+        val candidates = withTimeoutOrNull(2_000L) { resolve(identity) }.orEmpty()
+        withTimeoutOrNull(1_800L) { recover(candidates, 1_150L) }?.let { return it }"""
+# Bound the primary only for posters with a recovery route. Do not affect
+# avatars, local resources, full-resolution backdrops or other requests.
+replace_once(fallback, "        var result = chain.proceed()", """        val hasBackup = identity != null || extras[FALLBACK_URL_KEY] != null ||
+            extras["pcore_poster_alternate_0"] != null
+        if (!hasBackup) return chain.proceed()
+        var result: ImageResult = withTimeoutOrNull(2_200L) { chain.proceed() }
+            ?: ErrorResult(image = null, request = request, throwable = IllegalStateException("Poster deadline"))""")
 replace_once(fallback, old, new)
 
 
@@ -145,8 +151,8 @@ if variant == "tv":
                 }.forEach { it.await() }
             }
         }""",
-        """        delay(500)
-        val sampleLimiter = kotlinx.coroutines.sync.Semaphore(if (com.nuvio.tv.ui.screens.settings.MemoryBudget.isLowRamTier) 2 else 4)
+        """        delay(1_600)
+        val sampleLimiter = kotlinx.coroutines.sync.Semaphore(if (com.nuvio.tv.ui.screens.settings.MemoryBudget.isLowRamTier) 1 else 2)
         kotlinx.coroutines.coroutineScope {
             ids.map { (type, id) ->
                 async {
@@ -240,6 +246,7 @@ if variant == "tv":
                 val rowToLoad = readCatalogRow(key) ?: return@withPermit
                 if (!rowToLoad.hasMore) return@withPermit
                 val addon = addonsCache.find { it.id == addonId } ?: return@withPermit
+                withTimeoutOrNull(12_000L) {
                 catalogRepository.getCatalog(
                     addonBaseUrl = addon.baseUrl,
                     addonId = addon.id,
@@ -259,16 +266,17 @@ if variant == "tv":
                             onCatalogRowItemsChanged(key)
                         }
                         is NetworkResult.Error -> {
-                            Log.w(HomeViewModel.TAG, "Failed to load next catalog page: " + result)
+                            Log.w(HomeViewModel.TAG, "Failed to load next catalog page")
                         }
                         NetworkResult.Loading -> Unit
                     }
                 }
             }
+            }
         } finally {
             if (catalogPageLoadTokens.remove(key, requestToken)) {
-                _loadingCatalogs.update { it - key }
                 if (generation == catalogLoadGeneration) {
+                    _loadingCatalogs.update { it - key }
                     updateCatalogRow(key) { row ->
                         if (row.isLoading) row.copy(isLoading = false) else row
                     }
@@ -386,7 +394,7 @@ if variant == "tv":
         afr_preflight,
         "internal const val AFR_PREFLIGHT_TOTAL_TIMEOUT_MS = 18_000L",
         """internal const val AFR_PREFLIGHT_TOTAL_TIMEOUT_MS = 18_000L
-internal const val AFR_PREFLIGHT_EXOPLAYER_STARTUP_WAIT_MS = 1_200L"""
+internal const val AFR_PREFLIGHT_EXOPLAYER_STARTUP_WAIT_MS = 240L"""
     )
 
 
@@ -395,7 +403,7 @@ internal const val AFR_PREFLIGHT_EXOPLAYER_STARTUP_WAIT_MS = 1_200L"""
         afr_policy_test,
         "        assertEquals(18_000L, AFR_PREFLIGHT_TOTAL_TIMEOUT_MS)",
         """        assertEquals(18_000L, AFR_PREFLIGHT_TOTAL_TIMEOUT_MS)
-        assertEquals(1_200L, AFR_PREFLIGHT_EXOPLAYER_STARTUP_WAIT_MS)
+        assertEquals(240L, AFR_PREFLIGHT_EXOPLAYER_STARTUP_WAIT_MS)
         assertTrue(AFR_PREFLIGHT_EXOPLAYER_STARTUP_WAIT_MS < AFR_PREFLIGHT_TOTAL_TIMEOUT_MS)"""
     )
 
@@ -493,3 +501,100 @@ internal const val AFR_PREFLIGHT_EXOPLAYER_STARTUP_WAIT_MS = 1_200L"""
 
 print(f"{variant}: bounded serial poster fallback; " +
       ("adaptive image cache and low-RAM request limits applied" if variant == "mobile" else "existing TV cache policy preserved"))
+
+# Replace the complete query plan after the archive-specific migrators.
+capsule = root / ("composeApp/src/androidMain/kotlin/com/nuvio/capsule" if variant == "mobile"
+                  else "app/src/main/java/com/nuvio/capsule")
+p = capsule / "CapsuleSources.kt"
+s = p.read_text()
+a = s.index("        val words = searchWords(query)", s.index("private suspend fun unifiedTitleSearch("))
+b = s.index("        val publicTitles=async {", a)
+s = s[:a] + """        // Use structured children. Cancelling a query cancels every request,
+        // including those waiting for a network permit.
+        val clean = query.trim().take(180)
+        val words = searchWords(clean)
+        val keywords = SearchQueryPlanner.keywords(clean)
+        val key = type to clean.lowercase().replace('ё', 'е')
+        titleSearchCache.get(key)?.takeIf { android.os.SystemClock.elapsedRealtime() - it.time < 90_000L }
+            ?.let { return@supervisorScope it.items }
+
+        fun exact(item: AnimeDto): Boolean =
+            listOfNotNull(item.name, item.originalName, item.originalTitle).any { title ->
+                val tokens = searchWords(title)
+                tokens.isNotEmpty() && (tokens == words || tokens == keywords)
+            }
+        suspend fun lookup(term: String, provider: Int): List<AnimeDto> =
+            searchLimiter.withPermit {
+                if (provider == 0) optional { cub.search(type, term, 1) }.orEmpty()
+                else titleHits(type, tmdb("search/$type", mapOf("query" to term))?.rows("results").orEmpty())
+            }
+        val directRequests = async {
+            PcoreCompletionRace.collectUntilDeadline(
+                listOf(0, 1), 3_300L, 2,
+                grace = { rows: List<AnimeDto> -> if (rows.any(::exact)) 140L else null }
+            ) { provider -> lookup(clean, provider) }
+        }
+""" + s[b:]
+a = s.index("        val directCub = async {", a)
+b = s.index("        val genres = mapOf(", a)
+s = s[:a] + s[b:]
+s = s.replace("        val keywords = SearchQueryPlanner.keywords(query)\n        val genre =", "        val genre =", 1)
+a = s.index("        val direct = mergeTitleHits(directCub.await() + directTmdb.await())")
+b = s.index("        val verified = if (type ==", a)
+s = s[:a] + """        val direct = mergeTitleHits(directRequests.await())
+        val fullMatch = direct.any(::exact)
+        val local = localCharacterHits(type, keywords)
+        suspend fun finish(job: kotlinx.coroutines.Deferred<List<AnimeDto>>, budget: Long): List<AnimeDto> {
+            if (job.isCompleted) return optional { job.await() }.orEmpty()
+            val rows = withTimeoutOrNull(budget) { optional { job.await() } }
+            if (rows == null) job.cancel()
+            return rows.orEmpty()
+        }
+        if (fullMatch) {
+            publicTitles.cancel()
+            if (genre == null) personOrGenre.cancel()
+        }
+        val people = when {
+            genre != null -> finish(personOrGenre, 3_000L)
+            fullMatch -> emptyList()
+            direct.isNotEmpty() -> finish(personOrGenre, 380L)
+            else -> finish(personOrGenre, 1_600L)
+        }
+        val extended = mergeTitleHits(people + local)
+        val fallback = if (!fullMatch && keywords.isNotEmpty() && extended.isEmpty()) {
+            val variants = (PcoreTitleQuery.variants(clean,keywords) + SearchQueryPlanner.variants(clean))
+                .filterNot { it.equals(clean, ignoreCase = true) }.distinct().take(4)
+            val inputs = variants.flatMap { listOf(it to 0, it to 1) }
+            PcoreCompletionRace.collectUntilDeadline(
+                inputs, if (direct.isEmpty()) 2_200L else 550L, 4,
+                grace = { rows: List<AnimeDto> -> if (rows.any(::exact)) 100L else null }
+            ) { (term, provider) -> withTimeoutOrNull(1_100L) { lookup(term, provider) }.orEmpty() }
+                .filter { hit ->
+                    val names = searchWords(listOfNotNull(hit.name,hit.originalName,hit.originalTitle).joinToString(" "))
+                    keywords.count { token -> names.any { it == token || token.length >= 4 && it.startsWith(token) } } >=
+                        (keywords.size-1).coerceAtLeast(1)
+                }
+        } else emptyList()
+        val keywordTitles = if (direct.isEmpty() && extended.isEmpty() && fallback.isEmpty()) {
+            withTimeoutOrNull(1_350L) {
+                searchLimiter.withPermit { optional { characterKeywordHits(type, keywords) } }
+            }.orEmpty()
+        } else emptyList()
+        val publicMatches = if (fullMatch) emptyList()
+            else finish(publicTitles, if (direct.isEmpty() && fallback.isEmpty()) 1_500L else 120L)
+""" + s[b:]
+s = s.replace("verified + direct + extended + fallback + publicMatches",
+              "verified + direct + extended + fallback + keywordTitles + publicMatches")
+s = s.replace("if (knownTmdb == null) 3_500 else 650", "if (knownTmdb == null) 3_500 else 220")
+# The interceptor has a total lookup budget. Each underlying provider
+# needs its own shorter timeout so a single slow provider cannot erase hits.
+a = s.index("private suspend fun findPosterAlternatives(")
+b = s.index("private suspend fun details(", a)
+s = s[:a] + s[a:b].replace("2_900", "1_500").replace("3_200", "1_500").replace("2_700", "1_500") + s[b:]
+p.write_text(s)
+if variant == "tv":
+    replace_once(root / "app/src/main/java/com/nuvio/tv/ui/screens/search/SearchViewModel.kt",
+                 "const val LIVE_SEARCH_DEBOUNCE_MS = 350L", "const val LIVE_SEARCH_DEBOUNCE_MS = 240L")
+else:
+    replace_once(root / "composeApp/src/commonMain/kotlin/com/nuvio/app/features/search/SearchScreen.kt",
+                 "delay(350)", "delay(240)")
