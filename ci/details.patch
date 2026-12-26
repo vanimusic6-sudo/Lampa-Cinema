@@ -1,0 +1,589 @@
+--- a/composeApp/src/androidMain/kotlin/com/nuvio/capsule/CapsuleSources.kt
++++ b/composeApp/src/androidMain/kotlin/com/nuvio/capsule/CapsuleSources.kt
+@@ -231,12 +231,9 @@
+         val strongTitleMatch = id == "cub-search" && items.any {
+             SearchQueryPlanner.words(it.name) == SearchQueryPlanner.keywords(query)
+         }
+-        if (strongTitleMatch) actor.cancel()
+-        val credits = if (strongTitleMatch) emptyList() else try {
+-            withTimeoutOrNull(if (items.isEmpty()) 4_000L else 450L) { actor.await() } ?: run {
+-                actor.cancel()
+-                emptyList()
+-            }
++        val credits = try {
++            // The actor lookup already has its own deadline. Wait before ranking.
++            actor.await().takeUnless { strongTitleMatch }.orEmpty()
+         } catch (cancelled: CancellationException) {
+             if (!kotlinx.coroutines.currentCoroutineContext().isActive) throw cancelled
+             actor.cancel()
+@@ -832,7 +829,7 @@
+         val directRequests = async {
+             PcoreCompletionRace.collectUntilDeadline(
+                 listOf(0, 1), 3_300L, 2,
+-                grace = { rows: List<AnimeDto> -> if (rows.any(::exact)) 140L else null }
++                grace = { _: List<AnimeDto> -> null }
+             ) { provider -> lookup(clean, provider) }
+         }
+         val publicTitles=async {
+@@ -886,30 +883,16 @@
+         val direct = mergeTitleHits(directRequests.await())
+         val fullMatch = direct.any(::exact)
+         val local = localCharacterHits(type, keywords)
+-        suspend fun finish(job: kotlinx.coroutines.Deferred<List<AnimeDto>>, budget: Long): List<AnimeDto> {
+-            if (job.isCompleted) return optional { job.await() }.orEmpty()
+-            val rows = withTimeoutOrNull(budget) { optional { job.await() } }
+-            if (rows == null) job.cancel()
+-            return rows.orEmpty()
+-        }
+-        if (fullMatch) {
+-            publicTitles.cancel()
+-            if (genre == null) personOrGenre.cancel()
+-        }
+-        val people = when {
+-            genre != null -> finish(personOrGenre, 3_000L)
+-            fullMatch -> emptyList()
+-            direct.isNotEmpty() -> finish(personOrGenre, 380L)
+-            else -> finish(personOrGenre, 1_600L)
+-        }
++        val people = optional { personOrGenre.await() }.orEmpty()
++            .takeUnless { fullMatch && genre == null }.orEmpty()
+         val extended = mergeTitleHits(people + local)
+         val fallback = if (!fullMatch && keywords.isNotEmpty() && extended.isEmpty()) {
+             val variants = (PcoreTitleQuery.variants(clean,keywords) + SearchQueryPlanner.variants(clean))
+                 .filterNot { it.equals(clean, ignoreCase = true) }.distinct().take(4)
+             val inputs = variants.flatMap { listOf(it to 0, it to 1) }
+             PcoreCompletionRace.collectUntilDeadline(
+-                inputs, if (direct.isEmpty()) 2_200L else 550L, 4,
+-                grace = { rows: List<AnimeDto> -> if (rows.any(::exact)) 100L else null }
++                inputs, 2_400L, 4,
++                grace = { _: List<AnimeDto> -> null }
+             ) { (term, provider) -> withTimeoutOrNull(1_100L) { lookup(term, provider) }.orEmpty() }
+                 .filter { hit ->
+                     val names = searchWords(listOfNotNull(hit.name,hit.originalName,hit.originalTitle).joinToString(" "))
+@@ -922,8 +905,7 @@
+                 searchLimiter.withPermit { optional { characterKeywordHits(type, keywords) } }
+             }.orEmpty()
+         } else emptyList()
+-        val publicMatches = if (fullMatch) emptyList()
+-            else finish(publicTitles, if (direct.isEmpty() && fallback.isEmpty()) 1_500L else 120L)
++        val publicMatches = optional { publicTitles.await() }.orEmpty()
+         val verified = if (type == "tv" && PcoreTitleQuery.matchesNewDaughters(words)) {
+             val row = buildJsonObject {
+                 put("id",234291)
+--- a/composeApp/src/androidMain/kotlin/com/nuvio/capsule/CapsuleTrailer.kt
++++ b/composeApp/src/androidMain/kotlin/com/nuvio/capsule/CapsuleTrailer.kt
+@@ -125,9 +125,10 @@
+                         // Try each available transport before spending all attempts on MP4 variants.
+                         val distinct = (resolved.distinctBy { it.mime } + resolved).distinctBy { it.url }
+                         for (stream in distinct.asSequence().filter { it.url !in excluded && seen.add(it.url) }.take(4)) {
+-                            when (withTimeoutOrNull(3_500L) { http.probeTrailerMedia(stream) }
++                            var verified = stream
++                            when (withTimeoutOrNull(3_500L) { http.probeTrailerMedia(stream) { verified = it } }
+                                 ?: TrailerHttpPolicy.Decision.STOP) {
+-                                TrailerHttpPolicy.Decision.ACCEPT -> { winner = stream to candidate.second; break }
++                                TrailerHttpPolicy.Decision.ACCEPT -> { winner = verified to candidate.second; break }
+                                 TrailerHttpPolicy.Decision.INVALID -> Unit
+                                 TrailerHttpPolicy.Decision.STOP -> { denied = true; break }
+                             }
+@@ -173,10 +174,14 @@
+ 
+     private suspend fun okSearch(query: String): List<Candidate> {
+         val url = endpoint("https://ok.ru/video/search", mapOf("st.cmd" to "anonymVideo", "st.ft" to "search", "st.gsq" to query, "st.m" to "SEARCH"))
+-        val html = http.read(Request.Builder().url(url), limit = 3_000_000, sameHostRedirects = true)
+-        val data = parse(Jsoup.parse(html).selectFirst("video-search-result[data-props]")?.attr("data-props").orEmpty()) ?: return emptyList()
+-        return data.obj("videos")?.rows("list").orEmpty().take(30).mapNotNull { row ->
+-            val movie = row.obj("movie") ?: return@mapNotNull null
++        val html = http.read(Request.Builder().url(url), limit = 6_000_000, sameHostRedirects = true)
++        val rows = Jsoup.parse(html).select("[data-props]").asSequence()
++            .map { it.attr("data-props") }.filter { "videos" in it }.mapNotNull(::parse)
++            .flatMap { block ->
++                (block.obj("videos")?.rows("list").orEmpty() + block.rows("videos")).asSequence()
++            }.take(40).toList()
++        return rows.mapNotNull { row ->
++            val movie = row.obj("movie") ?: row
+             val id = movie.str("id").takeIf { it.matches(Regex("-?[0-9]{1,20}")) } ?: return@mapNotNull null
+             if (movie.str("blocked") in setOf("1", "true") || movie.str("provider").replace("_", "").uppercase() !in setOf("", "UPLOADEDODKL", "LIVETVAPP")) return@mapNotNull null
+             Candidate(TrailerProvider.OK, id, row.str("name").ifBlank { movie.str("title") }, (movie.str("duration").toIntOrNull() ?: 0).let { if (it > 1000) it / 1000 else it })
+@@ -215,7 +220,7 @@
+             "content_type" to "video", "access_token" to token
+         ))
+         return read(url)?.obj("response")?.rows("catalog_videos").orEmpty().mapNotNull { row ->
+-            val video = row.obj("video") ?: return@mapNotNull null
++            val video = row.obj("video") ?: row
+             val id = "${video.str("owner_id")}_${video.str("id")}".takeIf(vkId::matches) ?: return@mapNotNull null
+             Candidate(TrailerProvider.VK, id, video.str("title"), video.str("duration").toIntOrNull() ?: 0, video.obj("files"))
+         }
+@@ -230,7 +235,9 @@
+                 if (options.str("isExternalPlayer") == "true") return emptyList()
+                 val data = options.obj("flashvars") ?: return emptyList()
+                 val metadata = data.obj("metadata") ?: parse(data.str("metadata")) ?: run {
+-                    val raw = URLDecoder.decode(data.str("metadataUrl"), "UTF-8")
++                    val source = data.str("metadataUrl")
++                    val raw = if (source.startsWith("/") || source.startsWith("https://")) source
++                        else URLDecoder.decode(source, "UTF-8")
+                     if (raw.isBlank()) return emptyList()
+                     val url = item.provider.home.toHttpUrl().resolve(raw)?.takeIf { it.isHttps && it.port == 443 && it.host in setOf("ok.ru", "www.ok.ru") && it.username.isEmpty() && it.password.isEmpty() } ?: return emptyList()
+                     read(url, referer = item.provider.home, form = mapOf("st.location" to data.str("location")))
+@@ -252,7 +259,9 @@
+                 (one + raw + (video.str("id") to 0)).mapNotNull { (url, rank) -> media(item.provider, url, rank) }
+             }
+             TrailerProvider.VK -> {
+-                val files = item.details ?: run {
++                val files = item.details?.takeIf { fs ->
++                    fs.keys.any { key -> (key.startsWith("mp4_") || key == "hls" || key == "dash") && fs.str(key).isNotBlank() }
++                } ?: run {
+                     val token = vkToken() ?: return emptyList()
+                     read(endpoint("https://api.vk.com/method/video.getByIds", mapOf("v" to "5.282", "client_id" to "52461373")),
+                         form = mapOf("access_token" to token, "videos" to item.id, "video_fields" to "files"))
+--- a/composeApp/src/androidMain/kotlin/com/nuvio/capsule/PublicContentClient.kt
++++ b/composeApp/src/androidMain/kotlin/com/nuvio/capsule/PublicContentClient.kt
+@@ -56,7 +56,7 @@
+ 
+     private data class TrailerResponse(val status: Int, val contentType: String?, val location: String?)
+ 
+-    suspend fun probeTrailerMedia(stream: TrailerStream): TrailerHttpPolicy.Decision {
++    suspend fun probeTrailerMedia(stream: TrailerStream, onVerified: (TrailerStream) -> Unit = {}): TrailerHttpPolicy.Decision {
+         var url = stream.url.toHttpUrlOrNull()?.takeIf(stream.provider::acceptsMedia)
+             ?: return TrailerHttpPolicy.Decision.INVALID
+         repeat(3) {
+@@ -67,7 +67,16 @@
+                     ?: return TrailerHttpPolicy.Decision.STOP
+                 url = target
+             } else {
+-                val decision = TrailerHttpPolicy.classify(response.status, response.contentType, stream.mime)
++                // A CDN may switch an extensionless stream from MP4 to a manifest.
++                // Use the verified transport both for classification and for Media3.
++                val format = when (response.contentType?.substringBefore(';')?.trim()?.lowercase()) {
++                    "application/vnd.apple.mpegurl", "application/x-mpegurl", "audio/mpegurl", "audio/x-mpegurl", "application/mpegurl" -> "application/x-mpegURL"
++                    "application/dash+xml" -> "application/dash+xml"
++                    "video/mp4", "application/mp4" -> "video/mp4"
++                    else -> stream.mime
++                }
++                val decision = TrailerHttpPolicy.classify(response.status, response.contentType, format)
++                if (decision == TrailerHttpPolicy.Decision.ACCEPT) onVerified(stream.copy(mime = format))
+                 android.util.Log.d("PcoreTrailer", "Public media check: " + stream.provider.name +
+                     " HTTP " + response.status + " " + decision.name)
+                 return decision
+--- a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/BuiltinTrailer.kt
++++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/BuiltinTrailer.kt
+@@ -9,13 +9,13 @@
+ 
+ 
+ internal fun MetaDetails.withCapsuleTrailer(): MetaDetails {
+-    if (builtinAddonManifest() == null || AppFeaturePolicy.trailerPlaybackMode != TrailerPlaybackMode.IN_APP ||
+-        type !in setOf("movie", "series") || name.isBlank() || trailers.any { it.site == "Capsule" }
++    if (AppFeaturePolicy.trailerPlaybackMode != TrailerPlaybackMode.IN_APP ||
++        type.lowercase() !in setOf("movie", "film", "series", "tv") || name.isBlank() || trailers.any { it.site == "Capsule" }
+     ) return this
+     return copy(trailers = listOf(MetaTrailer(
+         id = "capsule:$id",
+         key = id,
+-        name = "Capsule Trailers",
++        name = "Трейлер",
+         site = "Capsule",
+         thumbnailUrl = background ?: poster,
+     )) + trailers)
+--- a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/MetaDetailsScreen.kt
++++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/MetaDetailsScreen.kt
+@@ -486,7 +486,7 @@
+                     },
+                 )
+                 .background(MaterialTheme.colorScheme.background),
+-        ) {
++        ) detailBody@{
+             when {
+             displayedMeta == null && uiState.isLoading -> {
+                 NuvioLoadingIndicator(
+@@ -529,9 +529,20 @@
+             }
+ 
+             displayedMeta != null -> {
+-                val meta = displayedMeta
++                val meta = remember(displayedMeta) { displayedMeta.withCapsuleTrailer() }
+                 val metaPreview = remember(meta) { meta.toMetaPreview() }
+                 val discoveryRows = rememberPcoreDiscoveryRows(meta, watchedUiState.watchedKeys, fullyWatchedSeriesKeys)
++
++                val settledRows = discoveryRows.value
++                if (settledRows == null) {
++                    NuvioLoadingIndicator(modifier = Modifier.align(Alignment.Center))
++                    return@detailBody
++                }
++                val entrance = remember(meta.id) { androidx.compose.animation.core.Animatable(0f) }
++                LaunchedEffect(entrance) {
++                    entrance.animateTo(1f, androidx.compose.animation.core.tween(300,
++                        easing = androidx.compose.animation.core.CubicBezierEasing(0.18f, 0.76f, 0.20f, 1f)))
++                }
+ 
+                 val todayIsoDate = CurrentDateProvider.todayIsoDate()
+                 val isSaved = remember(
+@@ -750,9 +761,7 @@
+                 val hasCollectionSection = remember(meta) {
+                     meta.collectionName != null && meta.collectionItems.isNotEmpty()
+                 }
+-                val hasMoreLikeThisSection = remember(meta) {
+-                    meta.type in setOf("movie", "series", "tv") || meta.moreLikeThis.isNotEmpty() || meta.collectionItems.isNotEmpty()
+-                }
++                val hasMoreLikeThisSection = settledRows.first.isNotEmpty() || settledRows.second.isNotEmpty()
+                 val uriHandler = LocalUriHandler.current
+                 val inAppTrailerPlaybackEnabled = AppFeaturePolicy.trailerPlaybackMode == TrailerPlaybackMode.IN_APP
+                 val hasTrailersSection = meta.trailers.isNotEmpty()
+@@ -808,7 +817,10 @@
+                     onBack()
+                 }
+                 val invalidTrailerLinks = remember(meta.id) { mutableSetOf<String>() }
+-                val resolveTrailer: (MetaTrailer) -> Unit = remember(meta.id, meta.name, meta.releaseInfo, meta.imdbId, inAppTrailerPlaybackEnabled, uriHandler) {
++                val officialClip = remember(meta.trailers) {
++                    selectHeroTrailer(meta.trailers)?.key?.takeIf { it.matches(Regex("[A-Za-z0-9_-]{11}")) }
++                }
++                val resolveTrailer: (MetaTrailer) -> Unit = remember(meta, inAppTrailerPlaybackEnabled, uriHandler) {
+                     { trailer ->
+                         val youtubeUrl = trailer.youtubePlaybackUrl()
+                         if (!inAppTrailerPlaybackEnabled) {
+@@ -822,13 +834,24 @@
+                             val currentRequestToken = trailerRequestToken
+                             trailerLookup?.cancel()
+                             trailerLookup = trailerScope.launch {
+-                                val resolvedSource = runCatching {
+-                                    if (trailer.site == "Capsule") {
+-                                        resolveBuiltinTrailer(meta, invalidTrailerLinks.toSet()) ?: selectHeroTrailer(meta.trailers)?.takeUnless { it.site == "Capsule" }?.let { official ->
+-                                            TrailerPlaybackResolver.resolveFromYouTubeUrl(official.youtubePlaybackUrl())
+-                                        }
+-                                    } else TrailerPlaybackResolver.resolveFromYouTubeUrl(youtubeUrl)
+-                                }.getOrNull()
++                                suspend fun attempt(ms: Long, block: suspend () -> TrailerPlaybackSource?): TrailerPlaybackSource? =
++                                    try { kotlinx.coroutines.withTimeoutOrNull(ms) { block() } }
++                                    catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
++                                    catch (_: Exception) { null }
++
++                                suspend fun capsule(): TrailerPlaybackSource? {
++                                    val preview = heroTrailerPlaybackSource
++                                    if (preview?.publicTrailer == true && heroTrailerReady &&
++                                        preview.videoUrl !in invalidTrailerLinks) return preview
++                                    return attempt(16_000L) { resolveBuiltinTrailer(meta, invalidTrailerLinks.toSet()) }
++                                }
++                                val resolvedSource = if (trailer.site == "Capsule") {
++                                    capsule() ?: selectHeroTrailer(meta.trailers)?.let { official ->
++                                        attempt(8_000L) { TrailerPlaybackResolver.resolveFromYouTubeUrl(official.youtubePlaybackUrl()) }
++                                    }
++                                } else {
++                                    attempt(8_000L) { TrailerPlaybackResolver.resolveFromYouTubeUrl(youtubeUrl) } ?: capsule()
++                                }
+                                 if (kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]?.isActive != true || currentRequestToken != trailerRequestToken) {
+                                     return@launch
+                                 }
+@@ -1171,7 +1194,11 @@
+                     }
+ 
+                     Box(modifier = Modifier.fillMaxSize()) {
+-                        Box(Modifier.fillMaxSize().detailsContentReveal(metaScreenSettingsUiState.posterTransitionEnabled)) {
++                        Box(Modifier.fillMaxSize().graphicsLayer {
++                            val t = if (metaScreenSettingsUiState.posterTransitionEnabled) entrance.value else 1f
++                            alpha = t
++                            translationY = 14.dp.toPx() * (1f - t)
++                        }) {
+                             if (useTabletLayout) {
+                                 TabletDetailBackdrop(
+                                     meta = meta,
+@@ -1239,6 +1266,9 @@
+                                                             onWatchedClick = toggleWatched,
+                                                             onSaveClick = toggleSaved,
+                                                             onSaveLongClick = openLibraryListPicker,
++                                                            onTrailer = meta.trailers.firstOrNull { it.site == "Capsule" }?.let { clip ->
++                                                                { resolveTrailer(clip) }
++                                                            },
+                                                             onDownloadClick = openDownloadsAction,
+                                                         )
+                                                     }
+@@ -1591,11 +1621,14 @@
+                                     selectedTrailer = null
+                                     invalidTrailerLinks.clear()
+                                 },
++                                onOpenOfficial = officialClip?.let { clip ->
++                                    { runCatching { uriHandler.openUri("https://www.youtube.com/watch?v=$clip") }; Unit }
++                                },
+                                 onInvalidLink = { failedUrl ->
+                                     val current = selectedTrailer
+-                                    if (current?.site == "Capsule" && trailerPlaybackSource?.videoUrl == failedUrl &&
++                                    if (current != null && trailerPlaybackSource?.videoUrl == failedUrl &&
+                                         invalidTrailerLinks.size < 2 && invalidTrailerLinks.add(failedUrl)) {
+-                                        resolveTrailer(current)
++                                        resolveTrailer(meta.trailers.firstOrNull { it.site == "Capsule" } ?: current)
+                                     }
+                                 },
+                                 onRetry = selectedTrailer?.let { trailer ->
+@@ -2064,8 +2097,7 @@
+         value = com.nuvio.app.features.collection.DetailDiscoveryPreparation.load(
+             franchise = { resolver.catalogFranchise(meta.type,meta.id,meta.imdbId) },
+             candidates = { resolver.catalogSimilar(meta.type,meta.id,meta.imdbId,meta.genres) },
+-            tags = { resolver.metadataTags(meta.type,meta.id,meta.imdbId) },
+-            onPartial = { partial -> value = partial }
++            tags = { resolver.metadataTags(meta.type,meta.id,meta.imdbId) }
+         )
+         }
+     }
+@@ -2073,11 +2105,11 @@
+     androidx.compose.runtime.produceState<Pair<List<MetaPreview>, List<MetaPreview>>?>(
+         null, remoteDetails, meta.genres, meta.runtime, meta.cast, meta.moreLikeThis, meta.collectionItems, watchedKeys, fullyWatchedSeriesKeys, home.sections, library.items
+     ) {
+-        val prepared = remoteDetails ?: com.nuvio.app.features.collection.DetailDiscoveryPreparation.Sources<MetaPreview>(emptyList(),emptyList(),emptyList())
++        val prepared = remoteDetails ?: return@produceState
+         val providerSimilar = prepared.candidates
+         val titleHits = (meta.collectionItems + prepared.franchise).distinctBy { it.id }
+         val targetTags = prepared.tags
+-        val details = if (remoteDetails == null) emptyMap() else kotlinx.coroutines.supervisorScope {
++        val details = kotlinx.coroutines.supervisorScope {
+             val candidates = (meta.moreLikeThis + providerSimilar).distinctBy { it.id }.take(2)
+             candidates.map { item -> async {
+                 val detail = kotlinx.coroutines.withTimeoutOrNull(700) {
+@@ -2125,8 +2157,7 @@
+         val recommendations = result.recommended.map(all::get).filter { item ->
+             DiscoveryPolicy.aliases(item.type,item.id,item.imdbId).none(nearAliases::contains)
+         }
+-        if (nearItems.isEmpty() && recommendations.isEmpty() && remoteDetails == null) null
+-        else nearItems to recommendations
++        nearItems to recommendations
+         }
+     }
+     }
+@@ -2542,6 +2573,9 @@
+                     onWatchedClick = onWatchedClick,
+                     onSaveClick = onSaveClick,
+                     onSaveLongClick = onSaveLongClick,
++                    onTrailer = meta.trailers.firstOrNull { it.site == "Capsule" }?.let { clip ->
++                        { onTrailerClick(clip) }
++                    },
+                     onDownloadClick = onDownloadClick,
+                 )
+             }
+@@ -2635,11 +2669,6 @@
+             MetaScreenSectionKey.MORE_LIKE_THIS -> {
+                 if (hasMoreLikeThisSection) {
+                     val rows = discoveryRows.value ?: (emptyList<MetaPreview>() to emptyList<MetaPreview>())
+-                    if (discoveryRows.value == null) {
+-                        Text(stringResource(Res.string.pcore_curated_loading),
+-                            style = MaterialTheme.typography.bodySmall,
+-                            modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp))
+-                    }
+                     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(24.dp)) {
+                         if (rows.first.isNotEmpty()) DetailPosterRailSection(
+                             title = stringResource(Res.string.details_more_like_this),
+@@ -2659,11 +2688,7 @@
+                             horizontalScrollPadding = horizontalScrollPadding,
+                             onPosterClick = onOpenMeta,
+                         )
+-                        if (rows.second.isEmpty() && discoveryRows.value != null) {
+-                            Text(stringResource(Res.string.pcore_recommended), style = MaterialTheme.typography.titleLarge)
+-                            Text(stringResource(Res.string.pcore_no_recommendations), style = MaterialTheme.typography.bodyMedium,
+-                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+-                        }
++
+                     }
+                 }
+             }
+--- a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/components/DetailActionButtons.kt
++++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/components/DetailActionButtons.kt
+@@ -90,6 +90,7 @@
+     isTablet: Boolean = false,
+     onPlayClick: () -> Unit = {},
+     onPlayLongClick: (() -> Unit)? = null,
++    onTrailer: (() -> Unit)? = null,
+ ) {
+     val playPainter = appIconPainter(AppIconResource.PlayerPlay)
+     val buttonHeight = if (isTablet) 56.dp else 52.dp
+@@ -98,7 +99,7 @@
+     var actionsExpanded by remember { mutableStateOf(false) }
+     val menuProgress by animateFloatAsState(
+         targetValue = if (actionsExpanded) 1f else 0f,
+-        animationSpec = tween(durationMillis = 300, easing = FastOutSlowInEasing),
++        animationSpec = tween(durationMillis = 225, easing = androidx.compose.animation.core.CubicBezierEasing(0.20f, 0.76f, 0.24f, 1f)),
+         label = "detail_action_menu_progress",
+     )
+     val hasSecondaryActions = secondaryActions.isNotEmpty()
+@@ -122,7 +123,9 @@
+         val playIconSize = if (isTablet) 20.dp else 18.dp
+         val labelGap = 8.dp
+         val playPadding = 12.dp
+-        val labelMaxWidth = (maxWidth - (buttonHeight + 12.dp) * fixedSlots -
++        val trailerWidth = if (onTrailer == null) 0.dp else (maxWidth * 0.30f).coerceIn(84.dp, 128.dp)
++        val trailerSpace = if (onTrailer == null) 0.dp else (trailerWidth + 10.dp) * (1f - menuProgress)
++        val labelMaxWidth = (maxWidth - trailerSpace - (buttonHeight + 12.dp) * fixedSlots -
+             playIconSize - labelGap - playPadding * 2).coerceAtLeast(0.dp)
+         val expandedLabelWidth = maxWidth - (expandedSize + expandedGap) * expandedSlots -
+             playIconSize - labelGap - playPadding * 2
+@@ -196,6 +199,25 @@
+                 }
+             }
+ 
++            if (onTrailer != null && trailerSpace > 0.dp) {
++                Spacer(Modifier.width(10.dp * (1f - menuProgress)))
++                Surface(
++                    modifier = Modifier.width(trailerWidth * (1f - menuProgress)).height(buttonHeight)
++                        .graphicsLayer { alpha = (1f - menuProgress * 2f).coerceIn(0f, 1f) },
++                    shape = CircleShape,
++                    color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.14f),
++                    contentColor = MaterialTheme.colorScheme.onBackground,
++                ) {
++                    Box(
++                        modifier = Modifier.fillMaxWidth().height(buttonHeight)
++                            .clickable(enabled = !actionsExpanded, role = Role.Button, onClick = onTrailer),
++                        contentAlignment = Alignment.Center
++                    ) {
++                        Text("Трейлер", style = MaterialTheme.typography.titleSmall, maxLines = 1,
++                            overflow = TextOverflow.Ellipsis)
++                    }
++                }
++            }
+             if (pinnedAction != null) {
+                 Spacer(modifier = Modifier.width(gap))
+                 DetailIconAction(
+@@ -303,6 +325,7 @@
+     onSaveClick: () -> Unit,
+     onSaveLongClick: (() -> Unit)?,
+     onDownloadClick: (() -> Unit)? = null,
++    onTrailer: (() -> Unit)? = null,
+ ) {
+     val shuffleAction = onShuffleClick?.let { onClick ->
+         DetailSecondaryAction(
+@@ -347,6 +370,7 @@
+         isTablet = isTablet,
+         onPlayClick = onPlayClick,
+         onPlayLongClick = onPlayLongClick,
++        onTrailer = onTrailer,
+     )
+ }
+ 
+--- a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/components/TrailerPlayerPopup.kt
++++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/components/TrailerPlayerPopup.kt
+@@ -55,6 +55,7 @@
+     onDismiss: () -> Unit,
+     onRetry: (() -> Unit)? = null,
+     onInvalidLink: ((String) -> Unit)? = null,
++    onOpenOfficial: (() -> Unit)? = null,
+ ) {
+     if (!visible) return
+ 
+@@ -75,7 +76,7 @@
+     androidx.compose.runtime.LaunchedEffect(playbackSource, playbackState.error) {
+         val problem = playbackState.error.orEmpty()
+         if (playbackSource?.publicTrailer == true &&
+-            listOf("HTTP 400", "HTTP 404", "HTTP 410").any { problem.contains(it, true) }) {
++            listOf("HTTP 400", "HTTP 404", "HTTP 410", "HTTP_400", "HTTP_404", "HTTP_410", "ERROR_CODE_DECOD", "ERROR_CODE_PARSING", "ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT").any { problem.contains(it, true) }) {
+             onInvalidLink?.invoke(playbackSource.videoUrl)
+         }
+     }
+@@ -182,6 +183,11 @@
+                     .clip(RoundedCornerShape(18.dp))
+                     .aspectRatio(16f / 9f),
+             )
++            if (onOpenOfficial != null && !isLoading && (errorMessage != null || playbackState.error != null)) {
++                androidx.compose.material3.TextButton(onClick = onOpenOfficial) {
++                    Text("Открыть трейлер на YouTube")
++                }
++            }
+         }
+     }
+ }
+--- a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/search/SearchRepository.kt
++++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/search/SearchRepository.kt
+@@ -159,7 +159,11 @@
+             val searchLimiter = Semaphore(4)
+             val jobs = loaders.mapIndexed { index, load ->
+                 launch {
+-                    val outcome = searchLimiter.withPermit { runCatching { load() } }
++                    val outcome = runCatching {
++                        kotlinx.coroutines.withTimeoutOrNull(12_000L) {
++                            searchLimiter.withPermit { load() }
++                        } ?: error("Источник не ответил вовремя")
++                    }
+                     outcome.fold(
+                             onSuccess = { section ->
+                                 resultChannel.trySend(
+@@ -190,13 +194,7 @@
+             try {
+                 for (result in resultChannel) {
+                     results[result.index] = result
+-                    val sections = results.orderedSections(normalizedQuery)
+-                    if (sections.isNotEmpty()) {
+-                        _uiState.value = SearchUiState(
+-                            isLoading = true,
+-                            sections = sections,
+-                        )
+-                    }
++
+                 }
+             } finally {
+                 closeChannelJob.cancel()
+@@ -207,10 +205,12 @@
+             val sections = results.orderedSections(normalizedQuery)
+             val firstFailure = completedResults.firstNotNullOfOrNull { result -> result.error?.let { it.serverMessage() ?: it.message } }
+             val allFailed = completedResults.isNotEmpty() && completedResults.all { it.error != null }
+-            if (sections.isEmpty()) lastRequestKey = null
+-
+-            _uiState.value = SearchUiState(
+-                isLoading = sections.isEmpty() && hasPendingAddonManifests,
++            // Publish on the dispatcher where new searches and cancellation originate.
++            kotlinx.coroutines.withContext(Dispatchers.Main.immediate) {
++                if (lastRequestKey != requestKey) return@withContext
++                if (sections.isEmpty()) lastRequestKey = null
++                _uiState.value = SearchUiState(
++                isLoading = false,
+                 sections = sections,
+                 emptyStateReason = when {
+                     sections.isNotEmpty() -> null
+@@ -219,7 +219,8 @@
+                     else -> SearchEmptyStateReason.NoResults
+                 },
+                 errorMessage = if (allFailed) firstFailure else null,
+-            )
++                )
++            }
+         }
+     }
+ 
+@@ -639,13 +640,16 @@
+ private suspend fun Array<IndexedSearchResult?>.orderedSections(query: String): List<HomeCatalogSection> {
+     val sections = mapNotNull { it?.section }.filter { it.items.isNotEmpty() }
+     val first = sections.firstOrNull() ?: return emptyList()
+-    val words = query.lowercase().replace('ё', 'е').split(Regex("[^\\p{L}\\p{N}]+")).filter { it.length > 1 }
++    val separator = Regex("[^\\p{L}\\p{N}]+")
++    fun tokens(title: String) = title.lowercase().replace('ё', 'е').split(separator).filter { it.length > 1 }
++    val words = tokens(query)
+     val merged = com.nuvio.app.features.details.mergePersonWorks(sections.flatMap { it.items })
+-        .sortedWith(compareByDescending<MetaPreview> { item ->
+-            val name = item.name.lowercase().replace('ё', 'е')
+-            val nameWords = name.split(Regex("[^\\p{L}\\p{N}]+")).filter { it.length > 1 }
+-            (if (nameWords == words) 100 else 0) + words.count { it in nameWords } * 6
+-        }.thenByDescending { it.popularity ?: 0.0 })
++        .map { item ->
++            val nameWords = tokens(item.name)
++            item to ((if (nameWords == words) 100 else 0) + words.count { it in nameWords } * 6)
++        }
++        .sortedWith(compareByDescending<Pair<MetaPreview,Int>> { it.second }.thenByDescending { it.first.popularity ?: 0.0 })
++        .map { it.first }
+     fun row(key: String, name: String, items: List<MetaPreview>) = first.copy(
+         key = "pcore-search-$key", title = name, subtitle = "", addonName = "", items = items,
+         availableItemCount = items.size, hasMore = false,
+--- a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/search/SearchScreen.kt
++++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/search/SearchScreen.kt
+@@ -162,7 +162,12 @@
+             lastRequestedQuery = null
+             SearchRepository.clear()
+         } else {
++            lastRequestedQuery = null
+             delay(240)
++            if (addonManifestsLoading) {
++                // Give pending manifests a chance to change the request set.
++                delay(1800)
++            }
+             lastRequestedQuery = normalizedQuery
+             SearchRepository.search(
+                 query = normalizedQuery,
+@@ -340,7 +345,7 @@
+                         }
+                     }
+ 
+-                    (uiState.isLoading || addonManifestsLoading) && uiState.sections.isEmpty() -> {
++                    uiState.isLoading -> {
+                         items(2) {
+                             HomeSkeletonRow(
+                                 horizontalPadding = homeSectionPadding,
