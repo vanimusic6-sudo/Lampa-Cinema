@@ -1,0 +1,1330 @@
+diff --git a/app/build.gradle.kts b/app/build.gradle.kts
+index a028ce0..e8db207 100644
+--- a/app/build.gradle.kts
++++ b/app/build.gradle.kts
+@@ -136,6 +136,6 @@ android {
+         minSdk = 24
+         targetSdk = 36
+-        versionCode = 1118
+-        versionName = "1.1.38"
++        versionCode = 1119
++        versionName = "1.1.39"
+ 
+         buildConfigField("String", "PARENTAL_GUIDE_API_URL", "\"${localProperties.getProperty("PARENTAL_GUIDE_API_URL", "")}\"")
+diff --git a/app/src/main/java/com/nuvio/capsule/CapsuleSources.kt b/app/src/main/java/com/nuvio/capsule/CapsuleSources.kt
+index 5c22320..1d4099b 100644
+--- a/app/src/main/java/com/nuvio/capsule/CapsuleSources.kt
++++ b/app/src/main/java/com/nuvio/capsule/CapsuleSources.kt
+@@ -457,5 +457,5 @@ internal class CapsuleSources private constructor(context: Context, private val
+             val existingPeople = (combined["app_extras"] as? JsonObject)?.rows("cast").orEmpty()
+             if (existingPeople.size < 8) {
+-                val extra = withTimeoutOrNull(4_000) { optional { publicTitleCast(type, id, imdb) } }.orEmpty()
++                val extra = withTimeoutOrNull(950) { optional { publicTitleCast(type, id, imdb) } }.orEmpty()
+                 val people = mergeCastRows(existingPeople, extra)
+                 if (people.isNotEmpty()) {
+@@ -475,16 +475,25 @@ internal class CapsuleSources private constructor(context: Context, private val
+             return@supervisorScope JsonObject(combined)
+         }
+-        val article = async { withTimeoutOrNull(if (!details.overview.hasRussianLetters()) 2_500 else 1_200) { wikipedia(type, details) } }
++        val article = async { withTimeoutOrNull(if (!details.overview.hasRussianLetters()) 1_600 else 550) { wikipedia(type, details) } }
+         val imdb = details.externalIds?.imdbId?.takeIf(IMDB_TITLE::matches)
+             ?: id.takeIf(IMDB_TITLE::matches)
+             ?: requestedImdb
+             ?: exactCreditEntity(type, id)?.titleClaims("P345")?.singleOrNull()?.takeIf(IMDB_TITLE::matches)
++        val hasSeasonIndex = details.seasons.orEmpty().any { it.seasonNumber > 0 && it.episodeCount > 0 }
++        val supplementalBudget = if (type == "series" && !hasSeasonIndex) 3_200L else 950L
++        val extraCast = async {
++            if (details.titleCast().size < 8) withTimeoutOrNull(1_100L) {
++                optional { publicTitleCast(type, id, imdb) }
++            }.orEmpty() else emptyList()
++        }
+         val alternate = async {
+             if (type == "series" && imdb != null) {
+-                withTimeoutOrNull(3_200) { artwork.metadata(imdb) }
++                withTimeoutOrNull(supplementalBudget) { artwork.metadata(imdb) }
+             } else null
+         }
+         val reserve = async {
+-            if (imdb == null) null else Cinemeta.shared.metadata(type, imdb)?.cinemetaDetails(type, id, imdb)
++            if (imdb == null) null else withTimeoutOrNull(supplementalBudget) {
++                Cinemeta.shared.metadata(type, imdb)?.cinemetaDetails(type, id, imdb)
++            }
+         }
+         val seasons = async {
+@@ -501,8 +510,14 @@ internal class CapsuleSources private constructor(context: Context, private val
+                 }
+             val initialRows = (knownVideos.asSequence() + remaining).take(4_000).toList()
+-            val rows = mergeEpisodeRows(localizedEpisodes(details.id, id, initialRows), initialRows).take(4_000)
++            val stills = async {
++                if (initialRows.any { it.str("thumbnail").isBlank() }) {
++                    withTimeoutOrNull(1_200L) { artwork.showFrames(details, imdb) }.orEmpty()
++                } else emptyMap()
++            }
++            val localized = withTimeoutOrNull(1_500L) { localizedEpisodes(details.id, id, initialRows) }.orEmpty()
++            val rows = mergeEpisodeRows(localized, initialRows).take(4_000)
+             val frames = if (rows.any { it.str("thumbnail").isBlank() }) {
+-                withTimeoutOrNull(2_500) { artwork.showFrames(details, imdb) }.orEmpty()
+-            } else emptyMap()
++                stills.await()
++            } else { stills.cancel(); emptyMap() }
+             rows.map { row ->
+                 if (row.str("thumbnail").isNotBlank()) return@map row
+@@ -533,7 +548,5 @@ internal class CapsuleSources private constructor(context: Context, private val
+         val fallbackPeople = fallback.obj("app_extras")?.rows("cast").orEmpty()
+         val preliminary = mergeCastRows(cast, backupPeople, fallbackPeople)
+-        val public = if (preliminary.size < 8) withTimeoutOrNull(4_000) {
+-            optional { publicTitleCast(type, id, imdb) }
+-        }.orEmpty() else emptyList()
++        val public = if (preliminary.size < 8) extraCast.await() else { extraCast.cancel(); emptyList() }
+         val namesOnly = (backup["cast"] as? JsonArray).orEmpty().filterIsInstance<JsonPrimitive>()
+             .filter { it.isString && it.content.isNotBlank() }.map { name -> buildJsonObject { put("name", name) } }
+diff --git a/app/src/main/java/com/nuvio/capsule/CapsuleTrailer.kt b/app/src/main/java/com/nuvio/capsule/CapsuleTrailer.kt
+index be4f59c..86a6959 100644
+--- a/app/src/main/java/com/nuvio/capsule/CapsuleTrailer.kt
++++ b/app/src/main/java/com/nuvio/capsule/CapsuleTrailer.kt
+@@ -66,5 +66,7 @@ internal class CapsuleTrailer constructor(
+         ).distinct()
+         if (queries.isEmpty()) return@withContext null
+-        val results = PcoreCompletionRace.collect(TrailerProvider.entries.toList(), 500L) { provider ->
++        val failedProviders = failed.map { it.first }.toSet()
++        val providers = TrailerProvider.entries.filterNot { it in failedProviders }.ifEmpty { TrailerProvider.entries.toList() }
++        val results = PcoreCompletionRace.collect(providers, 350L) { provider ->
+             val search: suspend (String) -> List<Candidate> = when (provider) {
+                 TrailerProvider.OK -> ::okSearch
+diff --git a/app/src/main/java/com/nuvio/capsule/PublicContentClient.kt b/app/src/main/java/com/nuvio/capsule/PublicContentClient.kt
+index 89eb238..a1927c2 100644
+--- a/app/src/main/java/com/nuvio/capsule/PublicContentClient.kt
++++ b/app/src/main/java/com/nuvio/capsule/PublicContentClient.kt
+@@ -181,5 +181,11 @@ private class TrailerDataSource(private val stream: TrailerStream) : androidx.me
+         repeat(3) {
+             val req = TrailerTransport.request(stream, url, spec.position, spec.length)
+-            val res = TrailerTransport.call(req).execute()
++            val ranged = TrailerTransport.call(req).execute()
++            // Some CDNs accept the probe GET but reject Media3 byte ranges.
++            // The existing HTTP 200 path skips to the requested position and caps reads.
++            val res = if (TrailerHttpPolicy.retryPlainGet(ranged.code, req.header("Range"), spec.position)) {
++                ranged.close()
++                TrailerTransport.call(TrailerTransport.request(stream, url)).execute()
++            } else ranged
+             try {
+                 if (res.isRedirect) {
+diff --git a/app/src/main/java/com/nuvio/capsule/TrailerHttpPolicy.kt b/app/src/main/java/com/nuvio/capsule/TrailerHttpPolicy.kt
+index bda97c1..3aa18d7 100644
+--- a/app/src/main/java/com/nuvio/capsule/TrailerHttpPolicy.kt
++++ b/app/src/main/java/com/nuvio/capsule/TrailerHttpPolicy.kt
+@@ -4,4 +4,7 @@ package com.nuvio.capsule
+ internal object TrailerHttpPolicy {
+     enum class Decision { ACCEPT, INVALID, STOP }
++    fun retryPlainGet(status: Int, range: String?, position: Long): Boolean =
++        status == 400 && range != null && position in 0L..8_388_608L
++
+     fun detect(prefix: ByteArray, advertised: String?): String? {
+         val text = prefix.toString(Charsets.UTF_8).trimStart().removePrefix("\uFEFF").trimStart()
+diff --git a/app/src/main/java/com/nuvio/tv/data/trailer/YoutubeChunkedDataSourceFactory.kt b/app/src/main/java/com/nuvio/tv/data/trailer/YoutubeChunkedDataSourceFactory.kt
+index 01fb82c..6e36f15 100644
+--- a/app/src/main/java/com/nuvio/tv/data/trailer/YoutubeChunkedDataSourceFactory.kt
++++ b/app/src/main/java/com/nuvio/tv/data/trailer/YoutubeChunkedDataSourceFactory.kt
+@@ -1,143 +1,17 @@
+ package com.nuvio.tv.data.trailer
+ 
+-import android.net.Uri
+-import android.util.Log
+-import androidx.media3.common.C
+ import androidx.media3.common.util.UnstableApi
+ import androidx.media3.datasource.DataSource
+-import androidx.media3.datasource.DataSpec
+ import androidx.media3.datasource.DefaultHttpDataSource
+-import androidx.media3.datasource.TransferListener
+ 
+-/**
+- * A DataSource.Factory that wraps DefaultHttpDataSource and appends YouTube's
+- * `&range=start-end` query parameter on each request. YouTube throttles (and
+- * kills) connections that try to download full adaptive streams in one shot,
+- * but honours chunked range-param requests at full speed.
+- *
+- * Only activates for googlevideo.com URLs; all other URLs pass through untouched.
+- */
++/** Keep the resolved URL byte-for-byte. Media3 implements range reads and EOF. */
+ @UnstableApi
+ class YoutubeChunkedDataSourceFactory(
+-    private val chunkSizeBytes: Long = CHUNK_SIZE
++    private val defaultRequestHeaders: Map<String, String> = emptyMap()
+ ) : DataSource.Factory {
+-
+-    companion object {
+-        private const val TAG = "YTChunkedDS"
+-        /** 10 MB chunks – large enough to avoid too many requests, small enough to dodge throttle. */
+-        private const val CHUNK_SIZE = 10L * 1024 * 1024
+-    }
+-
+-    override fun createDataSource(): DataSource {
+-        val upstream = DefaultHttpDataSource.Factory()
+-            .setConnectTimeoutMs(15_000)
+-            .setReadTimeoutMs(15_000)
+-            .setAllowCrossProtocolRedirects(true)
+-            .createDataSource()
+-        return YoutubeChunkedDataSource(upstream, chunkSizeBytes)
+-    }
+-
+-    private class YoutubeChunkedDataSource(
+-        private val upstream: DefaultHttpDataSource,
+-        private val chunkSize: Long
+-    ) : DataSource {
+-
+-        private var currentUri: Uri? = null
+-        private var isYouTubeStream = false
+-        private var totalContentLength = C.LENGTH_UNSET.toLong()
+-        private var currentChunkStart = 0L
+-        private var currentChunkEnd = 0L
+-        private var bytesReadInChunk = 0L
+-        private var originalDataSpec: DataSpec? = null
+-
+-        override fun addTransferListener(transferListener: TransferListener) {
+-            upstream.addTransferListener(transferListener)
+-        }
+-
+-        override fun open(dataSpec: DataSpec): Long {
+-            val uri = dataSpec.uri
+-            val host = uri.host.orEmpty()
+-            isYouTubeStream = host.contains("googlevideo.com")
+-
+-            if (!isYouTubeStream) {
+-                return upstream.open(dataSpec)
+-            }
+-
+-            originalDataSpec = dataSpec
+-            currentChunkStart = dataSpec.position
+-            totalContentLength = dataSpec.length
+-
+-            return openNextChunk()
+-        }
+-
+-        private fun openNextChunk(): Long {
+-            val spec = originalDataSpec ?: throw IllegalStateException("No DataSpec")
+-            val end = if (totalContentLength != C.LENGTH_UNSET.toLong()) {
+-                minOf(currentChunkStart + chunkSize - 1, currentChunkStart + totalContentLength - 1)
+-            } else {
+-                currentChunkStart + chunkSize - 1
+-            }
+-            currentChunkEnd = end
+-
+-            // Append &range=start-end to the URL (YouTube's own range param, not HTTP Range header)
+-            val rangedUri = spec.uri.buildUpon()
+-                .appendQueryParameter("range", "$currentChunkStart-$currentChunkEnd")
+-                .build()
+-
+-            val chunkedSpec = spec.buildUpon()
+-                .setUri(rangedUri)
+-                .setPosition(0)           // position within this chunk's response
+-                .setLength(C.LENGTH_UNSET.toLong()) // let the server decide
+-                .build()
+-
+-            bytesReadInChunk = 0
+-            upstream.open(chunkedSpec)
+-            return if (totalContentLength != C.LENGTH_UNSET.toLong()) totalContentLength else C.LENGTH_UNSET.toLong()
+-        }
+-
+-        override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+-            if (!isYouTubeStream) {
+-                return upstream.read(buffer, offset, length)
+-            }
+-
+-            val bytesRead = upstream.read(buffer, offset, length)
+-            if (bytesRead == C.RESULT_END_OF_INPUT) {
+-                // Current chunk exhausted — open the next one
+-                val chunkBytesReceived = bytesReadInChunk
+-                upstream.close()
+-
+-                // If this chunk returned fewer bytes than requested, the stream is done
+-                if (chunkBytesReceived < (currentChunkEnd - currentChunkStart + 1)) {
+-                    return C.RESULT_END_OF_INPUT
+-                }
+-
+-                currentChunkStart += chunkBytesReceived
+-                if (totalContentLength != C.LENGTH_UNSET.toLong()) {
+-                    totalContentLength -= chunkBytesReceived
+-                    if (totalContentLength <= 0) {
+-                        return C.RESULT_END_OF_INPUT
+-                    }
+-                }
+-
+-                return try {
+-                    openNextChunk()
+-                    upstream.read(buffer, offset, length)
+-                } catch (e: Exception) {
+-                    Log.w(TAG, "Failed to open next chunk at $currentChunkStart: ${e.message}")
+-                    C.RESULT_END_OF_INPUT
+-                }
+-            }
+-
+-            bytesReadInChunk += bytesRead
+-            return bytesRead
+-        }
+-
+-        override fun getUri(): Uri? = upstream.uri ?: currentUri
+-
+-        override fun close() {
+-            upstream.close()
+-            currentUri = null
+-            originalDataSpec = null
+-        }
+-    }
++    override fun createDataSource(): DataSource = DefaultHttpDataSource.Factory()
++        .setDefaultRequestProperties(defaultRequestHeaders)
++        .setConnectTimeoutMs(8_000)
++        .setReadTimeoutMs(15_000)
++        .createDataSource()
+ }
+diff --git a/app/src/main/java/com/nuvio/tv/ui/components/GridContentCard.kt b/app/src/main/java/com/nuvio/tv/ui/components/GridContentCard.kt
+index 74db00b..78bd9af 100644
+--- a/app/src/main/java/com/nuvio/tv/ui/components/GridContentCard.kt
++++ b/app/src/main/java/com/nuvio/tv/ui/components/GridContentCard.kt
+@@ -90,10 +90,14 @@ fun GridContentCard(
+     val density = LocalDensity.current
+     val globalLandscape = LocalLandscapePosterMode.current && !forcePortrait
+-    val effectivePosterShape = if (globalLandscape) PosterShape.LANDSCAPE else item.posterShape
++    val effectivePosterShape = when {
++        forcePortrait -> PosterShape.POSTER
++        globalLandscape -> PosterShape.LANDSCAPE
++        else -> item.posterShape
++    }
+ 
+     // Derive card height from item's posterShape aspect ratio while keeping width from posterCardStyle.
+     // This ensures grids and rows display landscape/square shapes correctly.
+     val cardHeight = when (effectivePosterShape) {
+-        PosterShape.POSTER -> posterCardStyle.height
++        PosterShape.POSTER -> if (forcePortrait) posterCardStyle.width * 1.5f else posterCardStyle.height
+         PosterShape.LANDSCAPE -> {
+             val landscapeWidth = if (globalLandscape) posterCardStyle.height else posterCardStyle.width
+@@ -214,5 +218,8 @@ fun GridContentCard(
+                 val alwaysBackdropWithLogo = LocalAlwaysBackdropWithLogo.current
+                 val effectiveLandscapePoster = if (globalLandscape && alwaysBackdropWithLogo) null else item.landscapePoster
+-                val primaryImageUrl = if (globalLandscape) {
++                val primaryImageUrl = if (forcePortrait) {
++                    item.poster?.takeUnless { it.isBlank() || it == item.background || it == item.landscapePoster }
++                        ?: item.rawPosterUrl ?: item.poster ?: item.background
++                } else if (globalLandscape) {
+                     effectiveLandscapePoster ?: item.background ?: item.poster
+                 } else {
+diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/cast/CastDetailScreen.kt b/app/src/main/java/com/nuvio/tv/ui/screens/cast/CastDetailScreen.kt
+index bf84607..9b2310d 100644
+--- a/app/src/main/java/com/nuvio/tv/ui/screens/cast/CastDetailScreen.kt
++++ b/app/src/main/java/com/nuvio/tv/ui/screens/cast/CastDetailScreen.kt
+@@ -195,23 +195,7 @@ private fun CastDetailContent(
+     }
+ 
+-    val globalLandscape = LocalLandscapePosterMode.current
+-    val filmographyPosterStyle = remember(posterCardCornerRadiusDp, globalLandscape) {
+-        if (globalLandscape) {
+-            PosterCardStyle(
+-                width = 112.dp,
+-                height = 110.dp,
+-                cornerRadius = posterCardCornerRadiusDp.dp,
+-                focusedBorderWidth = PosterCardDefaults.Style.focusedBorderWidth,
+-                focusedScale = PosterCardDefaults.Style.focusedScale
+-            )
+-        } else {
+-            PosterCardStyle(
+-                width = 112.dp,
+-                height = 158.dp,
+-                cornerRadius = posterCardCornerRadiusDp.dp,
+-                focusedBorderWidth = PosterCardDefaults.Style.focusedBorderWidth,
+-                focusedScale = PosterCardDefaults.Style.focusedScale
+-            )
+-        }
++    val filmographyPosterStyle = remember(posterCardCornerRadiusDp) {
++        PosterCardStyle(width = 112.dp, height = 168.dp, cornerRadius = posterCardCornerRadiusDp.dp,
++            focusedBorderWidth = PosterCardDefaults.Style.focusedBorderWidth, focusedScale = 1.035f)
+     }
+ 
+@@ -278,5 +262,5 @@ private fun CastDetailContent(
+                                 colors = FilterChipDefaults.colors(
+                                     containerColor = NuvioTheme.colors.BackgroundCard,
+-                                    selectedContainerColor = Color(0xFF393940),
++                                    selectedContainerColor = Color.White.copy(alpha = 0.16f),
+                                     focusedContainerColor = Color(0xFFF0EFF2),
+                                     focusedSelectedContainerColor = Color(0xFFF0EFF2),
+@@ -286,10 +270,10 @@ private fun CastDetailContent(
+                                     focusedSelectedContentColor = Color(0xFF17171C),
+                                 ),
+-                                shape = FilterChipDefaults.shape(shape = RoundedCornerShape(14.dp)),
++                                shape = FilterChipDefaults.shape(shape = RoundedCornerShape(24.dp)),
+                                 border = FilterChipDefaults.border(
+-                                    border = Border(border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF66636E)), shape = RoundedCornerShape(14.dp)),
+-                                    selectedBorder = Border(border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFC5C2CE)), shape = RoundedCornerShape(14.dp)),
+-                                    focusedBorder = Border(border = androidx.compose.foundation.BorderStroke(2.dp, Color(0xFFF0EFF2)), shape = RoundedCornerShape(14.dp)),
+-                                    focusedSelectedBorder = Border(border = androidx.compose.foundation.BorderStroke(2.dp, Color(0xFFF0EFF2)), shape = RoundedCornerShape(14.dp)),
++                                    border = Border(border = androidx.compose.foundation.BorderStroke(1.dp, Color.Transparent), shape = RoundedCornerShape(24.dp)),
++                                    selectedBorder = Border(border = androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = 0.34f)), shape = RoundedCornerShape(24.dp)),
++                                    focusedBorder = Border(border = androidx.compose.foundation.BorderStroke(2.dp, Color(0xFFF0EFF2)), shape = RoundedCornerShape(24.dp)),
++                                    focusedSelectedBorder = Border(border = androidx.compose.foundation.BorderStroke(2.dp, Color(0xFFF0EFF2)), shape = RoundedCornerShape(24.dp)),
+                                 ),
+                                 selected = activeCategory == null,
+@@ -309,5 +293,5 @@ private fun CastDetailContent(
+                                 colors = FilterChipDefaults.colors(
+                                     containerColor = NuvioTheme.colors.BackgroundCard,
+-                                    selectedContainerColor = Color(0xFF393940),
++                                    selectedContainerColor = Color.White.copy(alpha = 0.16f),
+                                     focusedContainerColor = Color(0xFFF0EFF2),
+                                     focusedSelectedContainerColor = Color(0xFFF0EFF2),
+@@ -317,10 +301,10 @@ private fun CastDetailContent(
+                                     focusedSelectedContentColor = Color(0xFF17171C),
+                                 ),
+-                                shape = FilterChipDefaults.shape(shape = RoundedCornerShape(14.dp)),
++                                shape = FilterChipDefaults.shape(shape = RoundedCornerShape(24.dp)),
+                                 border = FilterChipDefaults.border(
+-                                    border = Border(border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF66636E)), shape = RoundedCornerShape(14.dp)),
+-                                    selectedBorder = Border(border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFC5C2CE)), shape = RoundedCornerShape(14.dp)),
+-                                    focusedBorder = Border(border = androidx.compose.foundation.BorderStroke(2.dp, Color(0xFFF0EFF2)), shape = RoundedCornerShape(14.dp)),
+-                                    focusedSelectedBorder = Border(border = androidx.compose.foundation.BorderStroke(2.dp, Color(0xFFF0EFF2)), shape = RoundedCornerShape(14.dp)),
++                                    border = Border(border = androidx.compose.foundation.BorderStroke(1.dp, Color.Transparent), shape = RoundedCornerShape(24.dp)),
++                                    selectedBorder = Border(border = androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = 0.34f)), shape = RoundedCornerShape(24.dp)),
++                                    focusedBorder = Border(border = androidx.compose.foundation.BorderStroke(2.dp, Color(0xFFF0EFF2)), shape = RoundedCornerShape(24.dp)),
++                                    focusedSelectedBorder = Border(border = androidx.compose.foundation.BorderStroke(2.dp, Color(0xFFF0EFF2)), shape = RoundedCornerShape(24.dp)),
+                                 ),
+                                 selected = active,
+@@ -405,5 +389,6 @@ private fun HeroSection(
+         modifier = modifier
+             .fillMaxWidth()
+-            .padding(start = NuvioTheme.spacing.xxxl, end = NuvioTheme.spacing.xxxl, top = NuvioTheme.spacing.lg, bottom = NuvioTheme.spacing.xs),
++            .background(Brush.verticalGradient(listOf(NuvioTheme.colors.BackgroundCard, NuvioTheme.colors.Background)))
++            .padding(start = NuvioTheme.spacing.xxxl, end = NuvioTheme.spacing.xxxl, top = 24.dp, bottom = 10.dp),
+         verticalAlignment = Alignment.Top
+     ) {
+@@ -412,6 +397,6 @@ private fun HeroSection(
+             onClick = onPortraitClick,
+             modifier = Modifier
+-                .width(84.dp)
+-                .height(120.dp)
++                .width(104.dp)
++                .height(148.dp)
+                 .focusRequester(portraitFocusRequester)
+                 .focusProperties {
+@@ -469,6 +454,6 @@ private fun HeroSection(
+                 ImageRequest.Builder(context).data(photo)
+                     .size(
+-                        width = with(density) { 84.dp.roundToPx() },
+-                        height = with(density) { 120.dp.roundToPx() },
++                        width = with(density) { 104.dp.roundToPx() },
++                        height = with(density) { 148.dp.roundToPx() },
+                     )
+                     .build()
+@@ -510,6 +495,7 @@ private fun HeroSection(
+                 .padding(top = NuvioTheme.spacing.xs)
+         ) {
+-            // Name
++            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+             Text(
++                modifier = Modifier.weight(1f),
+                 text = person.name,
+                 style = MaterialTheme.typography.headlineLarge.copy(
+@@ -523,9 +509,7 @@ private fun HeroSection(
+             )
+ 
+-            Spacer(modifier = Modifier.height(NuvioTheme.spacing.sm))
+-
+-            Spacer(modifier = Modifier.height(2.dp))
+-
+             com.nuvio.tv.ui.screens.personal.PersonMark(person)
++            }
++            Spacer(Modifier.height(4.dp))
+             // Personal Info Row
+             val strBorn = stringResource(R.string.cast_detail_born)
+@@ -548,15 +532,7 @@ private fun HeroSection(
+             }
+             if (infoItems.isNotEmpty()) {
+-                infoItems.forEach { info ->
+-                    Text(
+-                        text = info,
+-                        style = MaterialTheme.typography.bodyMedium,
+-                        color = NuvioTheme.colors.TextSecondary,
+-                        maxLines = 1,
+-                        overflow = TextOverflow.Ellipsis
+-                    )
+-                    Spacer(modifier = Modifier.height(NuvioTheme.spacing.xs))
+-                }
+-                Spacer(modifier = Modifier.height(NuvioTheme.spacing.sm))
++                Text(infoItems.joinToString("  ·  "), style = MaterialTheme.typography.bodyMedium,
++                    color = NuvioTheme.colors.TextSecondary, maxLines = 2, overflow = TextOverflow.Ellipsis)
++                Spacer(Modifier.height(10.dp))
+             }
+ 
+@@ -674,11 +650,9 @@ private fun FilmographyGrid(
+ 
+     BoxWithConstraints(modifier.fillMaxWidth()) {
+-        val landscape = LocalLandscapePosterMode.current
+         val edge = NuvioTheme.spacing.xxxl
+         val gap = NuvioTheme.spacing.md
+-        val columns = ((maxWidth - edge * 2) / if (landscape) 204.dp else 144.dp).toInt().coerceIn(2, 8)
++        val columns = ((maxWidth - edge * 2) / 138.dp).toInt().coerceIn(2, 8)
+         val cell = ((maxWidth - edge * 2 - gap * (columns - 1)) / columns).coerceAtLeast(64.dp)
+-        val cardStyle = if (landscape) posterCardStyle.copy(width = cell, height = cell, focusedScale = 1.025f)
+-            else posterCardStyle.copy(width = cell, height = cell * 1.45f, focusedScale = 1.025f)
++        val cardStyle = posterCardStyle.copy(width = cell, height = cell * 1.5f)
+         LazyVerticalGrid(
+             columns = GridCells.Fixed(columns),
+@@ -710,5 +684,5 @@ private fun FilmographyGrid(
+                 }
+                 GridContentCard(
+-                    item = presented,
++                    item = presented, forcePortrait = true, imageCrossfade = false,
+                     onClick = { onItemClick(presented) },
+                     onLongPress = { onItemLongPress(presented) },
+@@ -747,11 +721,12 @@ private fun CastDetailSkeleton(personName: String, photo: String?) {
+                 modifier = Modifier
+                     .fillMaxWidth()
+-                    .padding(start = NuvioTheme.spacing.xxxl, end = NuvioTheme.spacing.xxxl, top = NuvioTheme.spacing.lg, bottom = NuvioTheme.spacing.xs),
++                    .background(Brush.verticalGradient(listOf(NuvioTheme.colors.BackgroundCard, NuvioTheme.colors.Background)))
++            .padding(start = NuvioTheme.spacing.xxxl, end = NuvioTheme.spacing.xxxl, top = 24.dp, bottom = 10.dp),
+                 verticalAlignment = Alignment.Top
+             ) {
+                 Box(
+                     modifier = Modifier
+-                        .width(84.dp)
+-                        .height(120.dp)
++                        .width(104.dp)
++                        .height(148.dp)
+                         .clip(RoundedCornerShape(NuvioTheme.radii.xl))
+                         .background(shimmerBrush)
+diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/collection/SmartCollectionsScreen.kt b/app/src/main/java/com/nuvio/tv/ui/screens/collection/SmartCollectionsScreen.kt
+index 673f6f3..062f718 100644
+--- a/app/src/main/java/com/nuvio/tv/ui/screens/collection/SmartCollectionsScreen.kt
++++ b/app/src/main/java/com/nuvio/tv/ui/screens/collection/SmartCollectionsScreen.kt
+@@ -7,5 +7,4 @@ import androidx.compose.ui.focus.onFocusChanged
+ import androidx.compose.ui.graphics.graphicsLayer
+ import androidx.compose.ui.unit.sp
+-import coil3.request.transformations
+ import kotlinx.coroutines.sync.withPermit
+ import androidx.compose.ui.layout.ContentScale
+@@ -25,4 +24,6 @@ import kotlinx.coroutines.withTimeoutOrNull
+ import androidx.tv.material3.Text
+ import androidx.tv.material3.MaterialTheme
++import androidx.compose.material.icons.Icons
++import androidx.compose.material.icons.filled.ArrowBack
+ import androidx.tv.material3.Button
+ import androidx.tv.material3.ExperimentalTvMaterial3Api
+@@ -97,5 +98,5 @@ internal fun SmartCollectionsScreen(
+     LaunchedEffect(active?.key, next, loading, failed, lastVisible, totalRows) {
+         if (active != null && providerShouldPrefetch(next,hits.size,lastVisible,totalRows,loading,failed)) {
+-            kotlinx.coroutines.delay(120)
++            kotlinx.coroutines.delay(45)
+             if (!loading && !failed) request++
+         }
+@@ -110,6 +111,6 @@ internal fun SmartCollectionsScreen(
+             val page = (if (offset == 0) previewPages[shelf.key] else null)
+                 ?: withTimeoutOrNull(15_000) { shelf.load(offset) } ?: error("CATALOG_TIMEOUT")
+-            val existing = hits.map { it.id }.toSet()
+-            val fresh = page.items.distinctBy { it.id }.filterNot { it.id in existing }
++            val existing = hits.map { it.type to it.id }.toSet()
++            val fresh = page.items.distinctBy { it.type to it.id }.filterNot { (it.type to it.id) in existing }
+             hits = hits + fresh
+             duplicatePages = if (fresh.isEmpty()) duplicatePages + 1 else 0
+@@ -125,12 +126,20 @@ internal fun SmartCollectionsScreen(
+     BackHandler(enabled = selected != null) { goBack() }
+     Column(Modifier.fillMaxSize().background(collectionBackground).padding(horizontal = 26.dp, vertical = 12.dp)) {
+-        Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+-            Button(onClick = goBack) { Text(stringResource(R.string.pcore_curated_back)) }
+-            Text(active?.title ?: sectionName ?: stringResource(R.string.pcore_curated_title), style = MaterialTheme.typography.headlineMedium, color = Color.White, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
++        Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp),
++            horizontalArrangement = Arrangement.spacedBy(18.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
++            androidx.tv.material3.IconButton(onClick = goBack) {
++                androidx.tv.material3.Icon(Icons.Default.ArrowBack, stringResource(R.string.pcore_curated_back))
++            }
++            Text(active?.title ?: sectionName ?: stringResource(R.string.pcore_curated_title),
++                modifier = Modifier.weight(1f), style = MaterialTheme.typography.headlineMedium,
++                fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
++                color = MaterialTheme.colorScheme.onBackground, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
++            if (active != null && hits.isNotEmpty()) Text(hits.size.toString() + if (next != null) "+" else "",
++                color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.65f))
+         }
+ 
+         LazyColumn(state = listState, modifier = Modifier.fillMaxSize(),
+-            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
+-            verticalArrangement = Arrangement.spacedBy(10.dp)) {
++            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
++            verticalArrangement = Arrangement.spacedBy(16.dp)) {
+             if (active == null) {
+                 when {
+@@ -143,9 +152,12 @@ internal fun SmartCollectionsScreen(
+                     else -> shelves.groupBy { it.provider }.forEach { (provider, entries) ->
+                         item(key = "provider:"+provider) {
+-                            Column(Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 4.dp),
+-                                verticalArrangement = Arrangement.spacedBy(4.dp)) {
+-                                Text(provider, color = Color.White, style = MaterialTheme.typography.titleLarge)
+-                                Text(stringResource(R.string.pcore_provider_count,entries.size),
+-                                    style = MaterialTheme.typography.bodySmall, color = Color.White.copy(alpha = 0.72f))
++                            Row(Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 2.dp),
++                                verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
++                                Text(provider, modifier = Modifier.weight(1f), maxLines = 1,
++                                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
++                                    color = MaterialTheme.colorScheme.onBackground,
++                                    style = MaterialTheme.typography.titleLarge, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
++                                Text(entries.size.toString(), style = MaterialTheme.typography.bodyMedium,
++                                    color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.56f))
+                             }
+                         }
+@@ -155,5 +167,5 @@ internal fun SmartCollectionsScreen(
+                                     LaunchedEffect(entry.key) {
+                                         if (previewPages[entry.key] == null) {
+-                                            kotlinx.coroutines.delay(145)
++                                            kotlinx.coroutines.delay(75)
+                                             previewGate.withPermit {
+                                                 if (previewPages[entry.key] == null) {
+@@ -179,16 +191,5 @@ internal fun SmartCollectionsScreen(
+                 }
+             } else {
+-                item(key = "pcore:collection:heading") {
+-                    Row(Modifier.fillMaxWidth().padding(vertical = 8.dp),
+-                        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+-                        horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+-                        Text(active.title,
+-                            modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleMedium,
+-                            maxLines = 2, color = Color.White, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+-                        if (hits.isNotEmpty()) Text(hits.size.toString() + if (next != null) "+" else "",
+-                            style = MaterialTheme.typography.labelLarge, color = Color.White.copy(alpha = 0.82f))
+-                    }
+-                }
+-                items(hits.chunked(6), key = { "result:" + it.first().id }) { row ->
++                items(hits.chunked(6), key = { "result:" + it.first().type + ":" + it.first().id }) { row ->
+                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                         row.forEach { hit ->
+@@ -211,5 +212,10 @@ internal fun SmartCollectionsScreen(
+ @Composable
+ private fun ProviderPoster(item: MetaPreview, onClick: () -> Unit) {
+-    GridContentCard(item = item, showReleaseInfo = true, imageCrossfade = false, onClick = onClick)
++    BoxWithConstraints(Modifier.fillMaxWidth()) {
++        val style = remember(maxWidth) { com.nuvio.tv.ui.components.PosterCardStyle(
++            width = maxWidth, height = maxWidth * 1.5f, cornerRadius = 10.dp, focusedScale = 1.035f) }
++        GridContentCard(item = item, posterCardStyle = style, forcePortrait = true,
++            showReleaseInfo = true, imageCrossfade = false, onClick = onClick)
++    }
+ }
+ 
+@@ -227,8 +233,8 @@ private fun ShelfArt(entry: ProviderShelf, page: ProviderPage?, modifier: Modifi
+     var cover by remember(urls) { mutableIntStateOf(0) }
+     val url = urls.getOrNull(cover)
+-        val context = androidx.compose.ui.platform.LocalContext.current
+-    val imageModel = remember(url) { coil3.request.ImageRequest.Builder(context).data(url).size(540,300).build() }
++    val context = androidx.compose.ui.platform.LocalContext.current
++    val imageModel = remember(context, url) { coil3.request.ImageRequest.Builder(context).data(url).size(540,300).build() }
+     val shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp)
+-    val shelfBackground = androidx.compose.material3.MaterialTheme.colorScheme.background
++    val shelfBackground = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.10f)
+     var focused by remember(entry.key) { mutableStateOf(false) }
+     val lift = androidx.compose.animation.core.animateFloatAsState(
+@@ -238,7 +244,9 @@ private fun ShelfArt(entry: ProviderShelf, page: ProviderPage?, modifier: Modifi
+     )
+     val heading = entry.title
++    val scrim = remember { Brush.verticalGradient(0f to Color.Transparent,
++        0.35f to Color.Black.copy(alpha = 0.07f), 1f to Color.Black.copy(alpha = 0.88f)) }
+ 
+     Box(
+-        modifier.heightIn(min = 124.dp)
++        modifier.aspectRatio(1.94f)
+             .graphicsLayer {
+                 scaleX = lift.value
+@@ -249,5 +257,5 @@ private fun ShelfArt(entry: ProviderShelf, page: ProviderPage?, modifier: Modifi
+             .border(
+                 if (focused) 2.dp else 1.dp,
+-                if (focused) Color.White else Color.White.copy(alpha = 0.08f),
++                if (focused) MaterialTheme.colorScheme.onBackground else Color.Transparent,
+                 shape
+             )
+@@ -267,37 +275,10 @@ private fun ShelfArt(entry: ProviderShelf, page: ProviderPage?, modifier: Modifi
+             }
+         }
+-        Box(
+-            Modifier.matchParentSize().background(
+-                Brush.horizontalGradient(
+-                    0f to shelfBackground.copy(alpha = 0.95f),
+-                    0.34f to shelfBackground.copy(alpha = 0.75f),
+-                    0.64f to shelfBackground.copy(alpha = 0.30f),
+-                    0.93f to Color.Transparent
+-                )
+-            )
+-        )
+-        Box(
+-            Modifier.matchParentSize().background(
+-                Brush.verticalGradient(
+-                    0f to Color.Transparent,
+-                    0.55f to Color.Black.copy(alpha = 0.07f),
+-                    1f to Color.Black.copy(alpha = 0.54f)
+-                )
+-            )
+-        )
+-        Column(
+-            Modifier.fillMaxWidth(0.76f).padding(14.dp),
+-            verticalArrangement = Arrangement.Center
+-        ) {
+-            Text(
+-                heading,
+-                color = Color.White,
+-                fontSize = 18.sp,
+-                lineHeight = 21.sp,
+-                fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
+-                maxLines = 2,
+-                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+-            )
+-        }
++        Box(Modifier.matchParentSize().background(scrim))
++        Text(heading, modifier = Modifier.align(androidx.compose.ui.Alignment.BottomStart)
++            .fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
++            color = Color.White, fontSize = 19.sp, lineHeight = 22.sp,
++            fontWeight = androidx.compose.ui.text.font.FontWeight.Bold, letterSpacing = (-0.4).sp,
++            maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+     }
+ }
+diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/detail/CollectionSection.kt b/app/src/main/java/com/nuvio/tv/ui/screens/detail/CollectionSection.kt
+index f3e4bcf..8049583 100644
+--- a/app/src/main/java/com/nuvio/tv/ui/screens/detail/CollectionSection.kt
++++ b/app/src/main/java/com/nuvio/tv/ui/screens/detail/CollectionSection.kt
+@@ -59,5 +59,5 @@ fun CollectionSection(
+     isItemWatched: (MetaPreview) -> Boolean = { false },
+     windowResetKey: String? = null,
+-    portrait: Boolean = false
++    portrait: Boolean = true
+ ) {
+     if (items.isEmpty()) return
+@@ -187,5 +187,5 @@ fun CollectionSection(
+                         posterCardStyle = cardStyle,
+                         showLabel = true,
+-                        imageCrossfade = true,
++                        imageCrossfade = false,
+                         isWatched = isItemWatched(item),
+                         focusRequester = focusRequester,
+diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/detail/HeroSection.kt b/app/src/main/java/com/nuvio/tv/ui/screens/detail/HeroSection.kt
+index 35af828..fd6afa7 100644
+--- a/app/src/main/java/com/nuvio/tv/ui/screens/detail/HeroSection.kt
++++ b/app/src/main/java/com/nuvio/tv/ui/screens/detail/HeroSection.kt
+@@ -77,4 +77,6 @@ import com.nuvio.tv.ui.components.MDBListRatingsRow
+ import com.nuvio.tv.ui.components.SynopsisDescription
+ import com.nuvio.tv.ui.theme.NuvioTheme
++import androidx.compose.material.icons.filled.Movie
++import androidx.compose.foundation.layout.widthIn
+ import androidx.compose.material.icons.Icons
+ import androidx.compose.material.icons.filled.Check
+@@ -154,5 +156,4 @@ fun HeroContentSection(
+             !(isTrailerPlaying && hideLogoDuringTrailer)
+     val libraryAddPainter = rememberRawSvgPainter(rawIconRes = com.nuvio.tv.R.raw.library_add_plus)
+-    val trailerPainter = rememberRawSvgPainter(rawIconRes = com.nuvio.tv.R.raw.trailer_play_button)
+     val strCreator = stringResource(R.string.hero_creator)
+     val strDirector = stringResource(R.string.hero_director)
+@@ -261,4 +262,5 @@ fun HeroContentSection(
+                     ) {
+                         PlayButton(
++                            modifier = Modifier.widthIn(min = 158.dp, max = 322.dp),
+                             text = if (isPlayEnabled) nextToWatch?.displayText else stringResource(R.string.playback_unavailable),
+                             enabled = isPlayEnabled,
+@@ -274,6 +276,5 @@ fun HeroContentSection(
+ 
+                         if (trailerAvailable) {
+-                            ActionIconButtonPainter(
+-                                painter = trailerPainter,
++                            TrailerIconButton(
+                                 contentDescription = if (trailerPending) "Поиск трейлера" else "Трейлер",
+                                 onClick = onTrailerClick,
+@@ -504,4 +505,6 @@ internal fun PlayButton(
+                 Text(
+                     text = stablePlayLabel,
++                    maxLines = 2,
++                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                     style = MaterialTheme.typography.labelLarge
+                 )
+@@ -513,6 +516,5 @@ internal fun PlayButton(
+ @OptIn(ExperimentalTvMaterial3Api::class, ExperimentalComposeUiApi::class)
+ @Composable
+-private fun ActionIconButtonPainter(
+-    painter: Painter,
++private fun TrailerIconButton(
+     contentDescription: String,
+     onClick: () -> Unit,
+@@ -550,5 +552,5 @@ private fun ActionIconButtonPainter(
+                 color = androidx.tv.material3.LocalContentColor.current, strokeWidth = 2.dp)
+         } else Icon(
+-            painter = painter,
++            imageVector = Icons.Default.Movie,
+             contentDescription = contentDescription,
+             modifier = Modifier.size(22.dp)
+diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/detail/MetaDetailsScreen.kt b/app/src/main/java/com/nuvio/tv/ui/screens/detail/MetaDetailsScreen.kt
+index bcfa40f..8186702 100644
+--- a/app/src/main/java/com/nuvio/tv/ui/screens/detail/MetaDetailsScreen.kt
++++ b/app/src/main/java/com/nuvio/tv/ui/screens/detail/MetaDetailsScreen.kt
+@@ -894,5 +894,4 @@ fun MetaDetailsScreen(
+                     relatedWatchedStatus = uiState.relatedWatchedStatus,
+                     recommendationTasteGenres = uiState.recommendationTasteGenres,
+-                    discoveryProfiles = viewModel::discoveryProfiles,
+                     discoveryTags = viewModel::discoveryTags,
+                     catalogSimilar = viewModel::catalogSimilar,
+@@ -997,5 +996,4 @@ fun MetaDetailsScreen(
+                     trailerButtonEnabled = uiState.trailerButtonEnabled,
+                     resolvingTrailer = uiState.isTrailerLoading,
+-                    awaitDetailRows = viewModel::awaitDetailRows,
+                     isSharedTrailerOverlayVisible = uiState.isSharedTrailerOverlayVisible,
+                     isSharedTrailerLoading = uiState.isSharedTrailerLoading,
+@@ -1250,5 +1248,4 @@ private fun MetaDetailsContent(
+     relatedWatchedStatus: Map<String, Boolean> = emptyMap(),
+     recommendationTasteGenres: List<String> = emptyList(),
+-    discoveryProfiles: suspend (List<MetaPreview>) -> Map<String, DiscoveryPolicy.Profile> = { emptyMap() },
+     discoveryTags: suspend (String, String, String?) -> List<String> = { _, _, _ -> emptyList() },
+     catalogSimilar: suspend (String, String, String?, List<String>) -> List<MetaPreview> = { _, _, _, _ -> emptyList() },
+@@ -1299,5 +1296,4 @@ private fun MetaDetailsContent(
+     trailerButtonEnabled: Boolean,
+     resolvingTrailer: Boolean,
+-    awaitDetailRows: suspend () -> Unit,
+     isSharedTrailerOverlayVisible: Boolean,
+     isSharedTrailerLoading: Boolean,
+@@ -1336,15 +1332,10 @@ private fun MetaDetailsContent(
+     val remoteDetails by androidx.compose.runtime.key(meta.id, meta.apiType, meta.imdbId, meta.genres) {
+         androidx.compose.runtime.produceState<com.nuvio.tv.ui.screens.collection.DetailDiscoveryPreparation.Sources<MetaPreview>?>(null, meta.id) {
+-        val pending = kotlinx.coroutines.coroutineScope {
+-            val local = launch { awaitDetailRows() }
+-            val remote = com.nuvio.tv.ui.screens.collection.DetailDiscoveryPreparation.load(
++        value = com.nuvio.tv.ui.screens.collection.DetailDiscoveryPreparation.load(
+             franchise = { catalogFranchise(meta.apiType,meta.id,meta.imdbId) },
+             candidates = { catalogSimilar(meta.apiType,meta.id,meta.imdbId,meta.genres) },
+-            tags = { discoveryTags(meta.apiType,meta.id,meta.imdbId) }
++            tags = { discoveryTags(meta.apiType,meta.id,meta.imdbId) },
++            onPartial = { value = it }
+             )
+-            local.join()
+-            remote
+-        }
+-        value = pending
+         }
+     }
+@@ -1353,13 +1344,9 @@ private fun MetaDetailsContent(
+         null, remoteDetails, meta.genres, meta.runtime, meta.cast, moreLikeThis, collection, relatedWatchedStatus, recommendationTasteGenres
+     ) {
+-        val prepared = remoteDetails ?: return@produceState
++        if (remoteDetails == null && collection.isEmpty() && moreLikeThis.isEmpty()) return@produceState
++        val prepared = remoteDetails ?: com.nuvio.tv.ui.screens.collection.DetailDiscoveryPreparation.Sources<MetaPreview>(emptyList(), emptyList(), emptyList())
+         val providerSimilar = prepared.candidates
+         val titleHits = (collection+prepared.franchise).distinctBy { it.id }
+         val targetTags = prepared.tags
+-        val profiles = try { kotlinx.coroutines.withTimeoutOrNull(700) {
+-            discoveryProfiles((moreLikeThis+providerSimilar).distinctBy { it.id }.take(2))
+-        }.orEmpty() } catch (cancelled: kotlinx.coroutines.CancellationException) {
+-            throw cancelled
+-        } catch (_: Exception) { emptyMap() }
+         value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+         fun candidate(item: MetaPreview, related: Boolean = false) = DiscoveryPolicy.Candidate(
+@@ -1369,5 +1356,5 @@ private fun MetaDetailsContent(
+                 (item.imdbId?.let { relatedWatchedStatus["$it|${item.apiType}"] } == true),
+             providerRelated = related,
+-            profile = profiles[item.id] ?: DiscoveryPolicy.Profile(item.runtime, item.description, item.ageRating, tags = item.genres)
++            profile = DiscoveryPolicy.Profile(item.runtime, item.description, item.ageRating, tags = item.genres)
+         )
+         val profile = DiscoveryPolicy.Profile(meta.runtime, meta.description, meta.ageRating, meta.cast, meta.genres + targetTags)
+@@ -1396,9 +1383,5 @@ private fun MetaDetailsContent(
+     }
+ 
+-    val discoveryRows = preparedRows
+-    if (discoveryRows == null) {
+-        DetailLoadingBackdrop(heroBackdropUrl ?: meta.backdropUrl)
+-        return
+-    }
++    val discoveryRows = preparedRows ?: (emptyList<MetaPreview>() to emptyList<MetaPreview>())
+     val entrance = remember(meta.id) { androidx.compose.animation.core.Animatable(0f) }
+     LaunchedEffect(entrance) {
+diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/detail/MetaDetailsViewModel.kt b/app/src/main/java/com/nuvio/tv/ui/screens/detail/MetaDetailsViewModel.kt
+index e877acf..e856af4 100644
+--- a/app/src/main/java/com/nuvio/tv/ui/screens/detail/MetaDetailsViewModel.kt
++++ b/app/src/main/java/com/nuvio/tv/ui/screens/detail/MetaDetailsViewModel.kt
+@@ -1117,18 +1117,5 @@ class MetaDetailsViewModel @Inject constructor(
+     }
+ 
+-    private var enrichmentReady = kotlinx.coroutines.CompletableDeferred<Unit>()
+-
+-    internal suspend fun awaitDetailRows() {
+-        withTimeoutOrNull(5_600L) {
+-            enrichmentReady.await()
+-            collectionJob?.join()
+-            moreLikeThisJob?.join()
+-        }
+-    }
+-
+     private suspend fun applyMetaWithEnrichment(meta: Meta) {
+-        val ready = kotlinx.coroutines.CompletableDeferred<Unit>()
+-        enrichmentReady.complete(Unit)
+-        enrichmentReady = ready
+         if (!isServerItem) loadMoreLikeThisAsync(meta)
+         syncEffectiveContentId(meta)
+@@ -1140,9 +1127,5 @@ class MetaDetailsViewModel @Inject constructor(
+         )?.resolveForMeta(meta)
+         applyMeta(meta, initialNextToWatch = cachedNextToWatch)
+-        val enriched = try {
+-            if (isServerItem) meta else enrichMeta(meta)
+-        } finally {
+-            ready.complete(Unit)
+-        }
++        val enriched = if (isServerItem) meta else enrichMeta(meta)
+         if (enriched != meta) {
+             syncEffectiveContentId(enriched)
+@@ -1416,22 +1399,4 @@ class MetaDetailsViewModel @Inject constructor(
+         smartDiscoveryResolver.get().metadataTags(type, id, imdb)
+ 
+-    internal suspend fun discoveryProfiles(items: List<MetaPreview>): Map<String, com.nuvio.tv.ui.screens.collection.DiscoveryPolicy.Profile> =
+-        kotlinx.coroutines.supervisorScope {
+-            val limiter = kotlinx.coroutines.sync.Semaphore(3)
+-            items.take(8).map { item -> async { limiter.withPermit {
+-                val detail = kotlinx.coroutines.withTimeoutOrNull(3500) {
+-                    try {
+-                        val result = metaRepository.getMetaFromAllAddons(item.apiType, item.id).first { it !is NetworkResult.Loading }
+-                        if (result is NetworkResult.Success) result.data else null
+-                    } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+-                    catch (_: Exception) { null }
+-                }
+-                val tags = kotlinx.coroutines.withTimeoutOrNull(1800) { discoveryTags(item.apiType, item.id, item.imdbId) }.orEmpty()
+-                item.id to com.nuvio.tv.ui.screens.collection.DiscoveryPolicy.Profile(
+-                    detail?.runtime ?: item.runtime, detail?.description ?: item.description, detail?.ageRating ?: item.ageRating,
+-                    detail?.cast.orEmpty(), item.genres + detail?.genres.orEmpty() + tags)
+-            } } }.map { it.await() }.toMap()
+-        }
+-
+     private suspend fun reserveRelated(meta: Meta): List<MetaPreview> =
+         kotlinx.coroutines.withTimeoutOrNull(5_000) {
+@@ -3038,8 +3003,8 @@ class MetaDetailsViewModel @Inject constructor(
+                 val linked = (meta.trailerYtIds + meta.trailers.mapNotNull { it.ytId })
+                     .filter { it.matches(Regex("[A-Za-z0-9_-]{11}")) }.distinct()
+-                val keys = if (linked.isNotEmpty()) linked
++                val keys = if (linked.any { it !in failedTrailerKeys }) linked
+                     else sources.trailerKeys(meta.apiType, tmdbId ?: meta.id, meta.imdbId)
+                 var found: com.nuvio.tv.data.trailer.TrailerPlaybackSource? = null
+-                for (key in keys.take(2)) {
++                for (key in keys.filterNot { it in failedTrailerKeys }.take(2)) {
+                     found = withTimeoutOrNull(5500L) {
+                         trailerService.getTrailerPlaybackSourceFromYouTubeUrl(
+@@ -3047,5 +3012,8 @@ class MetaDetailsViewModel @Inject constructor(
+                         )
+                     }?.takeUnless { it.videoUrl in failed }
+-                    if (found != null) break
++                    if (found != null) {
++                        keyByTrailerUrl[found.videoUrl] = key
++                        break
++                    }
+                 }
+                 listOfNotNull(found)
+@@ -3211,9 +3179,12 @@ class MetaDetailsViewModel @Inject constructor(
+     }
+ 
+-    private var manualTrailerRetry = false
++    private var manualTrailerRetries = 0
++    private val failedTrailerKeys = mutableSetOf<String>()
++    private val keyByTrailerUrl = mutableMapOf<String, String>()
+     private fun handleTrailerButtonClick(resolved: Boolean = false) {
+         if (!resolved && trailerFetchJob?.isActive == true && trailerLookupManual) return
+         if (!resolved) {
+-            manualTrailerRetry = false
++            manualTrailerRetries = 0
++            failedTrailerKeys.clear()
+             failedTrailerUrls.clear()
+         }
+@@ -3248,10 +3219,11 @@ class MetaDetailsViewModel @Inject constructor(
+         handleTrailerEnded()
+         _uiState.update { it.copy(trailerUrl = null, trailerAudioUrl = null, isTrailerLoading = false) }
+-        if (state.showTrailerControls && !manualTrailerRetry && state.trailerUrl != null &&
++        if (state.showTrailerControls && manualTrailerRetries < 2 && state.trailerUrl != null &&
+             (code in setOf("HTTP_400","HTTP_404","HTTP_410") ||
+                 code.contains("DECOD") || code.contains("PARSING") || code.contains("TIMEOUT"))) {
+             failedTrailerUrls.add(state.trailerUrl)
+             com.nuvio.capsule.CapsuleSources.existing()?.markInvalidTrailer(state.trailerUrl)
+-            manualTrailerRetry = true
++            manualTrailerRetries++
++            keyByTrailerUrl.remove(state.trailerUrl)?.let { failedTrailerKeys.add(it) }
+             fetchTrailerUrl(playWhenReady = true)
+             return
+diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/detail/MoreLikeThisSection.kt b/app/src/main/java/com/nuvio/tv/ui/screens/detail/MoreLikeThisSection.kt
+index 4a13688..074f03f 100644
+--- a/app/src/main/java/com/nuvio/tv/ui/screens/detail/MoreLikeThisSection.kt
++++ b/app/src/main/java/com/nuvio/tv/ui/screens/detail/MoreLikeThisSection.kt
+@@ -107,8 +107,8 @@ fun MoreLikeThisSection(
+     }
+ 
+-    val landscapeStyle = remember(posterCardCornerRadius) {
++    val portraitStyle = remember(posterCardCornerRadius) {
+         PosterCardStyle(
+-            width = 260.dp,
+-            height = 146.dp,
++            width = 132.dp,
++            height = 198.dp,
+             cornerRadius = posterCardCornerRadius,
+             focusedBorderWidth = NuvioTheme.spacing.xxs,
+@@ -164,10 +164,11 @@ fun MoreLikeThisSection(
+                 ) {
+                     GridContentCard(
++                        forcePortrait = true,
+                         item = item,
+                         onClick = { onItemClick(item) },
+                         onLongPress = { onItemLongPress(item) },
+-                        posterCardStyle = landscapeStyle,
++                        posterCardStyle = portraitStyle,
+                         showLabel = true,
+-                        imageCrossfade = true,
++                        imageCrossfade = false,
+                         isWatched = isItemWatched(item),
+                         focusRequester = focusRequester,
+@@ -192,5 +193,5 @@ fun MoreLikeThisSection(
+                             overflow = TextOverflow.Ellipsis,
+                             modifier = Modifier
+-                                .width(landscapeStyle.width)
++                                .width(portraitStyle.width)
+                                 .padding(start = NuvioTheme.spacing.xxs, end = NuvioTheme.spacing.xxs, top = NuvioTheme.spacing.xxs)
+                         )
+diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/home/ClassicHomeContent.kt b/app/src/main/java/com/nuvio/tv/ui/screens/home/ClassicHomeContent.kt
+index 62a8063..7f6c3f0 100644
+--- a/app/src/main/java/com/nuvio/tv/ui/screens/home/ClassicHomeContent.kt
++++ b/app/src/main/java/com/nuvio/tv/ui/screens/home/ClassicHomeContent.kt
+@@ -162,5 +162,5 @@ fun ClassicHomeContent(
+         prefetchStrategy = nestedPrefetchStrategy
+     )
+-    HomeCollectionPrefetch(columnListState, distance = 2)
++    HomeCollectionPrefetch(columnListState, distance = 7)
+     val verticalBringIntoViewSpec = remember(density, defaultBringIntoViewSpec, columnListState) {
+         val topInsetPx = with(density) { CLASSIC_ROW_HEADER_FOCUS_INSET.toPx() }
+@@ -432,5 +432,5 @@ fun ClassicHomeContent(
+     val latestVisibleHomeRows = rememberUpdatedState(visibleHomeRows)
+     LaunchedEffect(columnListState) {
+-        val prefetchAhead = 3
++        val prefetchAhead = 6
+         snapshotFlow {
+             val info = columnListState.layoutInfo
+@@ -440,7 +440,5 @@ fun ClassicHomeContent(
+         }.collectLatest { (firstVisible, lastVisible) ->
+             if (lastVisible < 0) return@collectLatest
+-            // Debounce: restarts on every new emission during rapid scroll.
+-            // Only fires when visible indices stabilize for 240ms.
+-            delay(240)
++            // The view model deduplicates requests even during continuous D-pad input.
+             val rows = latestVisibleHomeRows.value
+             // Offset for hero + CW sections that precede homeRows in LazyColumn
+diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/home/GridHomeContent.kt b/app/src/main/java/com/nuvio/tv/ui/screens/home/GridHomeContent.kt
+index 7cb9cd4..667ce0b 100644
+--- a/app/src/main/java/com/nuvio/tv/ui/screens/home/GridHomeContent.kt
++++ b/app/src/main/java/com/nuvio/tv/ui/screens/home/GridHomeContent.kt
+@@ -124,5 +124,5 @@ fun GridHomeContent(
+         initialFirstVisibleItemScrollOffset = gridFocusState.verticalScrollOffset
+     )
+-    HomeCollectionPrefetch(gridState, distance = 12)
++    HomeCollectionPrefetch(gridState, distance = 32)
+     val focusRequesters = remember { mutableMapOf<String, FocusRequester>() }
+     val lastFocusedGridItemKey = remember { mutableStateOf(gridFocusState.focusedItemKey) }
+diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/home/HomeCollectionContinuation.kt b/app/src/main/java/com/nuvio/tv/ui/screens/home/HomeCollectionContinuation.kt
+index 699ba77..88c7817 100644
+--- a/app/src/main/java/com/nuvio/tv/ui/screens/home/HomeCollectionContinuation.kt
++++ b/app/src/main/java/com/nuvio/tv/ui/screens/home/HomeCollectionContinuation.kt
+@@ -51,5 +51,5 @@ internal fun HomeViewModel.requestMoreHomeCollections() {
+                 } ?: return@launch else null
+                 val pending = (index ?: state.pending).filter { it.id !in state.visited }
+-                val next = pending.take(3)
++                val next = pending.take(4)
+                 val fingerprints = state.rows.mapTo(hashSetOf(), CatalogRow::contentsFingerprint)
+                 val loaded = next.map { collection ->
+@@ -116,5 +116,5 @@ internal fun HomeCollectionPrefetch(state: LazyListState, distance: Int) =
+     HomeCollectionPrefetch(state, distance) {
+         val info = state.layoutInfo
+-        Triple(state.isScrollInProgress, info.totalItemsCount, info.visibleItemsInfo.lastOrNull()?.index ?: -1)
++        Pair(info.totalItemsCount, info.visibleItemsInfo.lastOrNull()?.index ?: -1)
+     }
+ 
+@@ -123,15 +123,15 @@ internal fun HomeCollectionPrefetch(state: LazyGridState, distance: Int) =
+     HomeCollectionPrefetch(state, distance) {
+         val info = state.layoutInfo
+-        Triple(state.isScrollInProgress, info.totalItemsCount, info.visibleItemsInfo.lastOrNull()?.index ?: -1)
++        Pair(info.totalItemsCount, info.visibleItemsInfo.lastOrNull()?.index ?: -1)
+     }
+ 
+ @Composable
+-private fun HomeCollectionPrefetch(state: Any, distance: Int, viewport: () -> Triple<Boolean, Int, Int>) {
++private fun HomeCollectionPrefetch(state: Any, distance: Int, viewport: () -> Pair<Int, Int>) {
+     val load by rememberUpdatedState(LocalLoadMoreHomeCollections.current)
+     val readViewport by rememberUpdatedState(viewport)
+     LaunchedEffect(state, distance) {
+         snapshotFlow {
+-            val (scrolling, total, last) = readViewport()
+-            total.takeIf { scrolling && last >= 0 && last >= total - distance - 1 }
++            val (total, last) = readViewport()
++            total.takeIf { total > 0 && last >= 0 && last >= total - distance - 1 }
+         }.collect { nearEnd ->
+             if (nearEnd != null) load()
+diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/home/HomeScreen.kt b/app/src/main/java/com/nuvio/tv/ui/screens/home/HomeScreen.kt
+index 385680f..7c8c30b 100644
+--- a/app/src/main/java/com/nuvio/tv/ui/screens/home/HomeScreen.kt
++++ b/app/src/main/java/com/nuvio/tv/ui/screens/home/HomeScreen.kt
+@@ -76,5 +76,5 @@ private data class HomePosterOptionsTarget(
+ )
+ 
+-private const val HOME_STABLE_GATE_TIMEOUT_MS = 5_000L
++private const val HOME_STABLE_GATE_TIMEOUT_MS = 1_250L
+ 
+ @OptIn(ExperimentalTvMaterial3Api::class)
+@@ -123,5 +123,5 @@ fun HomeScreen(
+         initialValue = false
+     )
+-    val hasCatalogContent = uiState.catalogRows.any { it.items.isNotEmpty() }
++    val hasCatalogContent = uiState.catalogRows.any { it.items.firstOrNull()?.id?.startsWith("__placeholder_") == false }
+     val hasCollectionContent = uiState.homeRows.any { it is HomeRow.CollectionRow }
+     val hasHeroContent = uiState.heroItems.isNotEmpty()
+@@ -188,13 +188,9 @@ fun HomeScreen(
+             catalogLoadingStarted = true
+         }
+-        // Wait until catalog loading has completed with content AND the CW
+-        // pipeline has completed its first emission.
+-        if (!homeStableGateReleased &&
+-            catalogLoadingStarted &&
+-            !uiState.isLoading &&
+-            initialCwResolved &&
+-            modernPresentationReady &&
+-            // When addons are installed, require at least one catalog row.
+-            (hasCatalogContent || uiState.installedAddonsCount == 0)
++        // A playable row should not be held up by watch progress sync.
++        if (!homeStableGateReleased && modernPresentationReady &&
++            (hasCatalogContent || hasCollectionContent || hasHeroContent ||
++                (initialCwResolved && uiState.continueWatchingItems.isNotEmpty()) ||
++                (catalogLoadingStarted && !uiState.isLoading && uiState.installedAddonsCount == 0))
+         ) {
+             Log.d("HomeGate", "RELEASE: catalogs=$hasCatalogContent cwResolved=$initialCwResolved cwItems=${uiState.continueWatchingItems.size} addons=${uiState.installedAddonsCount}")
+diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/home/HomeViewModel.kt b/app/src/main/java/com/nuvio/tv/ui/screens/home/HomeViewModel.kt
+index e722fd4..c8896b1 100644
+--- a/app/src/main/java/com/nuvio/tv/ui/screens/home/HomeViewModel.kt
++++ b/app/src/main/java/com/nuvio/tv/ui/screens/home/HomeViewModel.kt
+@@ -895,23 +895,16 @@ class HomeViewModel @Inject constructor(
+         loadMoreCatalogItemsPipeline(catalogId, addonId, type)
+ 
++    private var catalogRowsDirty = false
++
+     internal fun scheduleUpdateCatalogRows() {
+-        catalogUpdateJob?.cancel()
++        catalogRowsDirty = true
++        if (catalogUpdateJob?.isActive == true) return
+         catalogUpdateJob = viewModelScope.launch {
+-            val debounceMs = when {
+-                // First render: use a moderate debounce so near-simultaneous
+-                // catalog arrivals are batched into a single heavy update pass.
+-                !hasRenderedFirstCatalog && hasAnyCatalogRows() -> {
+-                    hasRenderedFirstCatalog = true
+-                    150L
+-                }
+-                // During bulk loading, batch aggressively — placeholders are
+-                // already visible so the user won't notice the delay.
+-                pendingCatalogLoads > 8 -> 300L
+-                pendingCatalogLoads > 3 -> 250L
+-                pendingCatalogLoads > 0 -> 200L
+-                else -> 80L
++            while (catalogRowsDirty) {
++                delay(if (!hasRenderedFirstCatalog) 24L else if (pendingCatalogLoads > 0) 100L else 40L)
++                catalogRowsDirty = false
++                if (hasAnyCatalogRows()) hasRenderedFirstCatalog = true
++                updateCatalogRows()
+             }
+-            delay(debounceMs)
+-            updateCatalogRows()
+         }
+     }
+diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/home/HomeViewModelCatalogPipeline.kt b/app/src/main/java/com/nuvio/tv/ui/screens/home/HomeViewModelCatalogPipeline.kt
+index d9cc233..5dbbb18 100644
+--- a/app/src/main/java/com/nuvio/tv/ui/screens/home/HomeViewModelCatalogPipeline.kt
++++ b/app/src/main/java/com/nuvio/tv/ui/screens/home/HomeViewModelCatalogPipeline.kt
+@@ -485,17 +485,5 @@ internal fun HomeViewModel.loadCatalogPipeline(
+                             catalogsLoadInProgress = false
+                         }
+-                        // Batch updates: only trigger a UI rebuild when all
+-                        // eager catalogs have completed, or let the debounce
+-                        // in scheduleUpdateCatalogRows coalesce intermediate
+-                        // arrivals.  When pending == 0 we always flush.
+-                        if (pendingCatalogLoads == 0) {
+-                            scheduleUpdateCatalogRows()
+-                        } else if (!hasRenderedFirstCatalog) {
+-                            // First content arriving — show it quickly so the
+-                            // user sees something beyond placeholders.
+-                            scheduleUpdateCatalogRows()
+-                        }
+-                        // Otherwise, let the next completion or the final
+-                        // pendingCatalogLoads==0 trigger the update.
++                        scheduleUpdateCatalogRows()
+                     }
+                     is NetworkResult.Error -> {
+@@ -520,8 +508,5 @@ internal fun HomeViewModel.loadCatalogPipeline(
+                             catalogsLoadInProgress = false
+                         }
+-                        // Same batching logic as success path.
+-                        if (pendingCatalogLoads == 0 || !hasRenderedFirstCatalog) {
+-                            scheduleUpdateCatalogRows()
+-                        }
++                        scheduleUpdateCatalogRows()
+                     }
+                     NetworkResult.Loading -> {
+diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/home/ModernHomeContent.kt b/app/src/main/java/com/nuvio/tv/ui/screens/home/ModernHomeContent.kt
+index 63042d1..d5e3c08 100644
+--- a/app/src/main/java/com/nuvio/tv/ui/screens/home/ModernHomeContent.kt
++++ b/app/src/main/java/com/nuvio/tv/ui/screens/home/ModernHomeContent.kt
+@@ -215,5 +215,5 @@ fun ModernHomeContent(
+         initialFirstVisibleItemScrollOffset = focusState.verticalScrollOffset
+     )
+-    HomeCollectionPrefetch(verticalRowListState, distance = 2)
++    HomeCollectionPrefetch(verticalRowListState, distance = 7)
+     val isVerticalRowsScrollingState = remember(verticalRowListState) {
+         derivedStateOf { verticalRowListState.isScrollInProgress }
+diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/home/ModernHomeRowsList.kt b/app/src/main/java/com/nuvio/tv/ui/screens/home/ModernHomeRowsList.kt
+index 0c2ad25..8149400 100644
+--- a/app/src/main/java/com/nuvio/tv/ui/screens/home/ModernHomeRowsList.kt
++++ b/app/src/main/java/com/nuvio/tv/ui/screens/home/ModernHomeRowsList.kt
+@@ -157,5 +157,5 @@ internal fun ModernHomeRowsList(
+     val latestCarouselRowsForLazy = rememberUpdatedState(carouselRows)
+     LaunchedEffect(verticalRowListState) {
+-        val prefetchAheadForLazy = 4
++        val prefetchAheadForLazy = 6
+         snapshotFlow {
+             val info = verticalRowListState.layoutInfo
+@@ -165,7 +165,5 @@ internal fun ModernHomeRowsList(
+         }.collectLatest { (firstVisible, lastVisible) ->
+             if (lastVisible < 0) return@collectLatest
+-            // Debounce: restarts on every new emission during rapid scroll.
+-            // Only fires when visible indices stabilize for 240ms.
+-            delay(240)
++            // The view model deduplicates requests even during continuous D-pad input.
+             val rows = latestCarouselRowsForLazy.value
+             for (idx in firstVisible.coerceAtLeast(0)..(lastVisible + prefetchAheadForLazy)) {
+diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/personal/PersonalScreen.kt b/app/src/main/java/com/nuvio/tv/ui/screens/personal/PersonalScreen.kt
+index 756b4e3..d1efcac 100644
+--- a/app/src/main/java/com/nuvio/tv/ui/screens/personal/PersonalScreen.kt
++++ b/app/src/main/java/com/nuvio/tv/ui/screens/personal/PersonalScreen.kt
+@@ -72,5 +72,5 @@ private fun Shelf.symbol() = when (this) {
+     Shelf.SETTINGS -> Icons.Default.Settings
+ }
+-private val backdrop = Brush.verticalGradient(listOf(Color(0xFF191A1F),Color(0xFF101115),Color(0xFF090A0D)))
++private val backdrop = Brush.verticalGradient(listOf(Color(0xFF191A1E), Color(0xFF0C0D10), Color(0xFF0C0D10)))
+ private val white = Color.White
+ private val faint = Color(0xFFB8B9C1)
+@@ -80,5 +80,5 @@ private val faint = Color(0xFFB8B9C1)
+     var highlighted by remember { mutableStateOf(false) }
+     val scale = androidx.compose.animation.core.animateFloatAsState(
+-        targetValue = if (highlighted) 1.042f else 1f,
++        targetValue = if (highlighted) 1.028f else 1f,
+         animationSpec = androidx.compose.animation.core.tween(if (highlighted) 150 else 110),
+         label = "tileFocus"
+@@ -89,20 +89,29 @@ private val faint = Color(0xFFB8B9C1)
+         highlighted -> white
+         selected -> Color(0xFF393A40)
+-        else -> Color(0xFF24252A)
++        else -> white.copy(alpha = 0.065f)
+     }
+-    Row(Modifier.fillMaxWidth().height(64.dp)
++    val quick = edge != null && shelf in setOf(Shelf.RESUME, Shelf.HISTORY, Shelf.FAVORITE, Shelf.BOOKMARKS)
++    Column(Modifier.fillMaxWidth().height(if (quick) 108.dp else 58.dp)
+         .graphicsLayer { scaleX = scale.value; scaleY = scale.value }
+         .clip(shape).background(shade)
+-        .border(1.dp, white.copy(alpha = if (selected) 0.50f else 0.055f), shape)
++        .border(1.dp, white.copy(alpha = if (selected) 0.50f else 0f), shape)
+         .then(if(focus != null && edge != null) com.nuvio.tv.sidebarItem(focus,edge) else Modifier)
+         .then(if(focus!=null) Modifier.focusRequester(focus) else Modifier)
+         .onFocusChanged { highlighted=it.isFocused; if(it.isFocused) onFocus() }
+-        .clickable(onClick=action).padding(horizontal=13.dp),
+-        verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(9.dp)) {
+-        Icon(if(selected) Icons.Default.CheckCircle else shelf.symbol(),null,
+-            tint=if(highlighted || selected) ink else faint,modifier=Modifier.size(21.dp))
+-        Text(label,Modifier.weight(1f),color=ink,fontSize=15.sp,lineHeight=18.sp,
+-            fontWeight=FontWeight.SemiBold,maxLines=2,overflow=TextOverflow.Ellipsis)
+-        if(count!=null && count>0) Text(count.toString(),color=ink.copy(alpha=0.72f),fontSize=13.sp)
++        .clickable(onClick=action).padding(horizontal=15.dp, vertical=10.dp),
++        verticalArrangement=Arrangement.Center) {
++        Row(Modifier.fillMaxWidth(), verticalAlignment=Alignment.CenterVertically,
++            horizontalArrangement=Arrangement.spacedBy(10.dp)) {
++            Icon(if(selected) Icons.Default.CheckCircle else shelf.symbol(), null,
++                tint=if(highlighted || selected || quick) ink else faint, modifier=Modifier.size(if(quick) 26.dp else 19.dp))
++            if (quick) Spacer(Modifier.weight(1f))
++            else Text(label, Modifier.weight(1f), color=ink, fontSize=15.sp, lineHeight=18.sp,
++                fontWeight=FontWeight.Medium, maxLines=2, overflow=TextOverflow.Ellipsis)
++            if(count!=null && count>0) Text(count.toString(),color=ink.copy(alpha=0.68f),fontSize=14.sp)
++        }
++        if (quick) {
++            Spacer(Modifier.height(16.dp))
++            Text(label, color=ink, fontSize=18.sp, fontWeight=FontWeight.SemiBold, maxLines=1, overflow=TextOverflow.Ellipsis)
++        }
+     }
+ }
+@@ -126,6 +135,6 @@ private val faint = Color(0xFFB8B9C1)
+     val grid=rememberLazyGridState()
+     val groups=remember(russian) { listOf(
+-        (if(russian) "Моё" else "My space") to listOf(Shelf.RESUME,Shelf.HISTORY,Shelf.FAVORITE,Shelf.BOOKMARKS,
+-            Shelf.LATER,Shelf.LIKE,Shelf.WATCHING,Shelf.PLANNED,Shelf.SEEN,Shelf.WAITING,Shelf.DROPPED,Shelf.PEOPLE),
++        (if(russian) "Моё" else "My space") to listOf(Shelf.RESUME,Shelf.HISTORY,Shelf.FAVORITE,Shelf.BOOKMARKS),
++        (if(russian) "Мои списки" else "Lists") to listOf(Shelf.LATER,Shelf.LIKE,Shelf.WATCHING,Shelf.PLANNED,Shelf.SEEN,Shelf.WAITING,Shelf.DROPPED,Shelf.PEOPLE),
+         (if(russian) "Обновления" else "Updates") to listOf(Shelf.FOLLOWING,Shelf.CALENDAR,Shelf.FEED,Shelf.STATS),
+         (if(russian) "Что посмотреть" else "Explore") to listOf(Shelf.PICKS,Shelf.CUSTOM,Shelf.MOVIES,Shelf.SERIES,
+@@ -186,6 +195,8 @@ private val faint = Color(0xFFB8B9C1)
+     Column(Modifier.fillMaxSize().background(backdrop).padding(horizontal=36.dp,vertical=18.dp)) {
+         Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(16.dp)) {
+-            Button(onClick=back,modifier=Modifier.focusRequester(focus)) { Text(if(russian) "Назад" else "Back") }
+-            Text(shelf.label(russian),color=white,fontWeight=FontWeight.Bold,fontSize=24.sp)
++            androidx.tv.material3.IconButton(onClick=back,modifier=Modifier.focusRequester(focus)) {
++                Icon(Icons.Default.ArrowBack,if(russian) "Назад" else "Back")
++            }
++            Text(shelf.label(russian),color=white,fontWeight=FontWeight.Bold,fontSize=28.sp)
+             if(shelf!=Shelf.STATS) Text(list.size.toString(),color=faint,fontSize=15.sp)
+             Spacer(Modifier.weight(1f))
+@@ -202,5 +213,7 @@ private val faint = Color(0xFFB8B9C1)
+             else -> if(russian) "Добавляйте через ♥ в карточке. Удерживайте ОК для изменения списков." else "Use ♥ on the details screen. Hold OK to edit lists."
+         }
+-        Text(caption,Modifier.padding(vertical=12.dp),color=faint,fontSize=14.sp)
++        if (shelf == Shelf.CALENDAR || shelf == Shelf.STATS)
++            Text(caption,Modifier.padding(vertical=12.dp),color=faint,fontSize=14.sp)
++        else Spacer(Modifier.height(12.dp))
+         if (shelf==Shelf.STATS) {
+             RequestOnce(focus)
+@@ -210,5 +223,5 @@ private val faint = Color(0xFFB8B9C1)
+                 val goal = listOf(10,50,10,10)[i]
+                 Column(Modifier.fillMaxWidth().padding(bottom=10.dp).clip(RoundedCornerShape(13.dp))
+-                        .background(Color(0xFF1B293F)).padding(15.dp)) {
++                        .background(white.copy(alpha=0.065f)).padding(15.dp)) {
+                     Row { Text(names[i],Modifier.weight(1f),color=white); Text(if(count>=goal) "★  $count" else "$count / $goal",color=Color(0xFFE6E7EA)) }
+                     Box(Modifier.padding(top=9.dp).fillMaxWidth().height(4.dp).background(white.copy(alpha=0.12f))) {
+@@ -220,4 +233,6 @@ private val faint = Color(0xFFB8B9C1)
+             if (list.isEmpty()) {
+                 RequestOnce(focus)
++                Column(Modifier.fillMaxWidth().padding(top=80.dp), horizontalAlignment=Alignment.CenterHorizontally) {
++                Icon(shelf.symbol(), null, modifier=Modifier.size(40.dp), tint=faint)
+                 Text(when {
+                     rows.isEmpty() -> if(russian) "Загрузка…" else "Loading…"
+@@ -226,4 +241,7 @@ private val faint = Color(0xFFB8B9C1)
+                     else -> if(russian) "Здесь пока пусто" else "Nothing here yet"
+                 },Modifier.padding(vertical=14.dp),color=white,fontSize=19.sp)
++                if (rows.isNotEmpty() && shelf != Shelf.CALENDAR && !isHistory && shelf != Shelf.RESUME)
++                    Text(caption, color=faint, fontSize=14.sp)
++                }
+             }
+             if(shelf==Shelf.CALENDAR && subscriptions.size>capacity) Button(onClick={ capacity+=12 }) {
+@@ -244,5 +262,5 @@ private val faint = Color(0xFFB8B9C1)
+                                 background=null,logo=null,description=null,releaseInfo=null,imdbRating=null,genres=emptyList())
+                         }
+-                        GridContentCard(item=item,focusRequester=cardFocus,imageCrossfade=false,isWatched=title.complete,
++                        GridContentCard(item=item,forcePortrait=true,focusRequester=cardFocus,imageCrossfade=false,isWatched=title.complete,
+                             onFocused={last=title.episodeKey;restore=false},onClick={
+                                 if(title.type=="person") title.id.toIntOrNull()?.let { navigate(Screen.CastDetail.createRoute(it,title.title,photo=title.art)) }
+@@ -283,6 +301,6 @@ private val faint = Color(0xFFB8B9C1)
+     val marks by model.marks.collectAsState()
+     val active = marks.any { it.key==title.key }
+-    Button(onClick={model.toggle(title,Shelf.PEOPLE)}) {
+-        Text((if(active) "✓ " else "+ ")+Shelf.PEOPLE.label(ru()))
++    androidx.tv.material3.IconButton(onClick={model.toggle(title,Shelf.PEOPLE)}) {
++        Icon(if(active) Icons.Default.Favorite else Icons.Default.FavoriteBorder,Shelf.PEOPLE.label(ru()))
+     }
+ }
+diff --git a/app/src/test/java/com/nuvio/capsule/TrailerHttpPolicyTest.kt b/app/src/test/java/com/nuvio/capsule/TrailerHttpPolicyTest.kt
+index 3259af6..9f39d76 100644
+--- a/app/src/test/java/com/nuvio/capsule/TrailerHttpPolicyTest.kt
++++ b/app/src/test/java/com/nuvio/capsule/TrailerHttpPolicyTest.kt
+@@ -6,4 +6,14 @@ import com.nuvio.capsule.TrailerHttpPolicy.Decision
+ 
+ class TrailerHttpPolicyTest {
++    @Test fun onlySmallRejectedRangesCanFallBackToPlainGet() {
++        assertEquals(true, TrailerHttpPolicy.retryPlainGet(400, "bytes=0-100", 0L))
++        assertEquals(true, TrailerHttpPolicy.retryPlainGet(400, "bytes=32-", 32L))
++        assertEquals(false, TrailerHttpPolicy.retryPlainGet(400, null, 0L))
++        assertEquals(false, TrailerHttpPolicy.retryPlainGet(400, "bytes=9000000-", 9000000L))
++        for (status in listOf(200, 206, 401, 403, 429, 500)) {
++            assertEquals(false, TrailerHttpPolicy.retryPlainGet(status, "bytes=0-99", 0L))
++        }
++    }
++
+     @Test fun onlySuccessfulMediaResponsesAreAccepted() {
+         val p = TrailerHttpPolicy
