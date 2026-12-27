@@ -28,7 +28,7 @@ index 7f03789..13d0980 100644
          profilePhoto = photo, knownFor = null,
          movieCredits = credits[WikidataCreditRole.ACTING].orEmpty().filter { it.type == "movie" },
 diff --git a/composeApp/src/androidMain/kotlin/com/nuvio/capsule/CapsuleSources.kt b/composeApp/src/androidMain/kotlin/com/nuvio/capsule/CapsuleSources.kt
-index 359d611..5b0848b 100644
+index 359d611..3c7f940 100644
 --- a/composeApp/src/androidMain/kotlin/com/nuvio/capsule/CapsuleSources.kt
 +++ b/composeApp/src/androidMain/kotlin/com/nuvio/capsule/CapsuleSources.kt
 @@ -397,4 +397,7 @@ internal class CapsuleSources private constructor(context: Context, private val
@@ -57,7 +57,7 @@ index 359d611..5b0848b 100644
 @@ -466,4 +472,5 @@ internal class CapsuleSources private constructor(context: Context, private val
          val seasons = async {
              if (type != "series") return@async emptyList()
-+            val publicLabels = async { withTimeoutOrNull(1650L) { russianEpisodes(imdb, id) }.orEmpty() }
++            val publicLabels = async { withTimeoutOrNull(1400L) { russianEpisodes(imdb, id) }.orEmpty() }
              val fromTvmaze = alternate.await()?.rows("videos").orEmpty()
              val knownVideos = mergeEpisodeRows(fromTvmaze.mapNotNull { video(it, id) }, reserve.await()?.rows("videos").orEmpty())
 @@ -482,10 +489,10 @@ internal class CapsuleSources private constructor(context: Context, private val
@@ -73,20 +73,29 @@ index 359d611..5b0848b 100644
 +            val filled = rows.map { row ->
                  if (row.str("thumbnail").isNotBlank()) return@map row
                  val season = row.str("season").toIntOrNull() ?: return@map row
-@@ -494,4 +501,5 @@ internal class CapsuleSources private constructor(context: Context, private val
+@@ -494,4 +501,7 @@ internal class CapsuleSources private constructor(context: Context, private val
                  JsonObject(row + ("thumbnail" to JsonPrimitive(thumbnail)))
              }.sortedWith(compareBy({ it.str("season").toIntOrNull() ?: Int.MAX_VALUE }, { it.str("episode").toIntOrNull() ?: Int.MAX_VALUE }))
-+            supplementEpisodes(filled, publicLabels.await(), imdb)
++            val labels = withTimeoutOrNull(200L) { publicLabels.await() }.orEmpty()
++            if (!publicLabels.isCompleted) publicLabels.cancel()
++            supplementEpisodes(filled, labels, imdb)
          }
          val fallback = alternate.await() ?: JsonObject(emptyMap())
-@@ -684,5 +692,5 @@ internal class CapsuleSources private constructor(context: Context, private val
+@@ -684,5 +694,5 @@ internal class CapsuleSources private constructor(context: Context, private val
              if (identity.type == "series" && imdb != null) withTimeoutOrNull(1_500) { artwork.poster(imdb) } else null
          }
 -        (listOfNotNull(TmdbImages.url("w342", known?.posterPath), tmdbArtwork.await()) + additional.await() +
 +        (listOfNotNull(tmdbArtwork.await(), TmdbImages.url("w342", known?.posterPath)) + additional.await() +
              listOfNotNull(tvmaze.await())).distinct()
      }
-@@ -1065,5 +1073,6 @@ internal class CapsuleSources private constructor(context: Context, private val
+@@ -729,5 +739,5 @@ internal class CapsuleSources private constructor(context: Context, private val
+             tvName = name.takeIf { type == "series" },
+             overview = preferRussianText(resolved.overview, cached?.overview).orEmpty(),
+-            posterPath = cached?.posterPath?.takeIf(String::isNotBlank) ?: resolved.posterPath,
++            posterPath = resolved.posterPath?.takeIf(String::isNotBlank) ?: cached?.posterPath,
+             backdropPath = resolved.backdropPath ?: cached?.backdropPath,
+             externalIds = ExternalIdsDto(imdbId = officialImdb ?: imdb ?: cached?.externalIds?.imdbId)
+@@ -1065,5 +1075,6 @@ internal class CapsuleSources private constructor(context: Context, private val
          }
          try {
 -            withTimeoutOrNull(2_900) { replies.flatMap { it.await() } }.orEmpty()
@@ -94,7 +103,7 @@ index 359d611..5b0848b 100644
 +            replies.filter { it.isCompleted && !it.isCancelled }.flatMap { it.await() }
          } finally {
              replies.forEach { if (!it.isCompleted) it.cancel() }
-@@ -1078,4 +1087,53 @@ internal class CapsuleSources private constructor(context: Context, private val
+@@ -1078,4 +1089,53 @@ internal class CapsuleSources private constructor(context: Context, private val
      }
  
 +    // P1545 on P4908 is episode-within-season. Never use the show's absolute ordinal.
@@ -148,7 +157,7 @@ index 359d611..5b0848b 100644
 +
      private fun mergeEpisodeRows(primary: List<JsonObject>, reserve: List<JsonObject>): List<JsonObject> {
          val merged = reserve.associateByTo(LinkedHashMap()) { it.str("id") }
-@@ -1086,6 +1144,5 @@ internal class CapsuleSources private constructor(context: Context, private val
+@@ -1086,6 +1146,5 @@ internal class CapsuleSources private constructor(context: Context, private val
                  episodeTitle(row.str("name"), old.str("name"))?.let { values["name"] = JsonPrimitive(it) }
                  preferRussianText(row.str("overview"), old.str("overview"))?.let { values["overview"] = JsonPrimitive(it) }
 -                // A missing frame may be recovered; do not overwrite a frame we already have.
@@ -230,7 +239,7 @@ index 24595dd..f9e05b1 100644
          val third = async { bounded(420L,emptyList<String>(),tags) }
          val matches = second.await()
 diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/collection/SmartCollectionsScreen.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/collection/SmartCollectionsScreen.kt
-index 4b3bc8e..cf0ea88 100644
+index 4b3bc8e..9affbe9 100644
 --- a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/collection/SmartCollectionsScreen.kt
 +++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/collection/SmartCollectionsScreen.kt
 @@ -33,4 +33,15 @@ import com.nuvio.app.features.library.toMetaPreview
@@ -240,7 +249,7 @@ index 4b3bc8e..cf0ea88 100644
 +// Keep large pages out of saved instance state. Only a per-navigation token is saved.
 +// Accessed from the UI thread, never shared between two navigation entries.
 +private data class ShelfReturn(
-+    val shelf: String?, val items: List<MetaPreview>, val cursor: Int?,
++    val profile: Int, val shelf: ProviderShelf, val items: List<MetaPreview>, val cursor: Int?,
 +    val titleKey: String, val position: Int, val row: Int, val offset: Int,
 +    val watched: Set<String>
 +)
@@ -249,19 +258,36 @@ index 4b3bc8e..cf0ea88 100644
 +
  @Composable
  internal fun SmartCollectionsScreen(
-@@ -67,6 +78,9 @@ internal fun SmartCollectionsScreen(
+@@ -44,5 +55,10 @@ internal fun SmartCollectionsScreen(
+     var registryFailed by remember { mutableStateOf(false) }
+     var shelves by remember { mutableStateOf(emptyList<ProviderShelf>()) }
+-    val active = shelves.firstOrNull { it.key == selected }
++    val profile = com.nuvio.app.features.profiles.ProfileRepository.activeProfileId
++    val token = rememberSaveable(profile) { kotlin.random.Random.nextLong() }
++    val restored = remember(selected, token) {
++        shelfReturns.remove(token)?.takeIf { it.profile == profile && it.shelf.key == selected }
++    }
++    val active = shelves.firstOrNull { it.key == selected } ?: restored?.shelf
+     val collectionBackground = MaterialTheme.colorScheme.background
+     val previewPages = remember { linkedMapOf<String,ProviderPage>() }
+@@ -61,5 +77,5 @@ internal fun SmartCollectionsScreen(
+         try {
+             shelves = withTimeoutOrNull(12_000) { TmdbCollectionSourceResolver.providerShelves() } ?: error("CATALOG_TIMEOUT")
+-            if (selected != null && shelves.none { it.key == selected }) selected = null
++            if (selected != null && restored == null && shelves.none { it.key == selected }) selected = null
+         } catch (cancelled: CancellationException) { throw cancelled }
+         catch (_: Exception) { registryFailed = true }
+@@ -67,6 +83,7 @@ internal fun SmartCollectionsScreen(
      }
  
 -    var hits by remember(selected) { mutableStateOf(emptyList<MetaPreview>()) }
 -    var next by remember(selected) { mutableStateOf<Int?>(0) }
-+    val token = rememberSaveable { kotlin.random.Random.nextLong() }
-+    val restored = remember(selected) { shelfReturns.remove(token)?.takeIf { it.shelf == selected } }
-+    var recap by rememberSaveable(selected) { mutableStateOf(false) }
-+    var hits by remember(selected) { mutableStateOf(restored?.items.orEmpty()) }
-+    var next by remember(selected) { mutableStateOf<Int?>(if (restored == null) 0 else restored.cursor) }
++    var recap by rememberSaveable(selected, token) { mutableStateOf(false) }
++    var hits by remember(selected, token) { mutableStateOf(restored?.items.orEmpty()) }
++    var next by remember(selected, token) { mutableStateOf<Int?>(if (restored == null) 0 else restored.cursor) }
      var loading by remember(selected) { mutableStateOf(false) }
      var failed by remember(selected) { mutableStateOf(false) }
-@@ -79,5 +93,43 @@ internal fun SmartCollectionsScreen(
+@@ -79,5 +96,45 @@ internal fun SmartCollectionsScreen(
      val columns = (windowWidth / 300.dp).toInt().coerceIn(1, 4)
      val resultColumns = (windowWidth / 112.dp).toInt().coerceIn(2, 8)
 -    val resultsListState = key(selected) { rememberLazyListState() }
@@ -289,8 +315,10 @@ index 4b3bc8e..cf0ea88 100644
 +    val recapState = key(selected) { rememberLazyListState() }
 +    val resultsListState = if (recap) recapState else mainState
 +    val openCard: (MetaPreview) -> Unit = { hit ->
-+        shelfReturns[token] = ShelfReturn(selected, hits, next, hit.returnKey(), visible.indexOf(hit),
-+            resultsListState.firstVisibleItemIndex, resultsListState.firstVisibleItemScrollOffset, seen)
++        if (active != null) {
++            shelfReturns[token] = ShelfReturn(profile, active, hits, next, hit.returnKey(), visible.indexOf(hit),
++                resultsListState.firstVisibleItemIndex, resultsListState.firstVisibleItemScrollOffset, seen)
++        }
 +        while (shelfReturns.size > 3) shelfReturns.remove(shelfReturns.keys.first())
 +        onOpenMeta(hit)
 +    }
@@ -306,22 +334,22 @@ index 4b3bc8e..cf0ea88 100644
 +    }
      val listState = if (active == null) overviewListState else resultsListState
      val lastVisible by remember(resultsListState) { derivedStateOf {
-@@ -87,6 +139,6 @@ internal fun SmartCollectionsScreen(
+@@ -87,6 +144,6 @@ internal fun SmartCollectionsScreen(
          resultsListState.layoutInfo.totalItemsCount
      } }
 -    LaunchedEffect(active?.key, next, loading, failed, lastVisible, totalRows) {
 -        if (active != null && providerShouldPrefetch(next,hits.size,lastVisible,totalRows,loading,failed)) {
 +    LaunchedEffect(active?.key, next, loading, failed, lastVisible, totalRows, recap) {
-+        if (active != null && (!recap || (visible.isNotEmpty() && totalRows > 8)) && providerShouldPrefetch(next,hits.size,lastVisible,totalRows,loading,failed)) {
++        if (active != null && (!recap || (visible.isNotEmpty() && totalRows > 8 && lastVisible > 0)) && providerShouldPrefetch(next,hits.size,lastVisible,totalRows,loading,failed)) {
              kotlinx.coroutines.delay(45)
              if (!loading && !failed) request++
-@@ -96,4 +148,5 @@ internal fun SmartCollectionsScreen(
+@@ -96,4 +153,5 @@ internal fun SmartCollectionsScreen(
          val shelf = active ?: return@LaunchedEffect
          val offset = next ?: return@LaunchedEffect
 +        if (restored != null && request == 0 && offset > 0) return@LaunchedEffect
          if (offset == 0 && failed) previewPages.remove(shelf.key)
          loading = true
-@@ -119,4 +172,15 @@ internal fun SmartCollectionsScreen(
+@@ -119,4 +177,15 @@ internal fun SmartCollectionsScreen(
          NuvioScreenHeader(title = active?.title ?: stringResource(Res.string.pcore_curated_title), onBack = goBack)
  
 +        if (active != null) {
@@ -337,7 +365,7 @@ index 4b3bc8e..cf0ea88 100644
 +        }
          if (selected == null) {
              val names = listOf(Res.string.pcore_personal_catalog,Res.string.pcore_personal_history,
-@@ -195,8 +259,10 @@ internal fun SmartCollectionsScreen(
+@@ -195,8 +264,10 @@ internal fun SmartCollectionsScreen(
                  }
              } else {
 -                items(hits.chunked(resultColumns), key = { "result:" + it.first().type + ":" + it.first().id }) { row ->
@@ -350,13 +378,15 @@ index 4b3bc8e..cf0ea88 100644
 +                            }
                          }
                          repeat(resultColumns - row.size) { Spacer(Modifier.weight(1f)) }
-@@ -206,5 +272,5 @@ internal fun SmartCollectionsScreen(
+@@ -206,4 +277,8 @@ internal fun SmartCollectionsScreen(
                      loading -> item { Text(stringResource(Res.string.pcore_curated_loading)) }
                      failed -> item { TextButton(onClick = { request++ }) { Text(stringResource(Res.string.pcore_curated_retry)) } }
--                    hits.isEmpty() && next == null -> item { Text(stringResource(Res.string.pcore_curated_empty)) }
-+                    visible.isEmpty() && next == null -> item { Text(stringResource(Res.string.pcore_curated_empty)) }
++                    visible.isEmpty() && hits.isNotEmpty() -> item { Text(if (recap) "Среди загруженных карточек пока нет просмотренных" else "Всё просмотренное в Recap") }
++                }
++                when {
++                    loading || failed -> Unit
+                     hits.isEmpty() && next == null -> item { Text(stringResource(Res.string.pcore_curated_empty)) }
                      next != null -> item { TextButton(onClick = { request++ }) { Text(stringResource(Res.string.pcore_browse_more)) } }
-                 }
 diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/collection/TmdbCollectionSourceResolver.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/collection/TmdbCollectionSourceResolver.kt
 index ae38520..a2c8468 100644
 --- a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/collection/TmdbCollectionSourceResolver.kt
@@ -441,15 +471,28 @@ index ae38520..a2c8468 100644
              val supplemental = SmartFallbackPolicy.related(fallback, type, genres).filter {
                  DiscoveryPolicy.sameMediaFamily(type, genres, it.type, it.genres)
 diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/MetaDetailsScreen.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/MetaDetailsScreen.kt
-index d1441fa..2936932 100644
+index d1441fa..cc18594 100644
 --- a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/MetaDetailsScreen.kt
 +++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/MetaDetailsScreen.kt
-@@ -857,8 +857,7 @@ fun MetaDetailsScreen(
+@@ -534,5 +534,5 @@ fun MetaDetailsScreen(
+                 var revealed by remember(meta.id) { mutableStateOf(false) }
+                 LaunchedEffect(meta.id, discoveryRows.value != null) {
+-                    if (discoveryRows.value == null) kotlinx.coroutines.delay(420L)
++                    if (discoveryRows.value == null) kotlinx.coroutines.delay(150L)
+                     revealed = true
+                 }
+@@ -852,13 +852,12 @@ fun MetaDetailsScreen(
+                                     if (preview?.publicTrailer == true && heroTrailerReady &&
+                                         preview.videoUrl !in invalidTrailerLinks) return preview
+-                                    return attempt(16_000L) { resolveBuiltinTrailer(meta, invalidTrailerLinks.toSet()) }
++                                    return attempt(20_000L) { resolveBuiltinTrailer(meta, invalidTrailerLinks.toSet()) }
+                                 }
+                                 currentVideoKey = null
                                  val resolvedSource = kotlinx.coroutines.supervisorScope {
                                      val backup = async {
 -                                        if (clipKeys.any { it !in failedKeys }) clipKeys
 -                                        else try { kotlinx.coroutines.withTimeoutOrNull(3200L) { linkedTrailerKeys(meta) }.orEmpty() }
-+                                        try { (clipKeys + kotlinx.coroutines.withTimeoutOrNull(2600L) { linkedTrailerKeys(meta) }.orEmpty()).distinct() }
++                                        try { (clipKeys + kotlinx.coroutines.withTimeoutOrNull(3250L) { linkedTrailerKeys(meta) }.orEmpty()).distinct() }
                                          catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
 -                                        catch (_: Exception) { emptyList<String>() }
 +                                        catch (_: Exception) { clipKeys }
@@ -523,11 +566,14 @@ index d1441fa..2936932 100644
          val providerSimilar = prepared.candidates
          val titleHits = (meta.collectionItems + prepared.franchise).distinctBy { it.id }
 diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/PersonDetail.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/PersonDetail.kt
-index 0a35a10..4381677 100644
+index 0a35a10..a89713d 100644
 --- a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/PersonDetail.kt
 +++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/PersonDetail.kt
-@@ -48,5 +48,9 @@ internal fun PersonDetail.mergeCredits(other: PersonDetail, preferOtherProfile:
-         name = profile.name.ifBlank { fallback.name },
+@@ -46,11 +46,15 @@ internal fun PersonDetail.mergeCredits(other: PersonDetail, preferOtherProfile:
+     val fallback = if (preferOtherProfile) this else other
+     return profile.copy(
+-        name = profile.name.ifBlank { fallback.name },
++        name = preferRussianText(profile.name, fallback.name) ?: profile.name,
          profilePhoto = profile.profilePhoto ?: fallback.profilePhoto,
 -        biography = profile.biography?.takeIf(String::isNotBlank) ?: fallback.biography,
 +        biography = listOfNotNull(profile.biography, fallback.biography)
@@ -537,6 +583,12 @@ index 0a35a10..4381677 100644
 +            },
          birthday = profile.birthday ?: fallback.birthday,
          deathday = profile.deathday ?: fallback.deathday,
+-        placeOfBirth = profile.placeOfBirth ?: fallback.placeOfBirth,
+-        knownFor = profile.knownFor ?: fallback.knownFor,
++        placeOfBirth = preferRussianText(profile.placeOfBirth, fallback.placeOfBirth),
++        knownFor = preferRussianText(profile.knownFor, fallback.knownFor),
+         movieCredits = mergePersonWorks(movieCredits + other.movieCredits),
+         tvCredits = mergePersonWorks(tvCredits + other.tvCredits),
 diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/PersonSnapshotRepository.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/PersonSnapshotRepository.kt
 index 9721ced..1ae678e 100644
 --- a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/PersonSnapshotRepository.kt
@@ -1002,7 +1054,7 @@ index d5be973..3d7d6d0 100644
                      onLongClick = onLongClick,
 diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/components/PlayActionMotion.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/components/PlayActionMotion.kt
 new file mode 100644
-index 0000000..19f4f55
+index 0000000..fe1b191
 --- /dev/null
 +++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/components/PlayActionMotion.kt
 @@ -0,0 +1,61 @@
@@ -1041,9 +1093,9 @@ index 0000000..19f4f55
 +
 +    fun actionAlpha(index: Int, progress: Float): Float {
 +        val space = (actionX(index) - playWidth(progress)).toFloat()
-+        val clear = smooth(space / minOf(spacing, side * 0.42f).coerceAtLeast(1f))
-+        val start = 0.32f + 0.22f * (count - 1 - index) / (count - 1).coerceAtLeast(1)
-+        return clear * smooth((progress - start) / 0.43f)
++        val clear = smooth(space / minOf(spacing.roundToInt().toFloat(), side * 0.42f).coerceAtLeast(1f))
++        val start = 0.36f + 0.22f * (count - 1 - index) / (count - 1).coerceAtLeast(1)
++        return clear * smooth((progress - start) / 0.40f)
 +    }
 +
 +    fun trailerAlpha(progress: Float) = 1f - smooth(progress / 0.34f)
@@ -1056,7 +1108,7 @@ index 0000000..19f4f55
 +    }
 +
 +    fun labelAlpha(progress: Float, icon: Int, labelSpace: Int): Float {
-+        val free = playWidth(progress) - iconX(progress, icon, labelSpace) - icon - labelSpace
++        val free = ((resting - icon - labelSpace) - (resting - compact + labelSpace) * smooth(progress)) * 0.5f - 1f
 +        val initial = (resting - icon - labelSpace) * 0.5f
 +        val fadeRoom = minOf(height * 0.35f, initial - 1f).coerceAtLeast(1f)
 +        return (1f - smooth(progress / 0.58f)) * smooth(free / fadeRoom)
@@ -1067,6 +1119,56 @@ index 0000000..19f4f55
 +        return t * t * (3f - 2f * t)
 +    }
 +}
+diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/tmdb/TmdbImages.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/tmdb/TmdbImages.kt
+index f2eb22c..8af3365 100644
+--- a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/tmdb/TmdbImages.kt
++++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/tmdb/TmdbImages.kt
+@@ -6,5 +6,5 @@ import kotlinx.serialization.Serializable
+ internal fun tmdbImageLanguages(language: String): String {
+     val normalizedLanguage = normalizeTmdbLanguage(language)
+-    return listOf(normalizedLanguage.substringBefore("-"), normalizedLanguage, "en", "null")
++    return listOf("ru", normalizedLanguage.substringBefore("-"), normalizedLanguage, "en", "null")
+         .distinct()
+         .joinToString(",")
+@@ -16,5 +16,6 @@ internal fun List<TmdbImage>.selectBestLocalizedImagePath(normalizedLanguage: St
+         ?: defaultLanguageRegions[languageCode]
+     return filter { !it.filePath.isNullOrBlank() }.sortedWith(
+-        compareByDescending<TmdbImage> { it.iso6391 == languageCode && it.iso31661 == regionCode }
++        compareByDescending<TmdbImage> { it.iso6391 == "ru" }
++            .thenByDescending { it.iso6391 == languageCode && it.iso31661 == regionCode }
+             .thenByDescending { it.iso6391 == languageCode && it.iso31661 == null }
+             .thenByDescending { it.iso6391 == languageCode }
+@@ -33,4 +34,5 @@ internal data class TmdbImagesResponse(
+     val logos: List<TmdbImage> = emptyList(),
+     val backdrops: List<TmdbImage> = emptyList(),
++    val posters: List<TmdbImage> = emptyList(),
+ )
+ 
+diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/tmdb/TmdbMetadataService.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/tmdb/TmdbMetadataService.kt
+index 335ea0e..db93cfc 100644
+--- a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/tmdb/TmdbMetadataService.kt
++++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/tmdb/TmdbMetadataService.kt
+@@ -1006,5 +1006,7 @@ object TmdbMetadataService {
+             backdrop = buildImageUrl(details.backdropPath, "w1280"),
+             logo = buildImageUrl(images?.logos.orEmpty().selectBestLocalizedImagePath(normalizedLanguage), "w500"),
+-            poster = buildImageUrl(details.posterPath, "w500"),
++            poster = buildImageUrl(images?.posters.orEmpty().firstOrNull {
++                it.iso6391 == "ru" && !it.filePath.isNullOrBlank()
++            }?.filePath ?: details.posterPath, "w500"),
+             people = people,
+             director = directors,
+@@ -1239,8 +1241,8 @@ object TmdbMetadataService {
+                     type = "movie",
+                     name = title,
+-                    poster = buildImageUrl(part.backdropPath, "w780")
+-                        ?: buildImageUrl(part.posterPath, "w500"),
++                    poster = buildImageUrl(part.posterPath, "w500")
++                        ?: buildImageUrl(part.backdropPath, "w780"),
+                     banner = buildImageUrl(part.backdropPath, "w1280"),
+-                    posterShape = PosterShape.Landscape,
++                    posterShape = PosterShape.Poster,
+                     description = part.overview?.trim()?.takeIf(String::isNotBlank),
+                     releaseInfo = part.releaseDate?.take(4),
 diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/tmdb/TmdbSettings.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/tmdb/TmdbSettings.kt
 index 6e21c60..27bf0c1 100644
 --- a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/tmdb/TmdbSettings.kt
