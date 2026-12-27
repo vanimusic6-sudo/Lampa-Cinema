@@ -471,6 +471,17 @@ index d7168e4..16f93dc 100644
 +                    val iconX = ((width - icon.width - (label.width + gapPx) * fraction) / 2f).roundToInt()
                      layout(width, height) {
                          icon.placeRelative(iconX, (height - icon.height) / 2)
+diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/home/HomeScreen.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/home/HomeScreen.kt
+index 9159b7d..9f25b7a 100644
+--- a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/home/HomeScreen.kt
++++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/home/HomeScreen.kt
+@@ -1045,5 +1045,5 @@ fun HomeScreen(
+                         targetState = showHeroSkeleton,
+                         modifier = Modifier.nuvioHorizontalScrollBleed(LocalVerticalBarPadding.current),
+-                        animationSpec = tween(320),
++                        animationSpec = tween(180),
+                         label = "HomeHeroLoading",
+                     ) { isLoading ->
 diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/player/ChapterSkipIntervals.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/player/ChapterSkipIntervals.kt
 index 74dca4c..b48862d 100644
 --- a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/player/ChapterSkipIntervals.kt
@@ -484,12 +495,13 @@ index 74dca4c..b48862d 100644
          }
          if (POST_CREDITS_PATTERN.containsMatchIn(title)) return ChapterType.POST_CREDITS
 diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/player/OpeningOverlay.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/player/OpeningOverlay.kt
-index 30fb75c..1d7dc32 100644
+index 30fb75c..3c0f670 100644
 --- a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/player/OpeningOverlay.kt
 +++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/player/OpeningOverlay.kt
-@@ -3,9 +3,5 @@ package com.nuvio.app.features.player
+@@ -2,10 +2,5 @@ package com.nuvio.app.features.player
+ 
  import androidx.compose.animation.Crossfade
- import androidx.compose.animation.core.LinearEasing
+-import androidx.compose.animation.core.LinearEasing
 -import androidx.compose.animation.core.RepeatMode
 -import androidx.compose.animation.core.animateFloat
  import androidx.compose.animation.core.animateFloatAsState
@@ -497,9 +509,14 @@ index 30fb75c..1d7dc32 100644
 -import androidx.compose.animation.core.rememberInfiniteTransition
  import androidx.compose.animation.core.tween
  import androidx.compose.foundation.background
-@@ -73,14 +69,5 @@ internal fun OpeningOverlay(
-         label = "openingOverlayContentAlpha",
-     )
+@@ -68,19 +63,4 @@ internal fun OpeningOverlay(
+     progress: Float? = null,
+ ) {
+-    val contentAlpha by animateFloatAsState(
+-        targetValue = 1f,
+-        animationSpec = tween(durationMillis = 700, delayMillis = 400, easing = LinearEasing),
+-        label = "openingOverlayContentAlpha",
+-    )
 -    val pulse = rememberInfiniteTransition(label = "openingOverlayContentPulse")
 -    val contentScale by pulse.animateFloat(
 -        initialValue = 1f,
@@ -510,10 +527,9 @@ index 30fb75c..1d7dc32 100644
 -        ),
 -        label = "openingOverlayContentScale",
 -    )
-+    val contentScale = 1f
      var logoLoadError by remember(logo) { mutableStateOf(false) }
      val logoUrl = logo?.takeIf { it.isNotBlank() }
-@@ -132,14 +119,17 @@ internal fun OpeningOverlay(
+@@ -132,14 +112,16 @@ internal fun OpeningOverlay(
          )
  
 -        val targetProgress = progress?.coerceIn(0f, 1f)
@@ -535,50 +551,135 @@ index 30fb75c..1d7dc32 100644
 +            ), label = "streamOpeningFill"
          )
 -        val progressActive = targetProgress != null
-+        val progressActive = true
          Layout(
              modifier = Modifier
+@@ -156,34 +138,26 @@ internal fun OpeningOverlay(
+                             AsyncImage(
+                                 model = logoUrl,
+-                                colorFilter = if (progressActive) androidx.compose.ui.graphics.ColorFilter.colorMatrix(
++                                colorFilter = androidx.compose.ui.graphics.ColorFilter.colorMatrix(
+                                     remember { androidx.compose.ui.graphics.ColorMatrix().apply { setToSaturation(0f) } }
+-                                ) else null,
++                                ),
++                                contentDescription = null,
++                                modifier = Modifier
++                                    .fillMaxSize()
++                                    .graphicsLayer { this.alpha = 0.6f },
++                                contentScale = ContentScale.Fit,
++                                onError = { logoLoadError = true },
++                            )
++                            AsyncImage(
++                                model = logoUrl,
+                                 contentDescription = null,
+                                 modifier = Modifier
+                                     .fillMaxSize()
+-                                    .graphicsLayer {
+-                                        alpha = if (progressActive) 0.6f else contentAlpha
+-                                        if (!progressActive) {
+-                                            scaleX = contentScale
+-                                            scaleY = contentScale
++                                    .drawWithContent {
++                                        clipRect(right = size.width * animatedProgress) {
++                                            this@drawWithContent.drawContent()
+                                         }
+                                     },
+                                 contentScale = ContentScale.Fit,
+-                                onError = { logoLoadError = true },
+                             )
+-                            if (progressActive) {
+-                                AsyncImage(
+-                                    model = logoUrl,
+-                                    contentDescription = null,
+-                                    modifier = Modifier
+-                                        .fillMaxSize()
+-                                        .drawWithContent {
+-                                            clipRect(right = size.width * animatedProgress) {
+-                                                this@drawWithContent.drawContent()
+-                                            }
+-                                        },
+-                                    contentScale = ContentScale.Fit,
+-                                )
+-                            }
+                         }
+                     } else if (!title.isNullOrBlank()) {
+@@ -198,10 +172,5 @@ internal fun OpeningOverlay(
+                             ),
+                             modifier = Modifier
+-                                .padding(horizontal = 24.dp)
+-                                .graphicsLayer {
+-                                    alpha = contentAlpha
+-                                    scaleX = contentScale
+-                                    scaleY = contentScale
+-                                },
++                                .padding(horizontal = 24.dp),
+                         )
+                     } else {
+@@ -212,5 +181,5 @@ internal fun OpeningOverlay(
+                 }
+                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
+-                    val showHorizontalProgress = progressActive && (logoUrl == null || logoLoadError)
++                    val showHorizontalProgress = logoUrl == null || logoLoadError
+                     Spacer(modifier = Modifier.height(16.dp))
+                     Crossfade(
+@@ -250,5 +219,10 @@ internal fun OpeningOverlay(
+                             Box(
+                                 modifier = Modifier
+-                                    .fillMaxWidth(animatedProgress)
++                                    .fillMaxWidth()
++                                    .drawWithContent {
++                                        clipRect(right = size.width * animatedProgress) {
++                                            this@drawWithContent.drawContent()
++                                        }
++                                    }
+                                     .height(4.dp)
+                                     .background(
 diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/player/PlayerSettingsRepository.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/player/PlayerSettingsRepository.kt
-index 6d59372..361a89d 100644
+index 6d59372..9c8b384 100644
 --- a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/player/PlayerSettingsRepository.kt
 +++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/player/PlayerSettingsRepository.kt
-@@ -97,5 +97,5 @@ data class PlayerSettingsUiState(
+@@ -97,12 +97,12 @@ data class PlayerSettingsUiState(
      val introDbApiKey: String = "",
      val introSubmitEnabled: Boolean = false,
 -    val streamAutoPlayNextEpisodeEnabled: Boolean = false,
 +    val streamAutoPlayNextEpisodeEnabled: Boolean = true,
      val streamAutoPlayNextEpisodeFallbackEnabled: Boolean = true,
      val streamAutoPlayPreferBingeGroup: Boolean = true,
-@@ -104,5 +104,5 @@ data class PlayerSettingsUiState(
-     val nextEpisodeThresholdPercent: Float = 99f,
+     val streamAutoPlayReuseBingeGroup: Boolean = false,
+     val nextEpisodeThresholdMode: NextEpisodeThresholdMode = NextEpisodeThresholdMode.PERCENTAGE,
+-    val nextEpisodeThresholdPercent: Float = 99f,
++    val nextEpisodeThresholdPercent: Float = 100f,
      val nextEpisodeThresholdMinutesBeforeEnd: Float = 2f,
 -    val preloadNextEpisodeSources: Boolean = false,
 +    val preloadNextEpisodeSources: Boolean = true,
      val useLibass: Boolean = true,
      val libassRenderType: String = "CUES",
-@@ -212,5 +212,5 @@ object PlayerSettingsRepository {
+@@ -212,12 +212,12 @@ object PlayerSettingsRepository {
      private var introDbApiKey = ""
      private var introSubmitEnabled = false
 -    private var streamAutoPlayNextEpisodeEnabled = false
 +    private var streamAutoPlayNextEpisodeEnabled = true
      private var streamAutoPlayNextEpisodeFallbackEnabled = true
      private var streamAutoPlayPreferBingeGroup = true
-@@ -219,5 +219,5 @@ object PlayerSettingsRepository {
-     private var nextEpisodeThresholdPercent = 99f
+     private var streamAutoPlayReuseBingeGroup = false
+     private var nextEpisodeThresholdMode = NextEpisodeThresholdMode.PERCENTAGE
+-    private var nextEpisodeThresholdPercent = 99f
++    private var nextEpisodeThresholdPercent = 100f
      private var nextEpisodeThresholdMinutesBeforeEnd = 2f
 -    private var preloadNextEpisodeSources = false
 +    private var preloadNextEpisodeSources = true
      private var useLibass = true
      private var libassRenderType = "OVERLAY_OPEN_GL"
-@@ -315,5 +315,5 @@ object PlayerSettingsRepository {
+@@ -315,12 +315,12 @@ object PlayerSettingsRepository {
          introDbApiKey = ""
          introSubmitEnabled = false
 -        streamAutoPlayNextEpisodeEnabled = false
 +        streamAutoPlayNextEpisodeEnabled = true
          streamAutoPlayNextEpisodeFallbackEnabled = true
          streamAutoPlayPreferBingeGroup = true
-@@ -322,5 +322,5 @@ object PlayerSettingsRepository {
-         nextEpisodeThresholdPercent = 99f
+         streamAutoPlayReuseBingeGroup = false
+         nextEpisodeThresholdMode = NextEpisodeThresholdMode.PERCENTAGE
+-        nextEpisodeThresholdPercent = 99f
++        nextEpisodeThresholdPercent = 100f
          nextEpisodeThresholdMinutesBeforeEnd = 2f
 -        preloadNextEpisodeSources = false
 +        preloadNextEpisodeSources = true
@@ -591,8 +692,11 @@ index 6d59372..361a89d 100644
 +        streamAutoPlayNextEpisodeEnabled = PlayerSettingsStorage.loadStreamAutoPlayNextEpisodeEnabled() ?: true
          streamAutoPlayNextEpisodeFallbackEnabled = PlayerSettingsStorage.loadStreamAutoPlayNextEpisodeFallbackEnabled() ?: true
          streamAutoPlayPreferBingeGroup = PlayerSettingsStorage.loadStreamAutoPlayPreferBingeGroup() ?: true
-@@ -500,5 +500,5 @@ object PlayerSettingsRepository {
-         nextEpisodeThresholdPercent = PlayerSettingsStorage.loadNextEpisodeThresholdPercent() ?: 99f
+@@ -498,7 +498,7 @@ object PlayerSettingsRepository {
+             ?.let { runCatching { NextEpisodeThresholdMode.valueOf(it) }.getOrNull() }
+             ?: NextEpisodeThresholdMode.PERCENTAGE
+-        nextEpisodeThresholdPercent = PlayerSettingsStorage.loadNextEpisodeThresholdPercent() ?: 99f
++        nextEpisodeThresholdPercent = PlayerSettingsStorage.loadNextEpisodeThresholdPercent() ?: 100f
          nextEpisodeThresholdMinutesBeforeEnd = PlayerSettingsStorage.loadNextEpisodeThresholdMinutesBeforeEnd() ?: 2f
 -        preloadNextEpisodeSources = PlayerSettingsStorage.loadPreloadNextEpisodeSources() ?: false
 +        preloadNextEpisodeSources = PlayerSettingsStorage.loadPreloadNextEpisodeSources() ?: true
