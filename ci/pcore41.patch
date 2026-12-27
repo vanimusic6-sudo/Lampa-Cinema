@@ -1,0 +1,798 @@
+diff --git a/app/build.gradle.kts b/app/build.gradle.kts
+index 0865cbb..4754c34 100644
+--- a/app/build.gradle.kts
++++ b/app/build.gradle.kts
+@@ -136,6 +136,6 @@ android {
+         minSdk = 24
+         targetSdk = 36
+-        versionCode = 1120
+-        versionName = "1.1.40"
++        versionCode = 1121
++        versionName = "1.1.41"
+ 
+         buildConfigField("String", "PARENTAL_GUIDE_API_URL", "\"${localProperties.getProperty("PARENTAL_GUIDE_API_URL", "")}\"")
+@@ -444,5 +444,4 @@ sentry {
+ 
+ dependencies {
+-    implementation("com.google.mlkit:text-recognition:16.0.1")
+     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")
+     val composeBom = platform("androidx.compose:compose-bom:2026.05.01")
+diff --git a/app/src/main/java/com/nuvio/capsule/CapsuleSources.kt b/app/src/main/java/com/nuvio/capsule/CapsuleSources.kt
+index 1d4099b..efd505f 100644
+--- a/app/src/main/java/com/nuvio/capsule/CapsuleSources.kt
++++ b/app/src/main/java/com/nuvio/capsule/CapsuleSources.kt
+@@ -904,5 +904,5 @@ internal class CapsuleSources private constructor(context: Context, private val
+         val keywords = SearchQueryPlanner.keywords(clean)
+         val key = type to clean.lowercase().replace('ё', 'е')
+-        titleSearchCache.get(key)?.takeIf { android.os.SystemClock.elapsedRealtime() - it.time < 90_000L }
++        titleSearchCache.get(key)?.takeIf { android.os.SystemClock.elapsedRealtime() - it.time < 240_000L }
+             ?.let { return@supervisorScope it.items }
+ 
+@@ -974,6 +974,8 @@ internal class CapsuleSources private constructor(context: Context, private val
+         val fullMatch = direct.any(::exact)
+         val local = localCharacterHits(type, keywords)
+-        val people = optional { personOrGenre.await() }.orEmpty()
+-            .takeUnless { fullMatch && genre == null }.orEmpty()
++        val people = if (fullMatch && genre == null) {
++            personOrGenre.cancel()
++            emptyList()
++        } else optional { personOrGenre.await() }.orEmpty()
+         val extended = mergeTitleHits(people + local)
+         val fallback = if (!fullMatch && keywords.isNotEmpty() && extended.isEmpty()) {
+@@ -996,5 +998,10 @@ internal class CapsuleSources private constructor(context: Context, private val
+             }.orEmpty()
+         } else emptyList()
+-        val publicMatches = optional { publicTitles.await() }.orEmpty()
++        val publicMatches = if (fullMatch && !publicTitles.isCompleted) {
++            // Do not hold an exact localised hit behind the optional title mirror.
++            val extra = withTimeoutOrNull(250L) { optional { publicTitles.await() } }
++            publicTitles.cancel()
++            extra.orEmpty()
++        } else optional { publicTitles.await() }.orEmpty()
+         val verified = if (type == "tv" && PcoreTitleQuery.matchesNewDaughters(words)) {
+             val row = buildJsonObject {
+@@ -1017,5 +1024,5 @@ internal class CapsuleSources private constructor(context: Context, private val
+         }.thenByDescending { it.popularity ?: 0.0 }).take(100)
+         cub.remember(ranked)
+-        if (ranked.isNotEmpty()) if (ranked.isNotEmpty()) titleSearchCache.put(key, SearchCache(ranked, android.os.SystemClock.elapsedRealtime()))
++        if (ranked.isNotEmpty()) titleSearchCache.put(key, SearchCache(ranked, android.os.SystemClock.elapsedRealtime()))
+         ranked
+     }
+diff --git a/app/src/main/java/com/nuvio/capsule/CapsuleTrailer.kt b/app/src/main/java/com/nuvio/capsule/CapsuleTrailer.kt
+index 86a6959..baddf7c 100644
+--- a/app/src/main/java/com/nuvio/capsule/CapsuleTrailer.kt
++++ b/app/src/main/java/com/nuvio/capsule/CapsuleTrailer.kt
+@@ -34,5 +34,5 @@ internal enum class TrailerProvider(val label: String, val home: String, private
+ }
+ 
+-internal data class TrailerStream(val url: String, val mime: String, val title: String, val provider: TrailerProvider) {
++internal data class TrailerStream(val url: String, val mime: String, val title: String, val provider: TrailerProvider, val height: Int = 0) {
+     val headers get() = mapOf("User-Agent" to TRAILER_AGENT, "Referer" to provider.home, "Accept" to "*/*")
+ }
+@@ -68,5 +68,5 @@ internal class CapsuleTrailer constructor(
+         val failedProviders = failed.map { it.first }.toSet()
+         val providers = TrailerProvider.entries.filterNot { it in failedProviders }.ifEmpty { TrailerProvider.entries.toList() }
+-        val results = PcoreCompletionRace.collect(providers, 350L) { provider ->
++        val results = PcoreCompletionRace.collect(providers, 1050L) { provider ->
+             val search: suspend (String) -> List<Candidate> = when (provider) {
+                 TrailerProvider.OK -> ::okSearch
+@@ -88,16 +88,17 @@ internal class CapsuleTrailer constructor(
+                         (provider to it.first.id) !in failed && attempted.add(it.first.id)
+                     }.take(3)) {
+-                        val resolved = withTimeoutOrNull(5_000L) { safely { resolve(candidate.first) } }.orEmpty()
++                        // A second cut can be better, but never stall a verified result for it.
++                        val improving = winner != null
++                        val resolved = withTimeoutOrNull(if (improving) 550L else 5_000L) { safely { resolve(candidate.first) } }.orEmpty()
+                         android.util.Log.d("PcoreTrailer", "Resolve " + provider.name + " candidates=" + resolved.size)
+-                        // Try each available transport before spending all attempts on MP4 variants.
+-                        val distinct = (resolved.distinctBy { it.mime } + resolved).distinctBy { it.url }
+-                        for (stream in distinct.asSequence().filter { it.url !in excluded && seen.add(it.url) }.take(4)) {
++                        val distinct = resolved.filter { playbackScore(it.height, it.mime, candidate.second) > (winner?.second ?: 0) }
++                        for (stream in distinct.asSequence().filter { it.url !in excluded && seen.add(it.url) }.take(if (improving) 1 else 4)) {
+                             var verified = stream
+-                            when (withTimeoutOrNull(3_500L) { http.probeTrailerMedia(stream) { verified = it } }
++                            when (withTimeoutOrNull(if (improving) 500L else 3_500L) { http.probeTrailerMedia(stream) { verified = it } }
+                                 ?: TrailerHttpPolicy.Decision.STOP) {
+                                 TrailerHttpPolicy.Decision.ACCEPT -> {
+                                     if (verified.url in excluded) continue
+                                     played.put(verified.url, provider to candidate.first.id)
+-                                    winner = verified to candidate.second
++                                    winner = verified to playbackScore(verified.height, verified.mime, candidate.second)
+                                     break
+                                 }
+@@ -106,5 +107,5 @@ internal class CapsuleTrailer constructor(
+                             }
+                         }
+-                        if (winner != null || denied) break
++                        if (denied || improving || (winner?.first?.height ?: 0) >= 2160) break
+                     }
+                     if (winner != null || denied) break
+@@ -136,5 +137,5 @@ internal class CapsuleTrailer constructor(
+     private fun rank(item: Candidate, details: AnimeDetailsDto) =
+         score(item.title, item.duration, details.name, details.nativeTitle, details.date.take(4).toIntOrNull())
+-            ?.let { item to (it + if (item.provider == TrailerProvider.OK) 12 else 0) }
++            ?.let { item to it }
+ 
+     private fun query(title: String, date: String, label: String) =
+@@ -266,6 +267,6 @@ internal class CapsuleTrailer constructor(
+             }
+         }
+-        return links.distinctBy { it.url }.sortedWith(compareByDescending<Link> { it.mime == "video/mp4" }.thenBy { kotlin.math.abs((it.rank.takeIf { height -> height > 0 } ?: 0) - 1080) })
+-            .map { TrailerStream(it.url.toString(), it.mime, item.title, item.provider) }
++        return links.distinctBy { it.url }.sortedWith(compareByDescending<Link> { playbackScore(it.rank, it.mime, 0) }.thenByDescending { it.mime == "video/mp4" })
++            .map { TrailerStream(it.url.toString(), it.mime, item.title, item.provider, it.rank) }
+     }
+ 
+@@ -334,6 +335,17 @@ internal class CapsuleTrailer constructor(
+         private fun clean(value: String) = Normalizer.normalize(value.lowercase(), Normalizer.Form.NFKC).replace('ё', 'е')
+             .replace(Regex("[^\\p{L}\\p{N}]+"), " ").trim().replace(Regex(" +"), " ")
+-        private fun quality(value: String): Int = value.toIntOrNull() ?: when (value.lowercase()) {
+-            "ultra" -> 2160; "quad" -> 1440; "full", "fullhd" -> 1080; "hd" -> 720; "sd" -> 480; "low" -> 360; else -> 0
++        private val heightPattern = Regex("""(?:^|[^0-9])(2160|1440|1080|720|540|480|360|240)(?:[^0-9]|$)""")
++        internal fun playbackScore(height: Int, mime: String, match: Int) = match + when {
++            height >= 2160 -> 73
++            height >= 1440 -> 63
++            height >= 1080 -> 55
++            height >= 720 -> 36
++            height == 0 && mime != "video/mp4" -> 28
++            height >= 480 -> 14
++            height >= 360 -> 6
++            else -> 0
++        }
++        internal fun quality(value: String): Int = heightPattern.find(value)?.groupValues?.get(1)?.toIntOrNull() ?: when (value.trim().lowercase()) {
++            "4k", "uhd", "ultra" -> 2160; "quad" -> 1440; "full", "fullhd" -> 1080; "hd" -> 720; "sd" -> 480; "low" -> 360; else -> 0
+         }
+ 
+@@ -351,5 +363,5 @@ internal class CapsuleTrailer constructor(
+             val years = yearPattern.findAll(text).mapNotNull { it.value.toIntOrNull() }.filter { it.toString() !in match }.toList()
+             if (year != null && years.isNotEmpty() && years.none { kotlin.math.abs(it - year) <= 1 }) return null
+-            return 230 + (if (!teaser) 30 else 0) + (if (year in years) 45 else 0) +
++            return 230 + (if (!teaser) 80 else 0) + (if (year in years) 45 else 0) +
+                 (if (Regex("русск|дубляж|дублиров").containsMatchIn(text)) 40 else 0) +
+                 (if (Regex("официальн|official").containsMatchIn(text)) 35 else 0) + (if (duration in 45..240) 16 else 0)
+diff --git a/app/src/main/java/com/nuvio/capsule/PcoreBannerFilter.kt b/app/src/main/java/com/nuvio/capsule/PcoreBannerFilter.kt
+deleted file mode 100644
+index 83c2db5..0000000
+--- a/app/src/main/java/com/nuvio/capsule/PcoreBannerFilter.kt
++++ /dev/null
+@@ -1,133 +0,0 @@
+-package com.nuvio.capsule
+-
+-import android.graphics.Bitmap
+-import android.graphics.Rect
+-import android.graphics.drawable.BitmapDrawable
+-import android.os.Build
+-import android.os.Handler
+-import android.os.Looper
+-import android.view.PixelCopy
+-import android.view.SurfaceView
+-import androidx.media3.ui.PlayerView
+-import com.google.mlkit.vision.common.InputImage
+-import com.google.mlkit.vision.text.TextRecognition
+-import com.google.mlkit.vision.text.latin.TextRecognizerOptions
+-import kotlin.math.abs
+-
+-/** One small local OCR request at a time. No storage or upload of video frames. */
+-@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+-internal class PcoreBannerFilter(private val view: PlayerView, private val enabled: () -> Boolean) {
+-    private val main = Handler(Looper.getMainLooper())
+-    private var closed = false
+-    private var previous = emptyList<Rect>()
+-    private val masks = mutableListOf<BitmapDrawable>()
+-    private val engine = lazy { TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS) }
+-    private val brand = Regex("""\b(?:1\s*[xх]\s*bet|1\s*win|melbet|mostbet|betboom|fonbet|vavada|pin[- ]?up casino|joycasino|casino|azino777|1xbet|parimatch|winline|leonbet)\b""",RegexOption.IGNORE_CASE)
+-    private var failures = 0
+-    private var generation = 0
+-    private val expire = Runnable { clear() }
+-    private val tick = Runnable { sample() }
+-    private val player = view.player
+-    private val listener = object : androidx.media3.common.Player.Listener {
+-        override fun onPositionDiscontinuity(oldPosition: androidx.media3.common.Player.PositionInfo,
+-            newPosition: androidx.media3.common.Player.PositionInfo, reason: Int) = reset()
+-        override fun onIsPlayingChanged(isPlaying: Boolean) { if (!isPlaying) reset() }
+-    }
+-
+-    init {
+-        if (Build.VERSION.SDK_INT >= 26) {
+-            player?.addListener(listener)
+-            main.postDelayed(tick, 1800)
+-        }
+-    }
+-
+-    private fun clear() {
+-        masks.forEach { view.overlay.remove(it) }
+-        masks.clear()
+-    }
+-
+-    private fun reset() {
+-        generation++
+-        previous = emptyList()
+-        clear()
+-    }
+-
+-    private fun schedule(failed: Boolean = false) {
+-        if (closed) return
+-        failures = if (failed) failures + 1 else 0
+-        if (failed) reset()
+-        if (failures < 3) main.postDelayed(tick, if (failed) 5000L else if (previous.isEmpty()) 2300L else 800L)
+-    }
+-
+-    private fun sample() {
+-        if (closed || Build.VERSION.SDK_INT < 26) return
+-        val surface = view.videoSurfaceView as? SurfaceView ?: return
+-        if (!enabled() || !view.isShown || !surface.holder.surface.isValid || player?.isPlaying != true ||
+-            player.currentMediaItem?.localConfiguration?.drmConfiguration != null || view.width < 240) {
+-            reset()
+-            schedule()
+-            return
+-        }
+-        val frame = try { Bitmap.createBitmap(640,360,Bitmap.Config.ARGB_8888) }
+-        catch (_: OutOfMemoryError) { reset(); return }
+-        val token = generation
+-        fun finish(failed: Boolean) { frame.recycle(); schedule(failed) }
+-        try {
+-            PixelCopy.request(surface, frame, { status ->
+-                if (closed || token != generation || status != PixelCopy.SUCCESS) {
+-                    finish(status != PixelCopy.SUCCESS)
+-                } else try {
+-                    engine.value.process(InputImage.fromBitmap(frame,0)).addOnCompleteListener { result ->
+-                        try {
+-                            if (!closed && generation == token && result.isSuccessful && enabled()) {
+-                                val boxes = result.result.textBlocks.flatMap { it.lines }.mapNotNull { line ->
+-                                    val box = line.boundingBox ?: return@mapNotNull null
+-                                    if (!brand.containsMatchIn(line.text) || box.height() > 64 ||
+-                                        (box.centerY() in 95..265 && box.centerX() in 135..505)) return@mapNotNull null
+-                                    Rect(box).apply { inset(-14,-8) }.takeIf { it.intersect(0,0,640,360) }
+-                                }.take(4)
+-                                clear()
+-                                for (box in boxes) {
+-                                    if (previous.any { Rect.intersects(it,box) && abs(it.centerX()-box.centerX()) < 24 }) {
+-                                        blur(surface, frame, box)
+-                                    }
+-                                }
+-                                previous = boxes
+-                                main.removeCallbacks(expire)
+-                                main.postDelayed(expire,2000L)
+-                            }
+-                        } catch (_: RuntimeException) {
+-                            reset()
+-                        } finally { finish(!result.isSuccessful) }
+-                    }
+-                } catch (_: Exception) { finish(true) }
+-            },main)
+-        } catch (_: Exception) { finish(true) }
+-    }
+-
+-    private fun blur(surface: SurfaceView, frame: Bitmap, region: Rect) {
+-        val src = IntArray(2)
+-        val dst = IntArray(2)
+-        surface.getLocationOnScreen(src)
+-        view.getLocationOnScreen(dst)
+-        fun x(v: Int) = src[0] - dst[0] + v * surface.width / frame.width
+-        fun y(v: Int) = src[1] - dst[1] + v * surface.height / frame.height
+-        val patch = Bitmap.createBitmap(frame,region.left,region.top,region.width(),region.height())
+-        val blurred = Bitmap.createScaledBitmap(patch,6,2,true)
+-        val mask = BitmapDrawable(view.resources,blurred).apply {
+-            setFilterBitmap(true)
+-            setBounds(x(region.left), y(region.top), x(region.right), y(region.bottom))
+-        }
+-        masks.add(mask)
+-        view.overlay.add(mask)
+-    }
+-
+-    fun close() {
+-        closed = true
+-        player?.removeListener(listener)
+-        main.removeCallbacks(tick)
+-        main.removeCallbacks(expire)
+-        reset()
+-        if (engine.isInitialized()) engine.value.close()
+-    }
+-}
+diff --git a/app/src/main/java/com/nuvio/capsule/PcoreBreaks.kt b/app/src/main/java/com/nuvio/capsule/PcoreBreaks.kt
+index 6a8348c..7b671d4 100644
+--- a/app/src/main/java/com/nuvio/capsule/PcoreBreaks.kt
++++ b/app/src/main/java/com/nuvio/capsule/PcoreBreaks.kt
+@@ -28,4 +28,6 @@ internal fun parseBreaks(tags: List<String>, starts: List<Long>, epoch: Long?,
+         }
+     }
++    val dates = mutableMapOf<String, Map<String,String>>()
++    val attrsPattern = Regex("""([A-Z0-9-]+)=("[^"]*"|[^,]+)""")
+     for (tag in tags) {
+         when {
+@@ -33,5 +35,5 @@ internal fun parseBreaks(tags: List<String>, starts: List<Long>, epoch: Long?,
+             paired && (tag == "#EXT-X-CUE-OUT" || tag.startsWith("#EXT-X-CUE-OUT:")) ->
+                 from = starts.getOrNull(index)
+-            paired && tag == "#EXT-X-CUE-IN" -> {
++            paired && (tag == "#EXT-X-CUE-IN" || tag.startsWith("#EXT-X-CUE-IN:")) -> {
+                 val start = from
+                 from = null
+@@ -39,20 +41,31 @@ internal fun parseBreaks(tags: List<String>, starts: List<Long>, epoch: Long?,
+             }
+             epoch != null && tag.startsWith("#EXT-X-DATERANGE:") -> {
+-                val attrs = tag.substringAfter(':').split(',').associate {
+-                    it.substringBefore('=').trim() to it.substringAfter('=').trim('"')
++                val part = attrsPattern.findAll(tag.substringAfter(':')).associate {
++                    it.groupValues[1] to it.groupValues[2].trim('"')
+                 }
+-                if (attrs["CLASS"]?.lowercase() !in setOf("ad","ads","advertisement","ad-break","commercial")
+-                    && "SCTE35-OUT" !in attrs) continue
+-                val start = attrs["START-DATE"]?.let(timestamp) ?: continue
+-                val end = attrs["END-DATE"]?.let(timestamp)
+-                    ?: attrs["DURATION"]?.toDoubleOrNull()?.takeIf { it in 1.0..180.0 }?.let { start + (it*1000).toLong() }
+-                    ?: continue
+-                add(start-epoch, end-epoch)
++                // Some packagers send a second DATERANGE tag with the same ID for the end.
++                val id = part["ID"] ?: ("#" + dates.size)
++                dates[id] = dates[id].orEmpty() + part
+             }
+         }
+     }
++    if (epoch != null) for (attrs in dates.values) {
++        if (attrs["CLASS"]?.lowercase() !in setOf("ad","ads","advertisement","ad-break","commercial",
++                "adbreak","ad_break","commercial-break","com.apple.hls.interstitial.ad")
++            && "SCTE35-OUT" !in attrs) continue
++        val start = attrs["START-DATE"]?.let(timestamp) ?: continue
++        val end = attrs["END-DATE"]?.let(timestamp)
++            ?: attrs["DURATION"]?.toDoubleOrNull()?.takeIf { it in 1.0..180.0 }?.let { start + (it*1000).toLong() }
++            ?: continue
++        add(start-epoch,end-epoch)
++    }
+     val result = mutableListOf<Pair<Long,Long>>()
+     for (range in intervals.distinct().sortedBy { it.first }) {
+-        if (result.isEmpty() || range.first >= result.last().second) result.add(range)
++        val last = result.lastOrNull()
++        if (last == null || range.first > last.second) result.add(range)
++        else {
++            val end = maxOf(last.second,range.second)
++            if (end - last.first <= 180000L) result[result.lastIndex] = last.first to end
++        }
+     }
+     return result
+diff --git a/app/src/main/java/com/nuvio/capsule/SkazPlayback.kt b/app/src/main/java/com/nuvio/capsule/SkazPlayback.kt
+index 9ca21b6..e6ed10a 100644
+--- a/app/src/main/java/com/nuvio/capsule/SkazPlayback.kt
++++ b/app/src/main/java/com/nuvio/capsule/SkazPlayback.kt
+@@ -99,5 +99,5 @@ internal class SkazPlayback constructor(
+             }
+         }
+-        private class Playlist(val index: MenuIndex, val voice: Int, val quality: Int, val savedAt: Long)
++        private class Playlist(val indexes: List<MenuIndex>, val voice: Int, val quality: Int, val savedAt: Long)
+         private object Playlists {
+             private val cache = LinkedHashMap<String,Playlist>(4,0.75f,true)
+@@ -108,5 +108,5 @@ internal class SkazPlayback constructor(
+             @Synchronized fun get(key: String, now: Long): Playlist? {
+                 val value = cache[key] ?: return null
+-                if (now < value.savedAt || now - value.savedAt >= 600_000L) {
++                if (now < value.savedAt || now - value.savedAt >= 10_800_000L) {
+                     cache.remove(key)
+                     return null
+@@ -123,11 +123,16 @@ internal class SkazPlayback constructor(
+             val key = playlistKey()
+             val saved = Playlists.get(key, seasonNow()) ?: return null
+-            val index = saved.index
+-            val tasks = index.forEpisode(identity.episode,fields).takeIf { it.isNotEmpty() } ?: return null
+-            if (index.origin !in origins) return null
+-            val videos = sourceVideos(index.origin,index.source,5_200L,tasks)
+-            // A changed dub, missing quality or expired menu triggers full selection.
+-            if (!denied.get() && videos.any { it.voiceOrder() <= saved.voice && it.quality.selectionRank() >= saved.quality }) {
+-                return videos
++            // Reopen authenticated episode calls, never reuse a previous episode's signed media URL.
++            for (index in saved.indexes) {
++                if (index.origin !in origins) continue
++                val tasks = index.forEpisode(identity.episode,fields)
++                if (tasks.isEmpty()) continue
++                val videos = sourceVideos(index.origin,index.source,5_200L,tasks)
++                if (denied.get()) return null
++                if (videos.any { it.voiceOrder() <= saved.voice && it.quality.selectionRank() >= saved.quality }) {
++                    val reordered = listOf(index) + saved.indexes.filterNot { it === index }
++                    Playlists.save(key, Playlist(reordered, saved.voice, saved.quality, seasonNow()))
++                    return videos
++                }
+             }
+             Playlists.discard(key,saved)
+@@ -180,8 +185,10 @@ internal class SkazPlayback constructor(
+                 PcoreSeasonAffinity.put(seasonKey,provider,seasonNow())
+                 val best = result.firstOrNull()
+-                if (fast == null && provider != null && best != null && best.voiceOrder() <= 5) {
+-                    val index = menus[provider]
+-                    if (index != null && index.size > 1) {
+-                        Playlists.save(playlistKey(), Playlist(index, best.voiceOrder(), best.quality.selectionRank(), seasonNow()))
++                if (canIndex && fast == null && provider != null && best != null && best.voiceOrder() <= 7) {
++                    // Cache the winning season directory and one independently probed backup.
++                    val indexes = orderAutomatic(raw).mapNotNull { seasonCandidateProviders[it.id] }
++                        .distinct().mapNotNull { menus[it] }.take(2)
++                    if (indexes.firstOrNull()?.source?.name == provider) {
++                        Playlists.save(playlistKey(), Playlist(indexes, best.voiceOrder(), best.quality.selectionRank(), seasonNow()))
+                     }
+                 }
+diff --git a/app/src/main/java/com/nuvio/tv/data/local/PlayerSettingsDataStore.kt b/app/src/main/java/com/nuvio/tv/data/local/PlayerSettingsDataStore.kt
+index d8640da..1708a62 100644
+--- a/app/src/main/java/com/nuvio/tv/data/local/PlayerSettingsDataStore.kt
++++ b/app/src/main/java/com/nuvio/tv/data/local/PlayerSettingsDataStore.kt
+@@ -354,10 +354,10 @@ data class PlayerSettings(
+     val postPlayRecommendationsEnabled: Boolean = true,
+     val postPlayMovieThresholdPercent: Int = DEFAULT_POST_PLAY_MOVIE_THRESHOLD_PERCENT,
+-    val streamAutoPlayNextEpisodeEnabled: Boolean = false,
++    val streamAutoPlayNextEpisodeEnabled: Boolean = true,
+     val streamAutoPlayNextEpisodeFallbackEnabled: Boolean = true,
+     val streamAutoPlayPreferBingeGroupForNextEpisode: Boolean = true,
+     val streamAutoPlayReuseBingeGroup: Boolean = false,
+     val streamAutoPlayTimeoutSeconds: Int = 10,
+-    val preloadNextEpisodeSources: Boolean = false,
++    val preloadNextEpisodeSources: Boolean = true,
+     val stillWatchingEnabled: Boolean = false,
+     val stillWatchingEpisodeThreshold: Int = DEFAULT_STILL_WATCHING_EPISODE_THRESHOLD,
+@@ -1085,5 +1085,5 @@ class PlayerSettingsDataStore @Inject constructor(
+                     PlayerSettings.MAX_POST_PLAY_MOVIE_THRESHOLD_PERCENT
+                 ),
+-                streamAutoPlayNextEpisodeEnabled = prefs[streamAutoPlayNextEpisodeEnabledKey] ?: false,
++                streamAutoPlayNextEpisodeEnabled = prefs[streamAutoPlayNextEpisodeEnabledKey] ?: true,
+                 streamAutoPlayNextEpisodeFallbackEnabled = prefs[streamAutoPlayNextEpisodeFallbackEnabledKey] ?: true,
+                 streamAutoPlayPreferBingeGroupForNextEpisode =
+@@ -1094,5 +1094,5 @@ class PlayerSettingsDataStore @Inject constructor(
+                     prefs[streamAutoPlayTimeoutSecondsKey]
+                 ),
+-                preloadNextEpisodeSources = prefs[preloadNextEpisodeSourcesKey] ?: false,
++                preloadNextEpisodeSources = prefs[preloadNextEpisodeSourcesKey] ?: true,
+                 stillWatchingEnabled = prefs[stillWatchingEnabledKey] ?: false,
+                 stillWatchingEpisodeThreshold = prefs[stillWatchingEpisodeThresholdKey]
+diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/detail/HeroSection.kt b/app/src/main/java/com/nuvio/tv/ui/screens/detail/HeroSection.kt
+index fd6afa7..7932b90 100644
+--- a/app/src/main/java/com/nuvio/tv/ui/screens/detail/HeroSection.kt
++++ b/app/src/main/java/com/nuvio/tv/ui/screens/detail/HeroSection.kt
+@@ -262,5 +262,5 @@ fun HeroContentSection(
+                     ) {
+                         PlayButton(
+-                            modifier = Modifier.widthIn(min = 158.dp, max = 322.dp),
++                            modifier = Modifier.widthIn(max = 322.dp),
+                             text = if (isPlayEnabled) nextToWatch?.displayText else stringResource(R.string.playback_unavailable),
+                             enabled = isPlayEnabled,
+@@ -402,11 +402,4 @@ internal fun PlayButton(
+     val longPressKeyTracker = rememberLongPressKeyTracker()
+     val playFallbackLabel = stringResource(R.string.hero_play)
+-    var previousPlayLabel by remember { mutableStateOf(playFallbackLabel) }
+-    androidx.compose.runtime.SideEffect {
+-        if (!text.isNullOrBlank()) previousPlayLabel = text
+-    }
+-    val stablePlayLabel = text?.takeIf { it.isNotBlank() } ?: previousPlayLabel
+-
+-
+     LaunchedEffect(restoreFocusToken) {
+         if (restoreFocusToken > 0 && focusRequester != null) {
+@@ -498,12 +491,8 @@ internal fun PlayButton(
+                 modifier = Modifier.size(18.dp)
+             )
+-            AnimatedVisibility(
+-                visible = true,
+-                enter = fadeIn(animationSpec = tween(NuvioMotion.tokens.durations.fast)),
+-                exit = fadeOut(animationSpec = tween(NuvioMotion.tokens.durations.quick))
+-            ) {
++            if (!text.isNullOrBlank()) {
+                 Text(
+-                    text = stablePlayLabel,
+-                    maxLines = 2,
++                    text = text,
++                    maxLines = 1,
+                     overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                     style = MaterialTheme.typography.labelLarge
+diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/detail/MetaDetailsScreen.kt b/app/src/main/java/com/nuvio/tv/ui/screens/detail/MetaDetailsScreen.kt
+index b8effed..272f467 100644
+--- a/app/src/main/java/com/nuvio/tv/ui/screens/detail/MetaDetailsScreen.kt
++++ b/app/src/main/java/com/nuvio/tv/ui/screens/detail/MetaDetailsScreen.kt
+@@ -1393,5 +1393,5 @@ private fun MetaDetailsContent(
+     val entrance = remember(meta.id) { androidx.compose.animation.core.Animatable(0f) }
+     LaunchedEffect(entrance) {
+-        entrance.animateTo(1f, androidx.compose.animation.core.tween(300,
++        entrance.animateTo(1f, androidx.compose.animation.core.tween(210,
+             easing = androidx.compose.animation.core.CubicBezierEasing(0.18f, 0.76f, 0.20f, 1f)))
+     }
+@@ -1969,5 +1969,4 @@ private fun MetaDetailsContent(
+     val hasMoreLikeThisSection = discoveryRows.first.isNotEmpty()
+     val capsuleAction = com.nuvio.tv.core.build.AppFeaturePolicy.inAppTrailerPlaybackEnabled
+-    val hasTrailerSection = capsuleAction || meta.trailers.any { !it.ytId.isNullOrBlank() }
+     val showEpisodeImdbRatings = detailImdbRatingsVisibility.showEpisodeRatings
+     val visibleEpisodeImdbRatings = remember(
+@@ -1990,5 +1989,4 @@ private fun MetaDetailsContent(
+     val strTabRatings = stringResource(R.string.detail_tab_ratings)
+     val strTabMoreLikeThis = stringResource(R.string.detail_tab_more_like_this)
+-    val strTabTrailer = stringResource(R.string.detail_tab_trailer)
+     val strTabCollection = stringResource(R.string.tmdb_collections_title)
+     val moreLikeThisSourceLabel = when (moreLikeThisSource) {
+@@ -2001,5 +1999,4 @@ private fun MetaDetailsContent(
+         hasCastSection,
+         hasMoreLikeThisSection,
+-        hasTrailerSection,
+         hasRatingsSection,
+         collection,
+@@ -2030,13 +2027,4 @@ private fun MetaDetailsContent(
+                 )
+             }
+-            if (hasTrailerSection) {
+-                add(
+-                    PeopleTabItem(
+-                        tab = PeopleSectionTab.TRAILER,
+-                        label = strTabTrailer,
+-                        focusRequester = trailerTabFocusRequester
+-                    )
+-                )
+-            }
+             if (collection.isNotEmpty()) {
+                 add(
+@@ -2268,8 +2256,8 @@ private fun MetaDetailsContent(
+     val screenHeightDp = remember(configuration) { configuration.screenHeightDp.dp }
+     val backdropWidthPx = remember(screenWidthDp, localDensity) {
+-        with(localDensity) { screenWidthDp.roundToPx() }.coerceIn(1, 1280)
++        with(localDensity) { screenWidthDp.roundToPx() }.coerceIn(1, if (com.nuvio.tv.ui.screens.settings.MemoryBudget.isLowRamTier) 960 else 1280)
+     }
+     val backdropHeightPx = remember(screenHeightDp, localDensity) {
+-        with(localDensity) { screenHeightDp.roundToPx() }.coerceIn(1, 720)
++        with(localDensity) { screenHeightDp.roundToPx() }.coerceIn(1, if (com.nuvio.tv.ui.screens.settings.MemoryBudget.isLowRamTier) 540 else 720)
+     }
+     val hasHeroBackdrop = !heroBackdropUrl.isNullOrBlank()
+@@ -2312,5 +2300,5 @@ private fun MetaDetailsContent(
+             ImageRequest.Builder(localContext)
+                 .data(backdropDataUrl)
+-                .apply { if (shouldShowSeedBackdropUnderlay) crossfade(400) else if (hasHeroBackdrop) crossfade(false) else crossfade(400) }
++                .apply { if (shouldShowSeedBackdropUnderlay) crossfade(160) else if (hasHeroBackdrop) crossfade(false) else crossfade(160) }
+                 .size(width = backdropWidthPx, height = backdropHeightPx)
+                 .posterArtwork(artworkIdentity, meta.poster)
+@@ -2447,5 +2435,5 @@ private fun MetaDetailsContent(
+                 .graphicsLayer {
+                     val t = entrance.value
+-                    translationY = (1f - t) * 12.dp.toPx()
++                    translationY = (1f - t) * 6.dp.toPx()
+                     alpha = t
+                     compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
+diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/home/ModernHomeContent.kt b/app/src/main/java/com/nuvio/tv/ui/screens/home/ModernHomeContent.kt
+index d5e3c08..431dde0 100644
+--- a/app/src/main/java/com/nuvio/tv/ui/screens/home/ModernHomeContent.kt
++++ b/app/src/main/java/com/nuvio/tv/ui/screens/home/ModernHomeContent.kt
+@@ -1080,5 +1080,5 @@ fun ModernHomeContent(
+                     if (fullScreenBackdrop) screenWidth.roundToPx()
+                     else (screenWidth * MODERN_HERO_MEDIA_WIDTH_FRACTION).roundToPx()
+-                }.coerceAtLeast(1)
++                }.coerceIn(1, if (com.nuvio.tv.ui.screens.settings.MemoryBudget.isLowRamTier) 960 else 1280)
+             }
+             val heroMediaHeightPx = remember(heroBackdropHeight, screenHeight, localDensity, fullScreenBackdrop) {
+@@ -1086,5 +1086,5 @@ fun ModernHomeContent(
+                     if (fullScreenBackdrop) screenHeight.roundToPx()
+                     else heroBackdropHeight.roundToPx()
+-                }.coerceAtLeast(1)
++                }.coerceIn(1, if (com.nuvio.tv.ui.screens.settings.MemoryBudget.isLowRamTier) 540 else 720)
+             }
+ 
+diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/home/ModernHomeHero.kt b/app/src/main/java/com/nuvio/tv/ui/screens/home/ModernHomeHero.kt
+index 7c3d58d..0345955 100644
+--- a/app/src/main/java/com/nuvio/tv/ui/screens/home/ModernHomeHero.kt
++++ b/app/src/main/java/com/nuvio/tv/ui/screens/home/ModernHomeHero.kt
+@@ -132,5 +132,5 @@ internal fun ModernHeroMediaLayer(
+     val transitionProgressState = animateFloatAsState(
+         targetValue = if (shouldPlay && trailerRendered) 1f else 0f,
+-        animationSpec = tween(durationMillis = 480),
++        animationSpec = tween(durationMillis = 260),
+         label = "heroBackdropTrailerCrossfadeProgress"
+     )
+@@ -153,5 +153,5 @@ internal fun ModernHeroMediaLayer(
+         displayedBackdrop?.let {
+             ImageRequest.Builder(localContext)
+-                .data(it)
++                .data(it).crossfade(false)
+                 .size(width = requestWidthPx, height = requestHeightPx)
+                 .build()
+@@ -379,5 +379,5 @@ private fun HeroTitleContent(
+             ImageRequest.Builder(context)
+                 .data(it)
+-                .crossfade(true)
++                .crossfade(false)
+                 .size(width = logoMaxWidthPx, height = logoHeightPx)
+                 .build()
+@@ -389,5 +389,5 @@ private fun HeroTitleContent(
+     val metaAlpha by animateFloatAsState(
+         targetValue = if (trailerPlayingValue) 0f else 1f,
+-        animationSpec = tween(durationMillis = 480),
++        animationSpec = tween(durationMillis = 260),
+         label = "heroMetaFade"
+     )
+diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/home/ModernHomeRows.kt b/app/src/main/java/com/nuvio/tv/ui/screens/home/ModernHomeRows.kt
+index ed6ca77..ea24bb8 100644
+--- a/app/src/main/java/com/nuvio/tv/ui/screens/home/ModernHomeRows.kt
++++ b/app/src/main/java/com/nuvio/tv/ui/screens/home/ModernHomeRows.kt
+@@ -1177,5 +1177,5 @@ private fun ModernCarouselCard(
+             val builder = ImageRequest.Builder(context)
+                 .data(it)
+-                .crossfade(if (showExpandedPreview || previousArtworkKey[0] != null) 240 else 0)
++                .crossfade(if (showExpandedPreview && !MemoryBudget.isLowRamTier) 140 else 0)
+                 .memoryCacheKey("${it}_${requestWidthPx}x${requestHeightPx}_v$revalidationKey")
+                 .size(width = requestWidthPx, height = requestHeightPx)
+@@ -1200,5 +1200,5 @@ private fun ModernCarouselCard(
+             ImageRequest.Builder(context)
+                 .data(it)
+-                .crossfade(true)
++                .crossfade(false)
+                 .memoryCacheKey("${it}_${maxLogoWidthPx}x${logoHeightPx}")
+                 .size(width = maxLogoWidthPx, height = logoHeightPx)
+diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/player/ChapterSkipIntervals.kt b/app/src/main/java/com/nuvio/tv/ui/screens/player/ChapterSkipIntervals.kt
+index 8007580..7bb1cad 100644
+--- a/app/src/main/java/com/nuvio/tv/ui/screens/player/ChapterSkipIntervals.kt
++++ b/app/src/main/java/com/nuvio/tv/ui/screens/player/ChapterSkipIntervals.kt
+@@ -95,5 +95,6 @@ internal object ChapterSkipIntervals {
+             "ранее в сериале", "в предыдущих сериях", "ранее" -> return ChapterType.RECAP
+             "реклама", "рекламная пауза", "рекламный блок", "рекламная вставка",
+-            "ad", "ads", "advertisement", "ad break", "commercial", "commercial break" -> return ChapterType.AD
++            "преролл", "мидролл", "рекламная интеграция", "рекламный ролик", "рекламная заставка",
++            "ad", "ads", "advertisement", "ad break", "commercial", "commercial break", "pre-roll ad", "mid-roll ad" -> return ChapterType.AD
+         }
+         if (POST_CREDITS_PATTERN.containsMatchIn(title)) return ChapterType.POST_CREDITS
+diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/player/LoadingOverlay.kt b/app/src/main/java/com/nuvio/tv/ui/screens/player/LoadingOverlay.kt
+index ab28ba6..7a6115d 100644
+--- a/app/src/main/java/com/nuvio/tv/ui/screens/player/LoadingOverlay.kt
++++ b/app/src/main/java/com/nuvio/tv/ui/screens/player/LoadingOverlay.kt
+@@ -8,9 +8,5 @@ import androidx.compose.animation.AnimatedVisibility
+ import androidx.compose.animation.Crossfade
+ import androidx.compose.animation.core.LinearEasing
+-import androidx.compose.animation.core.RepeatMode
+-import androidx.compose.animation.core.animateFloat
+ import androidx.compose.animation.core.animateFloatAsState
+-import androidx.compose.animation.core.infiniteRepeatable
+-import androidx.compose.animation.core.rememberInfiniteTransition
+ import androidx.compose.animation.core.tween
+ import androidx.compose.animation.fadeIn
+@@ -78,19 +74,22 @@ fun LoadingOverlay(
+             label = "loadingLogoAlpha"
+         )
+-        val infiniteTransition = rememberInfiniteTransition(label = "loadingLogoPulse")
+-        val logoScale by infiniteTransition.animateFloat(
+-            initialValue = 1f,
+-            targetValue = 1.04f,
+-            animationSpec = infiniteRepeatable(
+-                animation = tween(durationMillis = 2000, easing = LinearEasing),
+-                repeatMode = RepeatMode.Reverse
+-            ),
+-            label = "loadingLogoScale"
++        val logoScale = 1f
++        // Reserve the first third for discovery, where no byte count exists.
++        var searching by remember { mutableStateOf(false) }
++        androidx.compose.runtime.LaunchedEffect(Unit) { searching = true }
++        val targetFill = progress?.let { 0.36f + 0.64f * it.coerceIn(0f, 1f) }
++            ?: if (searching) 0.36f else 0.04f
++        val animatedProgress by animateFloatAsState(
++            targetValue = targetFill,
++            animationSpec = tween(
++                durationMillis = if (progress == null) 6500 else if (targetFill >= 0.999f) 160 else 320,
++                easing = androidx.compose.animation.core.LinearOutSlowInEasing
++            ), label = "streamOpeningFill"
+         )
+         val backdropRequest = remember(context, backdropUrl) {
+             backdropUrl?.takeIf { it.isNotBlank() }?.let { url ->
+                 ImageRequest.Builder(context)
+-                    .data(url)
+-                    .crossfade(true)
++                    .data(url).size(1280, 720)
++                    .crossfade(false)
+                     .build()
+             }
+@@ -99,6 +98,6 @@ fun LoadingOverlay(
+             logoUrl?.takeIf { it.isNotBlank() }?.let { url ->
+                 ImageRequest.Builder(context)
+-                    .data(url)
+-                    .crossfade(true)
++                    .data(url).size(640, 360)
++                    .crossfade(false)
+                     .build()
+             }
+@@ -144,17 +143,5 @@ fun LoadingOverlay(
+                 ) {
+                     if (showLogo) {
+-                        val isLogoFillActive = progress != null
+-                        val targetFill = (progress ?: 0f).coerceIn(0f, 1f)
+-                        val animatedFill by animateFloatAsState(
+-                            targetValue = targetFill,
+-                            // When completing (target ≈ 1.0), animate faster so the
+-                            // fill finishes before the overlay's 200ms fade-out;
+-                            // otherwise use the smoother 400ms tween for buffering.
+-                            animationSpec = tween(
+-                                durationMillis = if (targetFill >= 0.999f) 160 else 400,
+-                                easing = LinearEasing
+-                            ),
+-                            label = "loadingLogoFill"
+-                        )
++                        val isLogoFillActive = true
+                         Box(
+                             modifier = Modifier
+@@ -193,5 +180,5 @@ fun LoadingOverlay(
+                                         .fillMaxSize()
+                                         .drawWithContent {
+-                                            val clipWidth = size.width * animatedFill
++                                            val clipWidth = size.width * animatedProgress
+                                             if (clipWidth > 0f) {
+                                                 clipRect(right = clipWidth) {
+@@ -232,5 +219,5 @@ fun LoadingOverlay(
+                 // The horizontal progress bar is suppressed when the show logo
+                 // is acting as the fill indicator. The text message stays visible.
+-                val showHorizontalBar = progress != null && !showLogo
++                val showHorizontalBar = !showLogo
+                 if (!message.isNullOrBlank() || showHorizontalBar) {
+                     val messageOffset = if (showLogo || !title.isNullOrBlank()) 120.dp else 86.dp
+@@ -268,9 +255,4 @@ fun LoadingOverlay(
+                         if (showHorizontalBar) {
+                             Spacer(modifier = Modifier.height(10.dp))
+-                            val animatedProgress by animateFloatAsState(
+-                                targetValue = progress.coerceIn(0f, 1f),
+-                                animationSpec = tween(durationMillis = NuvioMotion.tokens.durations.overlay),
+-                                label = "loadingProgress"
+-                            )
+                             Box(
+                                 modifier = Modifier
+diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/player/PlayerScreen.kt b/app/src/main/java/com/nuvio/tv/ui/screens/player/PlayerScreen.kt
+index 579d3e7..1a85322 100644
+--- a/app/src/main/java/com/nuvio/tv/ui/screens/player/PlayerScreen.kt
++++ b/app/src/main/java/com/nuvio/tv/ui/screens/player/PlayerScreen.kt
+@@ -2298,7 +2298,5 @@ private fun ExoPlayerSurface(
+         }
+         latestBindSubtitleView(playerView.subtitleView)
+-        val filter = com.nuvio.capsule.PcoreBannerFilter(playerView) { controller.skipIntroEnabled }
+         onDispose {
+-            filter.close()
+             latestBindSubtitleView(null)
+             if (playerView.player === player) {
+diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/search/SearchViewModel.kt b/app/src/main/java/com/nuvio/tv/ui/screens/search/SearchViewModel.kt
+index 6fb8cf2..b3a07c9 100644
+--- a/app/src/main/java/com/nuvio/tv/ui/screens/search/SearchViewModel.kt
++++ b/app/src/main/java/com/nuvio/tv/ui/screens/search/SearchViewModel.kt
+@@ -104,5 +104,5 @@ class SearchViewModel @Inject constructor(
+         const val DISCOVER_INITIAL_LIMIT = 100
+         const val DISCOVER_SHOW_MORE_BATCH = 50
+-        const val LIVE_SEARCH_DEBOUNCE_MS = 240L
++        const val LIVE_SEARCH_DEBOUNCE_MS = 180L
+ 
+         const val MAX_SUGGESTIONS = 8
+diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/stream/StreamScreen.kt b/app/src/main/java/com/nuvio/tv/ui/screens/stream/StreamScreen.kt
+index 632f391..c894b90 100644
+--- a/app/src/main/java/com/nuvio/tv/ui/screens/stream/StreamScreen.kt
++++ b/app/src/main/java/com/nuvio/tv/ui/screens/stream/StreamScreen.kt
+@@ -448,5 +448,5 @@ fun StreamScreen(
+                     null
+                 },
+-                progress = uiState.directAutoPlayProgress,
++                progress = uiState.directAutoPlayProgress?.takeIf { it > 0f },
+                 modifier = Modifier.fillMaxSize()
+             )
+diff --git a/app/src/test/java/com/nuvio/capsule/SkazPlaybackTest.kt b/app/src/test/java/com/nuvio/capsule/SkazPlaybackTest.kt
+index 3d2ea36..206ce3c 100644
+--- a/app/src/test/java/com/nuvio/capsule/SkazPlaybackTest.kt
++++ b/app/src/test/java/com/nuvio/capsule/SkazPlaybackTest.kt
+@@ -11,4 +11,13 @@ import java.util.concurrent.ConcurrentLinkedQueue
+ 
+ class SkazPlaybackTest {
++    @org.junit.Test fun splitAndAdjacentAdsOnly() {
++        val tags = listOf("#EXT-X-DATERANGE:ID=a,CLASS=ad,START-DATE=3000",
++            "#EXT-X-DATERANGE:ID=a,END-DATE=8000",
++            "#EXT-X-DATERANGE:ID=b,CLASS=ad-break,START-DATE=8000,DURATION=8",
++            "#EXT-X-DATERANGE:ID=c,CLASS=ad,START-DATE=16000",
++            "#EXT-X-DATERANGE:ID=d,CLASS=scene,START-DATE=16000,DURATION=1")
++        check(parseBreaks(tags, listOf(0L, 20000L), 1000L) { it.toLong() } == listOf(2000L to 15000L))
++    }
++
+     private val account = CapsuleSecrets.Account("test@example.org", "abcdef12")
+ 
+diff --git a/app/src/test/java/com/nuvio/capsule/TrailerHttpPolicyTest.kt b/app/src/test/java/com/nuvio/capsule/TrailerHttpPolicyTest.kt
+index 9f39d76..cfd4f72 100644
+--- a/app/src/test/java/com/nuvio/capsule/TrailerHttpPolicyTest.kt
++++ b/app/src/test/java/com/nuvio/capsule/TrailerHttpPolicyTest.kt
+@@ -6,4 +6,15 @@ import com.nuvio.capsule.TrailerHttpPolicy.Decision
+ 
+ class TrailerHttpPolicyTest {
++    @Test fun compareQualityAfterRelevance() {
++        assertEquals(2160, CapsuleTrailer.quality("4K"))
++        assertEquals(1080, CapsuleTrailer.quality("1920x1080p"))
++        assertEquals(720, CapsuleTrailer.quality("mp4_720"))
++        val hd = CapsuleTrailer.playbackScore(1080, "video/mp4", 350)
++        check(CapsuleTrailer.playbackScore(2160, "video/mp4", 350) > hd)
++        check(CapsuleTrailer.playbackScore(2160, "video/mp4", 270) < hd)
++        check(CapsuleTrailer.playbackScore(0, "application/x-mpegURL", 350) >
++            CapsuleTrailer.playbackScore(360, "video/mp4", 350))
++    }
++
+     @Test fun onlySmallRejectedRangesCanFallBackToPlainGet() {
+         assertEquals(true, TrailerHttpPolicy.retryPlainGet(400, "bytes=0-100", 0L))
