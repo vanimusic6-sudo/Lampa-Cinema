@@ -1,5 +1,72 @@
+diff --git a/composeApp/src/androidHostTest/kotlin/com/nuvio/app/features/downloads/AndroidHlsDownloadTest.kt b/composeApp/src/androidHostTest/kotlin/com/nuvio/app/features/downloads/AndroidHlsDownloadTest.kt
+index e8b5cd9..b452d1b 100644
+--- a/composeApp/src/androidHostTest/kotlin/com/nuvio/app/features/downloads/AndroidHlsDownloadTest.kt
++++ b/composeApp/src/androidHostTest/kotlin/com/nuvio/app/features/downloads/AndroidHlsDownloadTest.kt
+@@ -140,4 +140,36 @@ class AndroidHlsDownloadTest {
+     }
+ 
++    @Test
++    fun picksRussianAudioAndFallsBackWhenTopPlaylistIsUnavailable() = runBlocking {
++        val requests = ConcurrentLinkedQueue<String>()
++        val server = serve(mapOf(
++            "/master" to """
++                #EXTM3U
++                #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="a",LANGUAGE="en",DEFAULT=YES,NAME="Default",URI="/en"
++                #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="a",LANGUAGE="ru",NAME="Russian",URI="/ru"
++                #EXT-X-STREAM-INF:BANDWIDTH=4000000,RESOLUTION=3840x2160,AUDIO="a"
++                /unavailable
++                #EXT-X-STREAM-INF:BANDWIDTH=1500000,RESOLUTION=1280x720,AUDIO="a"
++                /small
++            """.trimIndent(),
++            "/small" to media("#EXTINF:4,\n/frame.ts"),
++            "/ru" to media("#EXTINF:4,\n/sound.aac"),
++            "/frame.ts" to "video",
++            "/sound.aac" to "sound"
++        ), requests)
++        try {
++            for (cap in listOf(0, 720)) {
++                requests.clear()
++                val item = testItem(server.url("/master")).copy(qualityHeight = cap)
++                val bundle = transferHlsDownload(item, folder.newFolder(), client, { _, _ -> }, allowUrl = { true })
++                assertEquals(cap == 0, "/unavailable" in requests)
++                assertTrue("/small" in requests && "/ru" in requests && "/en" !in requests)
++                assertTrue(File(bundle, "audio.m3u8").isFile)
++            }
++        } finally {
++            server.stop()
++        }
++    }
++
+     private fun media(body: String): String = "#EXTM3U\n#EXT-X-VERSION:6\n#EXT-X-TARGETDURATION:4\n$body\n#EXT-X-ENDLIST"
+ 
+diff --git a/composeApp/src/androidHostTest/kotlin/com/nuvio/capsule/SearchQueryPlannerTest.kt b/composeApp/src/androidHostTest/kotlin/com/nuvio/capsule/SearchQueryPlannerTest.kt
+index ac00b01..966ae6f 100644
+--- a/composeApp/src/androidHostTest/kotlin/com/nuvio/capsule/SearchQueryPlannerTest.kt
++++ b/composeApp/src/androidHostTest/kotlin/com/nuvio/capsule/SearchQueryPlannerTest.kt
+@@ -5,4 +5,21 @@ import org.junit.Test
+ 
+ class SearchQueryPlannerTest {
++    @Test fun typoAndAlternateTitleRanking() {
++        val p = SearchQueryPlanner
++        for (query in listOf("Главный герой", "главынй герой", "главный герй", "фильм главный герой 2021", "Free Guy")) {
++            assertTrue(p.freeGuy(query))
++            assertTrue(p.score(query, "Главный герой") > p.score(query, "Последний герой"))
++        }
++        assertTrue(!p.freeGuy("Последний герой"))
++        assertTrue(p.similar(listOf("интерстелар"), "Интерстеллар"))
++        assertTrue(p.similar(listOf("плантеа", "сокровищ"), "Планета сокровищ"))
++    }
++
++    @Test fun requireBothAdBoundaries() {
++        val tags = listOf("#EXTINF:6", "#EXT-X-SCTE35:CUE=OUT", "#EXTINF:6", "#EXT-X-SCTE35:CUE=IN", "#EXTINF:6")
++        assertEquals(listOf(6000L to 12000L), parseBreaks(tags, listOf(0L,6000L,12000L),null) { null })
++        assertTrue(parseBreaks(tags.take(3), listOf(0L,6000L),null) { null }.isEmpty())
++    }
++
+     @Test fun handlesRussianPunctuationAndExtraWords() {
+         val q = "человек паук нуар"
 diff --git a/composeApp/src/androidMain/kotlin/com/nuvio/app/features/downloads/AndroidHlsDownload.kt b/composeApp/src/androidMain/kotlin/com/nuvio/app/features/downloads/AndroidHlsDownload.kt
-index 6b48f5a..1e29ac0 100644
+index 6b48f5a..d197583 100644
 --- a/composeApp/src/androidMain/kotlin/com/nuvio/app/features/downloads/AndroidHlsDownload.kt
 +++ b/composeApp/src/androidMain/kotlin/com/nuvio/app/features/downloads/AndroidHlsDownload.kt
 @@ -9,4 +9,5 @@ import java.security.MessageDigest
@@ -14,14 +81,33 @@ index 6b48f5a..1e29ac0 100644
 +    val workers = List(3) { AtomicReference<Call?>() }
      val transfer = async(Dispatchers.IO) {
          try {
-@@ -46,5 +48,5 @@ internal suspend fun transferHlsDownload(
+@@ -46,10 +48,22 @@ internal suspend fun transferHlsDownload(
              val root = network.playlist(source)
              val plan = HlsPlan()
 -            val variant = selectVariant(root)
-+            val variant = selectVariant(root, item.qualityHeight)
-             if (variant == null) {
+-            if (variant == null) {
++            val candidates = selectVariants(root, item.qualityHeight)
++            if (candidates.isEmpty()) {
                  plan.addMediaPlaylist(OFFLINE_HLS_PLAYLIST, root)
-@@ -68,17 +70,55 @@ internal suspend fun transferHlsDownload(
+             } else {
++                var lastFailure: IOException? = null
++                val (variant, video) = candidates.take(3).firstNotNullOfOrNull { candidate ->
++                    ensureActive()
++                    try {
++                        val media = network.playlist(candidate.url)
++                        candidate to media
++                    } catch (failure: IOException) {
++                        ensureActive()
++                        lastFailure = failure
++                        null
++                    }
++                } ?: throw (lastFailure ?: IOException("HLS rendition not available"))
+                 val audio = selectAudio(root, variant.audioGroup)
+-                plan.addMediaPlaylist("video.m3u8", network.playlist(variant.url))
++                plan.addMediaPlaylist("video.m3u8", video)
+                 if (audio != null) plan.addMediaPlaylist("audio.m3u8", network.playlist(audio))
+                 val audioTag = if (audio == null) "" else
+@@ -68,17 +82,55 @@ internal suspend fun transferHlsDownload(
              }
              var completed = 0L
 -            for ((asset, name) in plan.assets) {
@@ -88,30 +174,33 @@ index 6b48f5a..1e29ac0 100644
 -                onProgress(completed, null)
              }
              ensureActive()
-@@ -97,4 +137,5 @@ internal suspend fun transferHlsDownload(
+@@ -97,4 +149,5 @@ internal suspend fun transferHlsDownload(
      } finally {
          activeCall.get()?.cancel()
 +        workers.forEach { it.get()?.cancel() }
      }
  }
-@@ -279,5 +320,5 @@ private class HlsPlan {
+@@ -279,5 +332,5 @@ private class HlsPlan {
  }
  
 -private fun selectVariant(playlist: HlsPlaylist): HlsVariant? {
-+private fun selectVariant(playlist: HlsPlaylist, cap: Int): HlsVariant? {
++private fun selectVariants(playlist: HlsPlaylist, cap: Int): List<HlsVariant> {
      val variants = playlist.lines.zipWithNext().mapNotNull { (tag, url) ->
          if (!tag.startsWith("#EXT-X-STREAM-INF:") || url.startsWith("#")) return@mapNotNull null
-@@ -287,6 +328,7 @@ private fun selectVariant(playlist: HlsPlaylist): HlsVariant? {
+@@ -287,7 +340,9 @@ private fun selectVariant(playlist: HlsPlaylist): HlsVariant? {
          HlsVariant(playlist.resolve(url), height, bandwidth, attrs["AUDIO"])
      }
 -    return variants.filter { it.height in 1..1080 }.maxByOrNull { it.bandwidth }
 -        ?: variants.filter { it.height > 1080 }.minByOrNull { it.height }
-+    return variants.filter { it.height > 0 && (cap == 0 || it.height <= cap) }
-+        .maxWithOrNull(compareBy<HlsVariant> { it.height }.thenBy { it.bandwidth })
-+        ?: variants.filter { it.height > 0 }.minByOrNull { it.height }
-         ?: variants.maxByOrNull { it.bandwidth }
+-        ?: variants.maxByOrNull { it.bandwidth }
++    val ordered = variants.filter { it.height > 0 && (cap == 0 || it.height <= cap) }
++        .sortedWith(compareByDescending<HlsVariant> { it.height }.thenByDescending { it.bandwidth })
++    return ordered.ifEmpty {
++        variants.filter { it.height > 0 }.sortedBy { it.height }.ifEmpty { variants.sortedByDescending { it.bandwidth } }
++    }.distinctBy { it.url }
  }
-@@ -296,5 +338,8 @@ private fun selectAudio(playlist: HlsPlaylist, group: String?): HttpUrl? {
+ 
+@@ -296,5 +351,8 @@ private fun selectAudio(playlist: HlsPlaylist, group: String?): HttpUrl? {
      val candidates = playlist.lines.filter { it.startsWith("#EXT-X-MEDIA:") }.map { it.attributes() }
          .filter { it["TYPE"] == "AUDIO" && it["GROUP-ID"] == group }
 -    val audio = candidates.firstOrNull { it["DEFAULT"] == "YES" }
@@ -179,7 +268,7 @@ index ff58811..384632b 100644
      @SerialName("capsule_season_counts") val catalogSeasonCounts: Map<Int, Int>? = null
  ) {
 diff --git a/composeApp/src/androidMain/kotlin/com/nuvio/capsule/CapsuleSources.kt b/composeApp/src/androidMain/kotlin/com/nuvio/capsule/CapsuleSources.kt
-index 3c7f940..e50fa42 100644
+index 3c7f940..92aa06f 100644
 --- a/composeApp/src/androidMain/kotlin/com/nuvio/capsule/CapsuleSources.kt
 +++ b/composeApp/src/androidMain/kotlin/com/nuvio/capsule/CapsuleSources.kt
 @@ -141,5 +141,5 @@ internal class CapsuleSources private constructor(context: Context, private val
@@ -224,21 +313,34 @@ index 3c7f940..e50fa42 100644
 +            val imdb = requestedImdb ?: knownImdbId(type, id) ?: entity?.titleClaims("P345")?.singleOrNull()?.takeIf(IMDB_TITLE::matches)
                  ?: return@supervisorScope null
              val publicLabels = async {
-@@ -546,5 +552,5 @@ internal class CapsuleSources private constructor(context: Context, private val
+@@ -425,5 +431,11 @@ internal class CapsuleSources private constructor(context: Context, private val
+                 if (key != "videos") combined[key] = value
+             }
+-            if (combined.isEmpty()) return@supervisorScope null
++            if (combined.isEmpty()) {
++                val hint = creditHint(type, id)?.takeIf { it.imdbId == imdb && it.name.isNotBlank() }
++                    ?: return@supervisorScope null
++                combined["type"] = JsonPrimitive(type)
++                combined["name"] = JsonPrimitive(hint.name)
++                combined["poster"] = JsonPrimitive(metahubPoster(imdb))
++            }
+             combined["id"] = JsonPrimitive(id)
+             combined["imdb_id"] = JsonPrimitive(imdb)
+@@ -546,5 +558,5 @@ internal class CapsuleSources private constructor(context: Context, private val
      }
  
 -    private suspend fun streams(type: String, rawId: String, kids: Boolean, downloadOnly: Boolean, allSources: Boolean = false): List<JsonObject> {
 +    private suspend fun streams(type: String, rawId: String, kids: Boolean, downloadOnly: Boolean, allSources: Boolean = false, downloadHeight: Int = 0): List<JsonObject> {
          val coordinates = if (type == "series") PcoreEpisodeIdentity.parse(rawId) else null
          val alias = coordinates?.parent?.takeIf { it.startsWith("tmdb:") }?.let { parent ->
-@@ -576,5 +582,5 @@ internal class CapsuleSources private constructor(context: Context, private val
+@@ -576,5 +588,5 @@ internal class CapsuleSources private constructor(context: Context, private val
              year = details?.date?.take(4)?.toIntOrNull(), originalLanguage = details?.originalLanguage,
          )
 -        return optional { online.resolve(identity, kids, downloadOnly, allSources = allSources, seasonKey = if (type == "series") PcoreSeasonAffinity.key(id,kids) else null) }.orEmpty().map { stream ->
 +        return optional { online.resolve(identity, kids, downloadOnly, preferredHeight = if (downloadOnly) downloadHeight else MediaNetworkSettings.preferredHeight, allSources = allSources, seasonKey = if (type == "series") PcoreSeasonAffinity.key(id,kids) else null) }.orEmpty().map { stream ->
              buildJsonObject {
                  put("name", if (allSources) "${stream.name.substringBefore(" · ")} · ${stream.quality.label}" else "Capsule Online · ${stream.quality.label}")
-@@ -727,5 +733,11 @@ internal class CapsuleSources private constructor(context: Context, private val
+@@ -727,5 +739,11 @@ internal class CapsuleSources private constructor(context: Context, private val
          val creditsResource = if (type == "series") "aggregate_credits" else "credits"
          val response = tmdb("$sourceType/$numeric", mapOf("append_to_response" to "external_ids,videos,$creditsResource"))
 -            ?: return cached
@@ -251,7 +353,7 @@ index 3c7f940..e50fa42 100644
 +            ?: return cached ?: cub.summary(sourceType, numeric)
          val resolved = optional {
              json.decodeFromJsonElement(AnimeDetailsDto.serializer(), response)
-@@ -860,5 +872,6 @@ internal class CapsuleSources private constructor(context: Context, private val
+@@ -860,5 +878,6 @@ internal class CapsuleSources private constructor(context: Context, private val
          // Use structured children. Cancelling a query cancels every request,
          // including those waiting for a network permit.
 -        val clean = query.trim().take(180)
@@ -259,7 +361,7 @@ index 3c7f940..e50fa42 100644
 +        val clean = if (freeGuy) "Главный герой" else query.trim().take(180)
          val words = searchWords(clean)
          val keywords = SearchQueryPlanner.keywords(clean)
-@@ -880,6 +893,6 @@ internal class CapsuleSources private constructor(context: Context, private val
+@@ -880,6 +899,6 @@ internal class CapsuleSources private constructor(context: Context, private val
              PcoreCompletionRace.collectUntilDeadline(
                  listOf(0, 1), 3_300L, 2,
 -                grace = { _: List<AnimeDto> -> null }
@@ -268,7 +370,7 @@ index 3c7f940..e50fa42 100644
 +            ) { provider -> lookup(if (freeGuy && provider == 1) "Free Guy" else clean, provider) }
          }
          val publicTitles=async {
-@@ -931,6 +944,7 @@ internal class CapsuleSources private constructor(context: Context, private val
+@@ -931,6 +950,7 @@ internal class CapsuleSources private constructor(context: Context, private val
              }
          }
 -        val direct = mergeTitleHits(directRequests.await())
@@ -278,7 +380,7 @@ index 3c7f940..e50fa42 100644
 +        val fullMatch = direct.any(::exact) || freeGuy
          val local = localCharacterHits(type, keywords)
          val people = if (fullMatch && genre == null) {
-@@ -940,5 +954,7 @@ internal class CapsuleSources private constructor(context: Context, private val
+@@ -940,5 +960,7 @@ internal class CapsuleSources private constructor(context: Context, private val
          val extended = mergeTitleHits(people + local)
          val fallback = if (!fullMatch && keywords.isNotEmpty() && extended.isEmpty()) {
 -            val variants = (PcoreTitleQuery.variants(clean,keywords) + SearchQueryPlanner.variants(clean))
@@ -287,14 +389,14 @@ index 3c7f940..e50fa42 100644
 +            val variants = (fragments + SearchQueryPlanner.variants(clean) + PcoreTitleQuery.variants(clean,keywords))
                  .filterNot { it.equals(clean, ignoreCase = true) }.distinct().take(4)
              val inputs = variants.flatMap { listOf(it to 0, it to 1) }
-@@ -949,5 +965,5 @@ internal class CapsuleSources private constructor(context: Context, private val
+@@ -949,5 +971,5 @@ internal class CapsuleSources private constructor(context: Context, private val
                  .filter { hit ->
                      val names = searchWords(listOfNotNull(hit.name,hit.originalName,hit.originalTitle).joinToString(" "))
 -                    keywords.count { token -> names.any { it == token || token.length >= 4 && it.startsWith(token) } } >=
 +                    keywords.count { token -> names.any { SearchQueryPlanner.near(it, token) || token.length >= 4 && it.startsWith(token) } } >=
                          (keywords.size-1).coerceAtLeast(1)
                  }
-@@ -964,5 +980,10 @@ internal class CapsuleSources private constructor(context: Context, private val
+@@ -964,5 +986,10 @@ internal class CapsuleSources private constructor(context: Context, private val
              extra.orEmpty()
          } else optional { publicTitles.await() }.orEmpty()
 -        val verified = if (type == "tv" && PcoreTitleQuery.matchesNewDaughters(words)) {
@@ -306,6 +408,21 @@ index 3c7f940..e50fa42 100644
 +        } else if (type == "tv" && PcoreTitleQuery.matchesNewDaughters(words)) {
              val row = buildJsonObject {
                  put("id",234291)
+@@ -978,9 +1005,11 @@ internal class CapsuleSources private constructor(context: Context, private val
+         } else emptyList()
+         val combined = mergeTitleHits(verified + direct + extended + fallback + keywordTitles + publicMatches)
+-        val ranked = combined.sortedWith(compareByDescending<AnimeDto> { item ->
+-            listOfNotNull(item.name, item.originalName, item.originalTitle).maxOfOrNull {
++        val ranked = combined.map { item ->
++            val score = listOfNotNull(item.name, item.originalName, item.originalTitle).distinct().maxOfOrNull {
+                 SearchQueryPlanner.score(query, it)
+             } ?: 0
+-        }.thenByDescending { it.popularity ?: 0.0 }).take(100)
++            score to item
++        }.sortedWith(compareByDescending<Pair<Int, AnimeDto>> { it.first }
++            .thenByDescending { it.second.popularity ?: 0.0 }).take(100).map { it.second }
+         cub.remember(ranked)
+         if (ranked.isNotEmpty()) titleSearchCache.put(key, SearchCache(ranked, android.os.SystemClock.elapsedRealtime()))
 diff --git a/composeApp/src/androidMain/kotlin/com/nuvio/capsule/CapsuleTrailer.kt b/composeApp/src/androidMain/kotlin/com/nuvio/capsule/CapsuleTrailer.kt
 index 6e54400..5e63c0e 100644
 --- a/composeApp/src/androidMain/kotlin/com/nuvio/capsule/CapsuleTrailer.kt
@@ -482,8 +599,38 @@ index 830d05f..3cdc957 100644
 +            !currentProfileState.rememberLastProfileEnabled ||
              !currentProfileState.hasEverSelectedProfile
          ) {
+diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/MetaDetailsRepository.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/MetaDetailsRepository.kt
+index 3212f95..a2d9a5b 100644
+--- a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/MetaDetailsRepository.kt
++++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/MetaDetailsRepository.kt
+@@ -297,7 +297,12 @@ object MetaDetailsRepository {
+             TmdbSettingsRepository.ensureLoaded()
+             log.d { "Fetching meta from: $url" }
+-            val payload = fetchAddonResponseText(url)
+-            log.d { "Raw payload length=${payload.length}, first 500 chars: ${payload.take(500)}" }
+-            val result = MetaDetailsParser.parse(payload)
++            val result = try {
++                MetaDetailsParser.parse(fetchAddonResponseText(url))
++            } catch (failure: Exception) {
++                if (failure is CancellationException || manifest.transportUrl != builtinAddonManifest()?.transportUrl ||
++                    !id.startsWith("tmdb:")) throw failure
++                kotlinx.coroutines.delay(180)
++                MetaDetailsParser.parse(fetchAddonResponseText(url, forceRefresh = true))
++            }
+             val enriched = if (enrichTmdb) withTimeoutOrNull(TMDB_ENRICH_TIMEOUT_MS) {
+                 TmdbMetadataService.enrichMeta(result, id, TmdbSettingsRepository.snapshot())
+@@ -342,5 +347,8 @@ object MetaDetailsRepository {
+             .let { manifests ->
+                 val builtinUrl = builtinAddonManifest()?.transportUrl
+-                manifests.sortedByDescending { it.transportUrl == builtinUrl }
++                val ready = manifests.sortedByDescending { it.transportUrl == builtinUrl }
++                if (ready.isEmpty() && id.startsWith("tmdb:")) {
++                    listOfNotNull(builtinAddonManifest()?.takeIf { it.supportsResource("meta", type, id) })
++                } else ready
+             }
+ 
 diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/MetaDetailsScreen.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/MetaDetailsScreen.kt
-index cc18594..69b0c44 100644
+index cc18594..c1a068b 100644
 --- a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/MetaDetailsScreen.kt
 +++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/MetaDetailsScreen.kt
 @@ -746,4 +746,5 @@ fun MetaDetailsScreen(
@@ -492,6 +639,20 @@ index cc18594..69b0c44 100644
 +                com.nuvio.app.features.downloads.DetailDownloads.QualityDialog(meta.id)
                  val openDownloadsAction: (() -> Unit)? = when {
                      meta.type == "series" && downloadableEpisodes.isNotEmpty() -> ({ showSeasonDownloads = true })
+@@ -1316,5 +1317,5 @@ fun MetaDetailsScreen(
+                                                             onSaveClick = toggleSaved,
+                                                             onSaveLongClick = openLibraryListPicker,
+-                                                            onTrailer = meta.trailers.firstOrNull { it.site == "Capsule" }?.let { clip ->
++                                                            onTrailer = (meta.trailers.firstOrNull { it.site == "Capsule" } ?: selectHeroTrailer(meta.trailers))?.let { clip ->
+                                                                 { resolveTrailer(clip) }
+                                                             },
+@@ -2616,5 +2617,5 @@ private fun ConfiguredMetaSections(
+                     onSaveClick = onSaveClick,
+                     onSaveLongClick = onSaveLongClick,
+-                    onTrailer = meta.trailers.firstOrNull { it.site == "Capsule" }?.let { clip ->
++                    onTrailer = (meta.trailers.firstOrNull { it.site == "Capsule" } ?: selectHeroTrailer(meta.trailers))?.let { clip ->
+                         { onTrailerClick(clip) }
+                     },
 diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/PersonDetailScreen.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/PersonDetailScreen.kt
 index 9531ded..8b9084d 100644
 --- a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/PersonDetailScreen.kt
@@ -859,13 +1020,14 @@ index aeae942..250aec9 100644
          }
  }
 diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/downloads/DownloadsModels.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/downloads/DownloadsModels.kt
-index 74a1280..7b5ac96 100644
+index 74a1280..fe678d8 100644
 --- a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/downloads/DownloadsModels.kt
 +++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/downloads/DownloadsModels.kt
-@@ -55,4 +55,5 @@ data class DownloadItem(
+@@ -55,4 +55,6 @@ data class DownloadItem(
      val updatedAtEpochMs: Long,
      val isHls: Boolean = false,
-+    val qualityHeight: Int = 0,
++    // Legacy jobs used the 1080p variant. Zero explicitly requests the best available.
++    val qualityHeight: Int = 1080,
  ) {
      val isEpisode: Boolean
 diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/downloads/DownloadsRepository.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/downloads/DownloadsRepository.kt
@@ -885,10 +1047,22 @@ index 5757789..1168ffd 100644
              id = downloadId,
              contentType = contentType,
 diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/downloads/DownloadsScreen.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/downloads/DownloadsScreen.kt
-index 9f44a1a..f01937a 100644
+index 9f44a1a..e420497 100644
 --- a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/downloads/DownloadsScreen.kt
 +++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/downloads/DownloadsScreen.kt
-@@ -501,5 +501,7 @@ private fun SectionTitle(title: String) {
+@@ -443,6 +443,10 @@ private fun DownloadRow(
+             if (item.status == DownloadStatus.Downloading) {
+                 if (item.totalBytes != null && item.totalBytes > 0L) {
++                    val ratio = androidx.compose.animation.core.animateFloatAsState(
++                        targetValue = item.progressFraction, animationSpec = androidx.compose.animation.core.tween(320),
++                        label = "downloadBytes"
++                    )
+                     LinearProgressIndicator(
+-                        progress = item.progressFraction,
++                        progress = { ratio.value },
+                         modifier = Modifier.fillMaxWidth(),
+                     )
+@@ -501,5 +505,7 @@ private fun SectionTitle(title: String) {
  private fun statusText(item: DownloadItem): String {
      val size = if (item.totalBytes != null && item.totalBytes > 0L) {
 -        "${formatBytes(item.downloadedBytes)} / ${formatBytes(item.totalBytes)}"
@@ -897,7 +1071,7 @@ index 9f44a1a..f01937a 100644
 +        "$percent% · ${formatBytes(item.downloadedBytes)} · осталось ${if (item.isHls) "≈" else ""}${formatBytes(left)}"
      } else {
          formatBytes(item.downloadedBytes)
-@@ -524,5 +526,5 @@ private fun formatBytes(bytes: Long): String {
+@@ -524,5 +530,5 @@ private fun formatBytes(bytes: Long): String {
      val value = bytes.toDouble()
      return when {
 -        value >= gib -> "${((value / gib) * 10.0).toInt() / 10.0} ${localizedByteUnit("GB")}"
