@@ -85,3 +85,5 @@ subprocess.run(["patch", "--batch", "--fuzz=0", "--forward", "-p1", "-i", str(ch
 # Keep the post-generation UI, loading and transport changes versioned together.
 changes = Path(__file__).with_name("pcore39.patch").resolve()
 subprocess.run(["patch", "--batch", "--fuzz=0", "--forward", "-p1", "-i", str(changes)], cwd=root, check=True)
+changes = Path(__file__).with_name("pcore40.patch").resolve()
+subprocess.run(["patch", "--batch", "--fuzz=0", "--forward", "-p1", "-i", str(changes)], cwd=root, check=True)

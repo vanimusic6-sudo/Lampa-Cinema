@@ -1,0 +1,756 @@
+diff --git a/app/build.gradle.kts b/app/build.gradle.kts
+index e8db207..0865cbb 100644
+--- a/app/build.gradle.kts
++++ b/app/build.gradle.kts
+@@ -136,6 +136,6 @@ android {
+         minSdk = 24
+         targetSdk = 36
+-        versionCode = 1119
+-        versionName = "1.1.39"
++        versionCode = 1120
++        versionName = "1.1.40"
+ 
+         buildConfigField("String", "PARENTAL_GUIDE_API_URL", "\"${localProperties.getProperty("PARENTAL_GUIDE_API_URL", "")}\"")
+@@ -444,4 +444,5 @@ sentry {
+ 
+ dependencies {
++    implementation("com.google.mlkit:text-recognition:16.0.1")
+     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")
+     val composeBom = platform("androidx.compose:compose-bom:2026.05.01")
+diff --git a/app/src/main/java/com/nuvio/capsule/PcoreBannerFilter.kt b/app/src/main/java/com/nuvio/capsule/PcoreBannerFilter.kt
+new file mode 100644
+index 0000000..232eae3
+--- /dev/null
++++ b/app/src/main/java/com/nuvio/capsule/PcoreBannerFilter.kt
+@@ -0,0 +1,130 @@
++package com.nuvio.capsule
++
++import android.graphics.Bitmap
++import android.graphics.Rect
++import android.graphics.drawable.BitmapDrawable
++import android.os.Build
++import android.os.Handler
++import android.os.Looper
++import android.view.PixelCopy
++import android.view.SurfaceView
++import androidx.media3.ui.PlayerView
++import com.google.mlkit.vision.common.InputImage
++import com.google.mlkit.vision.text.TextRecognition
++import com.google.mlkit.vision.text.latin.TextRecognizerOptions
++import kotlin.math.abs
++
++/** One small local OCR request at a time. No storage or upload of video frames. */
++@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
++internal class PcoreBannerFilter(private val view: PlayerView, private val enabled: () -> Boolean) {
++    private val main = Handler(Looper.getMainLooper())
++    private var closed = false
++    private var previous = emptyList<Rect>()
++    private val masks = mutableListOf<BitmapDrawable>()
++    private val engine = lazy { TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS) }
++    private val brand = Regex("""\b(?:1\s*[xх]\s*bet|1\s*win|melbet|mostbet|betboom|fonbet|vavada|pin[- ]?up casino|joycasino|casino|azino777|1xbet|parimatch|winline|leonbet)\b""",RegexOption.IGNORE_CASE)
++    private var failures = 0
++    private var generation = 0
++    private val expire = Runnable { clear() }
++    private val tick = Runnable { sample() }
++    private val player = view.player
++    private val listener = object : androidx.media3.common.Player.Listener {
++        override fun onPositionDiscontinuity(oldPosition: androidx.media3.common.Player.PositionInfo,
++            newPosition: androidx.media3.common.Player.PositionInfo, reason: Int) = reset()
++        override fun onIsPlayingChanged(isPlaying: Boolean) { if (!isPlaying) reset() }
++    }
++
++    init {
++        if (Build.VERSION.SDK_INT >= 26) {
++            player?.addListener(listener)
++            main.postDelayed(tick, 1800)
++        }
++    }
++
++    private fun clear() {
++        masks.forEach { view.overlay.remove(it) }
++        masks.clear()
++    }
++
++    private fun reset() {
++        generation++
++        previous = emptyList()
++        clear()
++    }
++
++    private fun schedule(failed: Boolean = false) {
++        if (closed) return
++        failures = if (failed) failures + 1 else 0
++        if (failed) reset()
++        if (failures < 3) main.postDelayed(tick, if (failed) 5000L else if (previous.isEmpty()) 2300L else 800L)
++    }
++
++    private fun sample() {
++        if (closed || Build.VERSION.SDK_INT < 26) return
++        val surface = view.videoSurfaceView as? SurfaceView ?: return
++        if (!enabled() || !view.isShown || !surface.holder.surface.isValid || player?.isPlaying != true ||
++            player.currentMediaItem?.localConfiguration?.drmConfiguration != null || view.width < 240) {
++            reset()
++            schedule()
++            return
++        }
++        val frame = Bitmap.createBitmap(640,360,Bitmap.Config.ARGB_8888)
++        val token = generation
++        fun finish(failed: Boolean) { frame.recycle(); schedule(failed) }
++        try {
++            PixelCopy.request(surface, frame, { status ->
++                if (closed || token != generation || status != PixelCopy.SUCCESS) {
++                    finish(status != PixelCopy.SUCCESS)
++                } else try {
++                    engine.value.process(InputImage.fromBitmap(frame,0)).addOnCompleteListener { result ->
++                        try {
++                            if (!closed && generation == token && result.isSuccessful && enabled()) {
++                                val boxes = result.result.textBlocks.flatMap { it.lines }.mapNotNull { line ->
++                                    val box = line.boundingBox ?: return@mapNotNull null
++                                    if (!brand.containsMatchIn(line.text) || box.height() > 64 ||
++                                        (box.centerY() in 95..265 && box.centerX() in 135..505)) return@mapNotNull null
++                                    Rect(box).apply { inset(-14,-8) }.takeIf { it.intersect(0,0,640,360) }
++                                }.take(4)
++                                clear()
++                                for (box in boxes) {
++                                    if (previous.any { Rect.intersects(it,box) && abs(it.centerX()-box.centerX()) < 24 }) {
++                                        blur(surface, frame, box)
++                                    }
++                                }
++                                previous = boxes
++                                main.removeCallbacks(expire)
++                                main.postDelayed(expire,2000L)
++                            }
++                        } finally { finish(!result.isSuccessful) }
++                    }
++                } catch (_: Exception) { finish(true) }
++            },main)
++        } catch (_: Exception) { finish(true) }
++    }
++
++    private fun blur(surface: SurfaceView, frame: Bitmap, region: Rect) {
++        val src = IntArray(2)
++        val dst = IntArray(2)
++        surface.getLocationOnScreen(src)
++        view.getLocationOnScreen(dst)
++        fun x(v: Int) = src[0] - dst[0] + v * surface.width / frame.width
++        fun y(v: Int) = src[1] - dst[1] + v * surface.height / frame.height
++        val patch = Bitmap.createBitmap(frame,region.left,region.top,region.width(),region.height())
++        val blurred = Bitmap.createScaledBitmap(patch,6,2,true)
++        val mask = BitmapDrawable(view.resources,blurred).apply {
++            setFilterBitmap(true)
++            setBounds(x(region.left), y(region.top), x(region.right), y(region.bottom))
++        }
++        masks.add(mask)
++        view.overlay.add(mask)
++    }
++
++    fun close() {
++        closed = true
++        player?.removeListener(listener)
++        main.removeCallbacks(tick)
++        main.removeCallbacks(expire)
++        reset()
++        if (engine.isInitialized()) engine.value.close()
++    }
++}
+diff --git a/app/src/main/java/com/nuvio/capsule/PcoreBreaks.kt b/app/src/main/java/com/nuvio/capsule/PcoreBreaks.kt
+new file mode 100644
+index 0000000..6a8348c
+--- /dev/null
++++ b/app/src/main/java/com/nuvio/capsule/PcoreBreaks.kt
+@@ -0,0 +1,59 @@
++package com.nuvio.capsule
++
++import androidx.media3.exoplayer.hls.HlsManifest
++
++/** Use the already loaded VOD manifest. A discontinuity alone is never proof of an ad. */
++@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
++internal fun markedBreaks(manifest: Any?): List<Pair<Long, String>> {
++    val playlist = (manifest as? HlsManifest)?.mediaPlaylist ?: return emptyList()
++    if (!playlist.hasEndTag || playlist.segments.isEmpty()) return emptyList()
++    val tags = playlist.tags
++    if (tags.none { it.startsWith("#EXT-X-CUE-OUT") || it.startsWith("#EXT-X-DATERANGE:") }) return emptyList()
++    val ranges = parseBreaks(tags, playlist.segments.map { it.relativeStartTimeUs / 1000L },
++        if (playlist.hasProgramDateTime) playlist.startTimeUs / 1000L else null) { date ->
++            runCatching { androidx.media3.common.util.Util.parseXsDateTime(date) }.getOrNull()
++        }
++    return ranges.flatMap { listOf(it.first to "Реклама", it.second to "Продолжение") }
++}
++
++internal fun parseBreaks(tags: List<String>, starts: List<Long>, epoch: Long?,
++                         timestamp: (String) -> Long?): List<Pair<Long,Long>> {
++    val intervals = mutableListOf<Pair<Long,Long>>()
++    val paired = tags.count { it.startsWith("#EXTINF:") } == starts.size
++    var index = 0
++    var from: Long? = null
++    fun add(start: Long, end: Long) {
++        if (start >= 0 && end - start in 1000L..180000L && end <= (starts.lastOrNull() ?: 0L)) {
++            intervals.add(start to end)
++        }
++    }
++    for (tag in tags) {
++        when {
++            tag.startsWith("#EXTINF:") -> index++
++            paired && (tag == "#EXT-X-CUE-OUT" || tag.startsWith("#EXT-X-CUE-OUT:")) ->
++                from = starts.getOrNull(index)
++            paired && tag == "#EXT-X-CUE-IN" -> {
++                val start = from
++                from = null
++                if (start != null) starts.getOrNull(index)?.let { add(start,it) }
++            }
++            epoch != null && tag.startsWith("#EXT-X-DATERANGE:") -> {
++                val attrs = tag.substringAfter(':').split(',').associate {
++                    it.substringBefore('=').trim() to it.substringAfter('=').trim('"')
++                }
++                if (attrs["CLASS"]?.lowercase() !in setOf("ad","ads","advertisement","ad-break","commercial")
++                    && "SCTE35-OUT" !in attrs) continue
++                val start = attrs["START-DATE"]?.let(timestamp) ?: continue
++                val end = attrs["END-DATE"]?.let(timestamp)
++                    ?: attrs["DURATION"]?.toDoubleOrNull()?.takeIf { it in 1.0..180.0 }?.let { start + (it*1000).toLong() }
++                    ?: continue
++                add(start-epoch, end-epoch)
++            }
++        }
++    }
++    val result = mutableListOf<Pair<Long,Long>>()
++    for (range in intervals.distinct().sortedBy { it.first }) {
++        if (result.isEmpty() || range.first >= result.last().second) result.add(range)
++    }
++    return result
++}
+diff --git a/app/src/main/java/com/nuvio/capsule/PcoreVoicePriority.kt b/app/src/main/java/com/nuvio/capsule/PcoreVoicePriority.kt
+index 5a3a9ca..1c0da11 100644
+--- a/app/src/main/java/com/nuvio/capsule/PcoreVoicePriority.kt
++++ b/app/src/main/java/com/nuvio/capsule/PcoreVoicePriority.kt
+@@ -4,4 +4,6 @@ internal object PcoreVoicePriority {
+     private fun normalize(value: String): String =
+         value.lowercase().replace('ё','е').replace(Regex("[^\\p{L}\\p{N}]+")," ").trim()
++    private val promotion = Regex("""(?:^| )(?:casino|казино|казиношная|1 ?x ?bet|1 ?win|betboom|melbet|mostbet|fonbet|1 ?xbet|казик|[а-яa-z]*ставки)(?: |$)""")
++    fun promoted(value: String) = promotion.containsMatchIn(normalize(value))
+     fun rank(value: String, nativeRank: Int): Int {
+         val text = normalize(value)
+@@ -13,6 +15,8 @@ internal object PcoreVoicePriority {
+                 text.contains("английск") || text.contains("оригинал"))) return 90
+         return when {
++            text.contains("без дубляж") || text.contains("не дублирован") -> 50
++            words.any { it.startsWith("дублирован") || it.startsWith("дубляж") ||
++                it in setOf("dub","dubbed","дубл","дуб","дублир","дублировка") } -> 0
+             "rhs" in words || text.contains("red head sound") || text.contains("redheadsound") -> 1
+-            text.contains("дубляж") || text.contains("дублирован") || "dub" in words -> 0
+             text.contains("lostfilm") || text.contains("lost film") || text.contains("лостфильм") -> 2
+             text.contains("hdrezka") || text.contains("rezka") || text.contains("резка") -> 3
+diff --git a/app/src/main/java/com/nuvio/capsule/SkazPlayback.kt b/app/src/main/java/com/nuvio/capsule/SkazPlayback.kt
+index 4095422..ddb58b8 100644
+--- a/app/src/main/java/com/nuvio/capsule/SkazPlayback.kt
++++ b/app/src/main/java/com/nuvio/capsule/SkazPlayback.kt
+@@ -370,4 +370,5 @@ internal class SkazPlayback constructor(
+                 val ranked = candidates.asSequence()
+                     .filterNot { serverId(source, it) in excludedServerIds }
++                    .filterNot { !allSources && PcoreVoicePriority.promoted(it.voice) }
+                     .sortedWith(order.thenByDescending { it.hdr })
+                     .distinctBy { it.url }
+@@ -419,10 +420,24 @@ internal class SkazPlayback constructor(
+             "capsule-skaz-${source.name.hashCode()}-${video.voice.hashCode()}-${video.quality.name}-${video.hdr}"
+ 
++        private fun priority(label: String) = PcoreVoicePriority.rank(label, SkazRules.voiceRank(label))
++
++        // Some providers put a numeric ID in translate and the actual track on the button.
++        private fun voiceOf(row: JsonObject, inherited: String): String {
++            val fields = listOf("voice_name","translate_voice","translate","voice","details",
++                "visible_label","text","name","title").map { SkazRules.label(row.text(it)) }
++            val specific = fields.take(5).firstOrNull { it.isNotBlank() && it.toIntOrNull() == null }
++            val labels = fields.filter { it.isNotBlank() }
++            labels.firstOrNull { PcoreVoicePriority.promoted(it) || SkazRules.adultVoice(it) }?.let { return it }
++            labels.firstOrNull { priority(it) == 0 }?.let { return it }
++            return labels.firstOrNull { priority(it) != 50 } ?: inherited.ifBlank { specific.orEmpty() }
++        }
++
+         private suspend fun readMenus(origin: HttpUrl, source: Source, out: MutableList<Candidate>, start: List<Task>?) {
+             val queue = ArrayDeque(start ?: listOf(Task(source.path, fields)))
+             val directory = if (canIndex && start == null) MenuIndex(source, origin) else null
+             val seen = mutableSetOf<Task>()
+-            while (queue.isNotEmpty() && seen.size < 12 && out.size < 40) {
+-                val task = queue.removeFirst()
++            while (queue.isNotEmpty() && seen.size < 12 && (out.size < 40 || queue.any { priority(it.voice) == 0 })) {
++                val task = queue.minByOrNull { priority(it.voice) } ?: break
++                queue.remove(task)
+                 if (!seen.add(task)) continue
+                 val menu = request(origin, task.url.toString(), task.fields, 2700) ?: continue
+@@ -442,5 +457,5 @@ internal class SkazPlayback constructor(
+                     }
+                     payload?.rows("streams").orEmpty().take(24).forEach { stream ->
+-                        val voice = SkazRules.label(stream.text("voice", "voice_name").ifBlank { task.voice })
++                        val voice = voiceOf(stream, task.voice)
+                         if (!kids || !SkazRules.adultVoice(voice)) addMedia(relayUrl, stream, voice, out)
+                     }
+@@ -453,5 +468,5 @@ internal class SkazPlayback constructor(
+                     if (!series || (reportedSeason == null || reportedSeason == identity.season) &&
+                         (reportedEpisode == null || reportedEpisode == identity.episode)) {
+-                        val voice = SkazRules.label(objectMenu.text("voice_name", "translate").ifBlank { task.voice })
++                        val voice = voiceOf(objectMenu, task.voice)
+                         if (!kids || !SkazRules.adultVoice(voice)) addMedia(task.url, objectMenu, voice, out)
+                     }
+@@ -465,4 +480,6 @@ internal class SkazPlayback constructor(
+                     else -> objectMenu.rows("data").ifEmpty { objectMenu.rows("results") }
+                 }
++                val tracks = objectMenu?.rows("voice").orEmpty()
++                val active = tracks.firstOrNull { it.flag("active") }?.let { voiceOf(it, task.voice) } ?: task.voice
+                 for (row in rows.take(if (directory == null) 250 else 600)) {
+                     val route = SkazRules.route(task.url, row.text("url", "stream"))
+@@ -471,5 +488,5 @@ internal class SkazPlayback constructor(
+                     val method = row.text("method")
+                     val text = row.text("text", "name")
+-                    val voice = SkazRules.label(row.text("voice_name", "translate_voice", "translate", "details").ifBlank { task.voice })
++                    val voice = voiceOf(row, active)
+                     if (kids && SkazRules.adultVoice("$voice $text")) continue
+                     // Only provider-supplied, sanitized menu calls with exact coordinates.
+@@ -503,8 +520,9 @@ internal class SkazPlayback constructor(
+                     }
+                 }
+-                for (row in objectMenu?.rows("voice").orEmpty().take(12)) {
+-                    if (row.flag("active") || queue.size >= 25) continue
++                for (row in tracks.sortedBy { priority(voiceOf(it, "")) }.take(12)) {
++                    if (row.flag("active")) continue
+                     val route = SkazRules.route(task.url, row.text("url")) ?: continue
+-                    val voice = SkazRules.label(row.text("voice_name", "name", "text").ifBlank { task.voice })
++                    val voice = voiceOf(row, "").ifBlank { SkazRules.label(row.text("name","text")) }
++                    if (queue.size >= 25 && priority(voice) != 0) continue
+                     if (!kids || !SkazRules.adultVoice(voice)) queue += Task(route, season = task.season, matched = task.matched, voice = voice)
+                 }
+diff --git a/app/src/main/java/com/nuvio/capsule/SkazRules.kt b/app/src/main/java/com/nuvio/capsule/SkazRules.kt
+index 9133e2f..455d84e 100644
+--- a/app/src/main/java/com/nuvio/capsule/SkazRules.kt
++++ b/app/src/main/java/com/nuvio/capsule/SkazRules.kt
+@@ -163,4 +163,6 @@ internal object SkazRules {
+             val row = runCatching { Json.parseToJsonElement(encoded) as? JsonObject }.getOrNull() ?: return@mapNotNull null
+             val data = row.toMutableMap()
++            data["visible_label"] = JsonPrimitive(item.text())
++            if (item.hasClass("active")) data["active"] = JsonPrimitive(true)
+             if (row.text("text").isEmpty()) data["text"] = JsonPrimitive(item.text())
+             for (key in listOf("s", "e")) if (item.hasAttr(key)) data[key] = JsonPrimitive(item.attr(key))
+diff --git a/app/src/main/java/com/nuvio/tv/core/tmdb/TmdbCollectionSourceResolver.kt b/app/src/main/java/com/nuvio/tv/core/tmdb/TmdbCollectionSourceResolver.kt
+index d0ceab4..15368ff 100644
+--- a/app/src/main/java/com/nuvio/tv/core/tmdb/TmdbCollectionSourceResolver.kt
++++ b/app/src/main/java/com/nuvio/tv/core/tmdb/TmdbCollectionSourceResolver.kt
+@@ -332,4 +332,5 @@ class TmdbCollectionSourceResolver @Inject constructor(
+     private val franchisePreload = com.nuvio.tv.ui.screens.collection.DiscoveryPreloadCache<List<MetaPreview>> { it.isEmpty() }
+     private val similarPreload = com.nuvio.tv.ui.screens.collection.DiscoveryPreloadCache<List<MetaPreview>> { it.isEmpty() }
++    private val remotePreload = com.nuvio.tv.ui.screens.collection.DiscoveryPreloadCache<List<MetaPreview>> { it.isEmpty() }
+     private val preloadScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob()+Dispatchers.Default)
+     private val warmGate = kotlinx.coroutines.sync.Semaphore(2)
+@@ -342,5 +343,5 @@ class TmdbCollectionSourceResolver @Inject constructor(
+                 kotlinx.coroutines.supervisorScope {
+                     val first = async { runCatching { catalogFranchise(type,id,imdb) } }
+-                    val second = async { if (genres.isNotEmpty()) runCatching { catalogSimilar(type,id,imdb,genres) } }
++                    val second = async { runCatching { catalogSimilar(type,id,imdb,genres) } }
+                     first.await(); second.await()
+                 }
+@@ -351,5 +352,5 @@ class TmdbCollectionSourceResolver @Inject constructor(
+         val seed = verifiedFranchise(type,id,imdb)
+         if (seed.isNotEmpty()) return seed
+-        return franchisePreload.get(discoveryKey(type,id,imdb)) { fetchFranchise(type,id,imdb) }
++        return franchisePreload.get(discoveryKey(type,id,null)) { fetchFranchise(type,id,imdb) }
+     }
+     internal suspend fun catalogSimilar(type: String,id: String,imdb: String?,genres: List<String>): List<MetaPreview> =
+@@ -415,5 +416,6 @@ class TmdbCollectionSourceResolver @Inject constructor(
+                 catch (_: Exception) { emptyList() }
+             }
+-            val remote = try { if (key.isBlank()) emptyList() else kotlinx.coroutines.withTimeoutOrNull(2400) {
++            val remote = remotePreload.get(discoveryKey(type,id,null)) {
++                try { if (key.isBlank()) emptyList() else kotlinx.coroutines.withTimeoutOrNull(2400) {
+                 try {
+                     val numeric = id.takeIf { it.startsWith("tmdb:") }?.substringAfter(':')?.toIntOrNull()
+@@ -444,6 +446,7 @@ class TmdbCollectionSourceResolver @Inject constructor(
+             } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+             catch (_: Exception) { emptyList() }
++            }
+             val direct = remote.filter { policy.sameMediaFamily(type, genres, it.apiType, it.genres) }
+-            if (direct.size >= 32) {
++            if (direct.size >= 10) {
+                 catalog.cancel()
+                 return@withContext direct
+diff --git a/app/src/main/java/com/nuvio/tv/data/local/PlayerSettingsDataStore.kt b/app/src/main/java/com/nuvio/tv/data/local/PlayerSettingsDataStore.kt
+index 21ffe3c..d8640da 100644
+--- a/app/src/main/java/com/nuvio/tv/data/local/PlayerSettingsDataStore.kt
++++ b/app/src/main/java/com/nuvio/tv/data/local/PlayerSettingsDataStore.kt
+@@ -1051,5 +1051,5 @@ class PlayerSettingsDataStore @Inject constructor(
+                     ?.mapNotNull(AutoSkipSegmentType::fromStoredValue)
+                     ?.toSet()
+-                    ?: emptySet(),
++                    ?: setOf(AutoSkipSegmentType.INTRO, AutoSkipSegmentType.OUTRO, AutoSkipSegmentType.MOVIE_CREDITS),
+                 dv5ToDv81Enabled = prefs[dv5ToDv81EnabledKey] ?: false,
+                 dv7ToDv81PreserveMappingEnabled = prefs[dv7ToDv81PreserveMappingEnabledKey] ?: false,
+@@ -1386,5 +1386,5 @@ class PlayerSettingsDataStore @Inject constructor(
+                 ?.mapNotNull(AutoSkipSegmentType::fromStoredValue)
+                 ?.toSet()
+-                ?: emptySet()
++                ?: setOf(AutoSkipSegmentType.INTRO, AutoSkipSegmentType.OUTRO, AutoSkipSegmentType.MOVIE_CREDITS)
+             val updated = if (enabled) current + segmentType else current - segmentType
+             prefs[autoSkipSegmentTypesKey] = updated.map { it.storedValue }.toSet()
+diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/collection/DetailDiscoveryPreparation.kt b/app/src/main/java/com/nuvio/tv/ui/screens/collection/DetailDiscoveryPreparation.kt
+index 1a2a761..a60e44a 100644
+--- a/app/src/main/java/com/nuvio/tv/ui/screens/collection/DetailDiscoveryPreparation.kt
++++ b/app/src/main/java/com/nuvio/tv/ui/screens/collection/DetailDiscoveryPreparation.kt
+@@ -14,7 +14,7 @@ internal object DetailDiscoveryPreparation {
+         tags: suspend () -> List<String>, onPartial: (Sources<T>) -> Unit = {}
+     ): Sources<T> = supervisorScope {
+-        val first = async { bounded(5600L,emptyList<T>(),franchise) }
+-        val second = async { bounded(5600L,emptyList<T>(),candidates) }
+-        val third = async { bounded(1400L,emptyList<String>(),tags) }
++        val first = async { bounded(1750L,emptyList<T>(),franchise) }
++        val second = async { bounded(1750L,emptyList<T>(),candidates) }
++        val third = async { bounded(420L,emptyList<String>(),tags) }
+         val matches = second.await()
+         if (matches.isNotEmpty() && (!first.isCompleted || !third.isCompleted)) {
+diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/collection/SmartCollectionsScreen.kt b/app/src/main/java/com/nuvio/tv/ui/screens/collection/SmartCollectionsScreen.kt
+index 062f718..9be2b02 100644
+--- a/app/src/main/java/com/nuvio/tv/ui/screens/collection/SmartCollectionsScreen.kt
++++ b/app/src/main/java/com/nuvio/tv/ui/screens/collection/SmartCollectionsScreen.kt
+@@ -54,5 +54,7 @@ internal fun SmartCollectionsScreen(
+     }
+     val collectionBackground = MaterialTheme.colorScheme.background
+-    val previewPages = remember { mutableStateMapOf<String,ProviderPage>() }
++    val previewPages = remember { linkedMapOf<String,ProviderPage>() }
++    // Artwork outlives the bounded cache of heavy first pages.
++    val covers = remember { mutableStateMapOf<String,List<String>>() }
+     val previewGate = remember { kotlinx.coroutines.sync.Semaphore(2) }
+ 
+@@ -166,8 +168,8 @@ internal fun SmartCollectionsScreen(
+                                 row.forEach { entry ->
+                                     LaunchedEffect(entry.key) {
+-                                        if (previewPages[entry.key] == null) {
++                                        if (covers[entry.key].isNullOrEmpty()) {
+                                             kotlinx.coroutines.delay(75)
+                                             previewGate.withPermit {
+-                                                if (previewPages[entry.key] == null) {
++                                                if (covers[entry.key].isNullOrEmpty()) {
+                                                     val page = try { withTimeoutOrNull(8100L) { entry.load(0) } }
+                                                     catch (cancelled: CancellationException) { throw cancelled }
+@@ -176,4 +178,5 @@ internal fun SmartCollectionsScreen(
+                                                         if (previewPages.size >= 16) previewPages.keys.firstOrNull()?.let { previewPages.remove(it) }
+                                                         previewPages[entry.key] = page
++                                                        covers[entry.key] = coverUrls(entry,page)
+                                                     }
+                                                 }
+@@ -181,5 +184,5 @@ internal fun SmartCollectionsScreen(
+                                         }
+                                     }
+-                                    ShelfArt(entry,previewPages[entry.key],Modifier.weight(1f)) {
++                                    ShelfArt(entry,covers[entry.key].orEmpty(),Modifier.weight(1f)) {
+                                         selected = entry.key
+                                     }
+@@ -222,14 +225,23 @@ private fun ProviderPoster(item: MetaPreview, onClick: () -> Unit) {
+ 
+ 
+-@Composable
+-private fun ShelfArt(entry: ProviderShelf, page: ProviderPage?, modifier: Modifier, onClick: () -> Unit) {
+-    val urls = remember(page?.items, entry.key) {
+-        val cards = page?.items.orEmpty().take(12)
++private fun coverUrls(entry: ProviderShelf, page: ProviderPage): List<String> {
++        val cards = page.items.take(12)
+         val offset = (entry.key.hashCode() and Int.MAX_VALUE) % cards.size.coerceAtLeast(1)
+-        (cards.drop(offset) + cards.take(offset)).flatMap { card ->
++        return (cards.drop(offset) + cards.take(offset)).flatMap { card ->
+             listOfNotNull(card.background, card.poster)
+         }.filter { it.isNotBlank() }.distinct().take(5)
+     }
+-    var cover by remember(urls) { mutableIntStateOf(0) }
++
++@Composable
++private fun ShelfArt(entry: ProviderShelf, urls: List<String>, modifier: Modifier, onClick: () -> Unit) {
++    var cover by remember(entry.key, urls) { mutableIntStateOf(0) }
++    var retried by remember(entry.key, urls) { mutableStateOf(false) }
++    LaunchedEffect(cover, urls) {
++        if (urls.isNotEmpty() && cover >= urls.size && !retried) {
++            kotlinx.coroutines.delay(1200)
++            retried = true
++            cover = 0
++        }
++    }
+     val url = urls.getOrNull(cover)
+     val context = androidx.compose.ui.platform.LocalContext.current
+diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/detail/MetaDetailsScreen.kt b/app/src/main/java/com/nuvio/tv/ui/screens/detail/MetaDetailsScreen.kt
+index 8186702..b8effed 100644
+--- a/app/src/main/java/com/nuvio/tv/ui/screens/detail/MetaDetailsScreen.kt
++++ b/app/src/main/java/com/nuvio/tv/ui/screens/detail/MetaDetailsScreen.kt
+@@ -1335,6 +1335,5 @@ private fun MetaDetailsContent(
+             franchise = { catalogFranchise(meta.apiType,meta.id,meta.imdbId) },
+             candidates = { catalogSimilar(meta.apiType,meta.id,meta.imdbId,meta.genres) },
+-            tags = { discoveryTags(meta.apiType,meta.id,meta.imdbId) },
+-            onPartial = { value = it }
++            tags = { discoveryTags(meta.apiType,meta.id,meta.imdbId) }
+             )
+         }
+@@ -1344,6 +1343,5 @@ private fun MetaDetailsContent(
+         null, remoteDetails, meta.genres, meta.runtime, meta.cast, moreLikeThis, collection, relatedWatchedStatus, recommendationTasteGenres
+     ) {
+-        if (remoteDetails == null && collection.isEmpty() && moreLikeThis.isEmpty()) return@produceState
+-        val prepared = remoteDetails ?: com.nuvio.tv.ui.screens.collection.DetailDiscoveryPreparation.Sources<MetaPreview>(emptyList(), emptyList(), emptyList())
++        val prepared = remoteDetails ?: return@produceState
+         val providerSimilar = prepared.candidates
+         val titleHits = (collection+prepared.franchise).distinctBy { it.id }
+@@ -1383,4 +1381,13 @@ private fun MetaDetailsContent(
+     }
+ 
++    var revealed by remember(meta.id) { mutableStateOf(false) }
++    LaunchedEffect(meta.id, preparedRows != null) {
++        if (preparedRows == null) kotlinx.coroutines.delay(420L)
++        revealed = true
++    }
++    if (!revealed && preparedRows == null) {
++        DetailLoadingBackdrop(heroBackdropUrl ?: meta.backdropUrl)
++        return
++    }
+     val discoveryRows = preparedRows ?: (emptyList<MetaPreview>() to emptyList<MetaPreview>())
+     val entrance = remember(meta.id) { androidx.compose.animation.core.Animatable(0f) }
+diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/detail/MetaDetailsViewModel.kt b/app/src/main/java/com/nuvio/tv/ui/screens/detail/MetaDetailsViewModel.kt
+index e856af4..2d4712b 100644
+--- a/app/src/main/java/com/nuvio/tv/ui/screens/detail/MetaDetailsViewModel.kt
++++ b/app/src/main/java/com/nuvio/tv/ui/screens/detail/MetaDetailsViewModel.kt
+@@ -766,4 +766,5 @@ class MetaDetailsViewModel @Inject constructor(
+ 
+     private fun loadMeta() {
++        smartDiscoveryResolver.get().prefetchRelated(itemType, itemId, null, emptyList())
+         metaLoadJob?.cancel()
+         metaLoadJob = viewModelScope.launch {
+diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/personal/PersonalIndex.kt b/app/src/main/java/com/nuvio/tv/ui/screens/personal/PersonalIndex.kt
+index c89ac31..c33be12 100644
+--- a/app/src/main/java/com/nuvio/tv/ui/screens/personal/PersonalIndex.kt
++++ b/app/src/main/java/com/nuvio/tv/ui/screens/personal/PersonalIndex.kt
+@@ -42,4 +42,10 @@ internal object PersonalIndex {
+         events.sortedByDescending { it.time }.distinctBy { it.episodeKey }
+ 
++    fun historyCards(events: List<PersonalTitle>) = events.sortedByDescending { it.time }.distinctBy {
++        val kind = if (it.type.lowercase() in setOf("tv","show","series")) "series" else it.type
++        val suffix = ":" + it.season + ":" + it.episode
++        kind to if (kind == "series" && it.episode != null) it.id.removeSuffix(suffix) else it.id
++    }
++
+     fun rows(events:List<PersonalTitle>, saved:List<PersonalTitle>, marks:List<PersonalTitle>): Map<Shelf,List<PersonalTitle>> {
+         val history = merge(events)
+diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/personal/PersonalScreen.kt b/app/src/main/java/com/nuvio/tv/ui/screens/personal/PersonalScreen.kt
+index d1efcac..4a2a5d9 100644
+--- a/app/src/main/java/com/nuvio/tv/ui/screens/personal/PersonalScreen.kt
++++ b/app/src/main/java/com/nuvio/tv/ui/screens/personal/PersonalScreen.kt
+@@ -152,5 +152,6 @@ private val faint = Color(0xFFB8B9C1)
+                 val focus=remember { FocusRequester() }
+                 if (restore && shelf.name==last) RequestOnce(focus)
+-                Tile(shelf,shelf.label(russian),rows[shelf]?.size,focus=focus,edge=index%4==0,onFocus={
++                Tile(shelf,shelf.label(russian),if (shelf == Shelf.HISTORY)
++                    remember(rows) { PersonalIndex.historyCards(rows[shelf].orEmpty()).size } else rows[shelf]?.size,focus=focus,edge=index%4==0,onFocus={
+                     last=shelf.name
+                     restore=false
+@@ -186,5 +187,9 @@ private val faint = Color(0xFFB8B9C1)
+         if (subscriptions.isNotEmpty()) model.calendar(subscriptions.take(capacity)).collect { value=it }
+     }
+-    val list = if (shelf == Shelf.CALENDAR) calendar.episodes else rows[shelf].orEmpty()
++    val list = when (shelf) {
++        Shelf.CALENDAR -> calendar.episodes
++        Shelf.HISTORY -> remember(rows) { PersonalIndex.historyCards(rows[shelf].orEmpty()) }
++        else -> rows[shelf].orEmpty()
++    }
+     val focus = remember { FocusRequester() }
+     val grid = rememberLazyGridState()
+diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/player/ChapterSkipIntervals.kt b/app/src/main/java/com/nuvio/tv/ui/screens/player/ChapterSkipIntervals.kt
+index ac912de..8007580 100644
+--- a/app/src/main/java/com/nuvio/tv/ui/screens/player/ChapterSkipIntervals.kt
++++ b/app/src/main/java/com/nuvio/tv/ui/screens/player/ChapterSkipIntervals.kt
+@@ -14,6 +14,5 @@ import com.nuvio.tv.data.repository.segmentCategory
+  * "Intro" is promoted to opening only when no dedicated OP/Opening chapter exists.
+  *
+- * Titles containing "post-credits", "mid-credits", or "after-credits" are excluded
+- * to avoid skipping post-credits scenes.
++ * Post-credits markers are boundaries only, never skippable.
+  */
+ internal object ChapterSkipIntervals {
+@@ -66,12 +65,15 @@ internal object ChapterSkipIntervals {
+         return resolved.mapNotNull { c ->
+             val type = c.type ?: return@mapNotNull null
+-            // Post-credits scenes are classified but excluded from skip intervals.
+-            if (type == ChapterType.POST_CREDITS) return@mapNotNull null
+             val skipType = type.skipIntervalType
+             val startSec = c.chapter.startMs / 1000.0
+             val endSec = c.endMs / 1000.0
+             val duration = endSec - startSec
+-            if (duration < MIN_DURATION_SEC) return@mapNotNull null
+-            if (duration > MAX_DURATION_SEC) return@mapNotNull null
++            if (startSec < 0 || c.endMs > durationMs || duration <= 0) return@mapNotNull null
++            when (type) {
++                ChapterType.POST_CREDITS -> Unit
++                ChapterType.AD -> if (duration !in 1.0..180.0 || c.endMs == durationMs) return@mapNotNull null
++                ChapterType.ENDING -> if (duration !in MIN_DURATION_SEC..900.0) return@mapNotNull null
++                else -> if (duration !in MIN_DURATION_SEC..MAX_DURATION_SEC) return@mapNotNull null
++            }
+             SkipInterval(
+                 startTime = startSec,
+@@ -86,4 +88,13 @@ internal object ChapterSkipIntervals {
+         if (title.isNullOrBlank()) return null
+         // Check post-credits first (before credits pattern would match)
++        val label = title.trim().lowercase().trimEnd { it.isDigit() || it == ' ' || it == ':' }
++        when (label) {
++            "интро", "заставка", "опенинг", "начальные титры", "вступительные титры" -> return ChapterType.OPENING
++            "титры", "финальные титры", "заключительные титры", "эндинг", "аутро" -> return ChapterType.ENDING
++            "сцена после титров", "после титров", "сцена в титрах", "сцена между титрами" -> return ChapterType.POST_CREDITS
++            "ранее в сериале", "в предыдущих сериях", "ранее" -> return ChapterType.RECAP
++            "реклама", "рекламная пауза", "рекламный блок", "рекламная вставка",
++            "ad", "ads", "advertisement", "ad break", "commercial", "commercial break" -> return ChapterType.AD
++        }
+         if (POST_CREDITS_PATTERN.containsMatchIn(title)) return ChapterType.POST_CREDITS
+         if (OPENING_PATTERN.matches(title)) return ChapterType.OPENING
+@@ -96,4 +107,5 @@ internal object ChapterSkipIntervals {
+ 
+     private enum class ChapterType(val skipIntervalType: String) {
++        AD("ad"),
+         OPENING("intro"),
+         ENDING("outro"),
+@@ -118,16 +130,12 @@ internal fun mergeSkipIntervals(
+     if (apiIntervals.isEmpty()) return chapterIntervals
+     // For movies: prefer API entirely when it has data (handles post-credits trimming)
+-    if (isMovie && apiIntervals.isNotEmpty()) return apiIntervals
+-    val chosen = LinkedHashMap<String, SkipInterval>()
+-    for (interval in chapterIntervals) {
+-        val category = segmentCategory(interval.type) ?: continue
+-        chosen.putIfAbsent(category, interval)
+-    }
+-    for (interval in apiIntervals) {
+-        val category = segmentCategory(interval.type) ?: continue
+-        chosen.putIfAbsent(category, interval)
+-    }
+-    val uncategorized = (chapterIntervals + apiIntervals)
+-        .filter { segmentCategory(it.type) == null }
+-    return chosen.values.toList() + uncategorized
++    // Keep every marked break and scene. Prefer film metadata for credits,
++    // unless the file itself identifies the following scene.
++    val hasScene = chapterIntervals.any { it.type == "post-credits" }
++    val fileFirst = !isMovie || hasScene
++    val first = if (fileFirst) chapterIntervals else apiIntervals
++    val second = if (fileFirst) apiIntervals else chapterIntervals
++    fun category(i: SkipInterval) = if (i.type == "movie-credits") "ending" else segmentCategory(i.type)
++    val used = first.mapNotNull { category(it) }.toSet()
++    return (first + second.filter { category(it) !in used }).distinct().sortedBy { it.startTime }
+ }
+diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/player/PlayerRuntimeControllerChapters.kt b/app/src/main/java/com/nuvio/tv/ui/screens/player/PlayerRuntimeControllerChapters.kt
+index 8dd2793..ef5532b 100644
+--- a/app/src/main/java/com/nuvio/tv/ui/screens/player/PlayerRuntimeControllerChapters.kt
++++ b/app/src/main/java/com/nuvio/tv/ui/screens/player/PlayerRuntimeControllerChapters.kt
+@@ -69,4 +69,9 @@ internal fun PlayerRuntimeController.loadExoChapters() {
+         val settings = playerSettingsDataStore.playerSettings.first()
+         if (!settings.exoChaptersEnabled && !skipIntroEnabled) return@launch
++        val breaks = com.nuvio.capsule.markedBreaks(_exoPlayer?.currentManifest)
++        if (breaks.isNotEmpty()) {
++            if (currentStreamUrl == url) onChaptersLoaded(breaks.map { PlayerChapter(it.first, it.second) })
++            return@launch
++        }
+         // Only probe for chapters if the container is Matroska/WebM.
+         // This avoids the extra HTTP request for MP4, HLS, and other formats.
+diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/player/PlayerRuntimeControllerMetadata.kt b/app/src/main/java/com/nuvio/tv/ui/screens/player/PlayerRuntimeControllerMetadata.kt
+index 9faf73d..a1229b9 100644
+--- a/app/src/main/java/com/nuvio/tv/ui/screens/player/PlayerRuntimeControllerMetadata.kt
++++ b/app/src/main/java/com/nuvio/tv/ui/screens/player/PlayerRuntimeControllerMetadata.kt
+@@ -492,6 +492,8 @@ internal fun PlayerRuntimeController.updateActiveSkipInterval(positionMs: Long)
+         val activeKey = active.autoSkipKey()
+         if (
+-            segmentType != null &&
+-            segmentType in autoSkipSegmentTypes &&
++            skipIntroEnabled &&
++            (active.type == "ad" || (segmentType != null && segmentType in autoSkipSegmentTypes)) &&
++            (active.followingPostCreditsScene(skipIntervals, currentPlaybackDurationMs())?.startTime
++                ?: active.endTime) * 1000.0 < currentPlaybackDurationMs() &&
+             activeKey !in autoSkippedIntervalKeys &&
+             !isPartyControlLocked
+diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/player/PlayerRuntimeControllerPlaybackEvents.kt b/app/src/main/java/com/nuvio/tv/ui/screens/player/PlayerRuntimeControllerPlaybackEvents.kt
+index ad04f62..34df6f1 100644
+--- a/app/src/main/java/com/nuvio/tv/ui/screens/player/PlayerRuntimeControllerPlaybackEvents.kt
++++ b/app/src/main/java/com/nuvio/tv/ui/screens/player/PlayerRuntimeControllerPlaybackEvents.kt
+@@ -215,10 +215,8 @@ internal fun PlayerRuntimeController.skipInterval(interval: SkipInterval): Boole
+         (targetTime * 1000).toLong()
+     }
+-    val seekParameters = if (postCredits != null || interval.type == "movie-credits") {
+-        SeekParameters.EXACT
+-    } else SeekParameters.NEXT_SYNC
++    val seekParameters = SeekParameters.EXACT
+     val requested = seekMs.coerceAtMost(duration)
+     val target = if (isPartyControlLocked) ownSeekTarget(requested) ?: return false else requested
+-    seekPlaybackTo(target, seekParameters)
++    seekPlaybackTo(target, seekParameters, exact = true)
+     scheduleProgressSyncAfterSeek()
+     publishPartyPlayback(positionMs = target)
+diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/player/PlayerScreen.kt b/app/src/main/java/com/nuvio/tv/ui/screens/player/PlayerScreen.kt
+index 1a85322..579d3e7 100644
+--- a/app/src/main/java/com/nuvio/tv/ui/screens/player/PlayerScreen.kt
++++ b/app/src/main/java/com/nuvio/tv/ui/screens/player/PlayerScreen.kt
+@@ -2298,5 +2298,7 @@ private fun ExoPlayerSurface(
+         }
+         latestBindSubtitleView(playerView.subtitleView)
++        val filter = com.nuvio.capsule.PcoreBannerFilter(playerView) { controller.skipIntroEnabled }
+         onDispose {
++            filter.close()
+             latestBindSubtitleView(null)
+             if (playerView.player === player) {
+diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/player/SkipIntroVisibilityRules.kt b/app/src/main/java/com/nuvio/tv/ui/screens/player/SkipIntroVisibilityRules.kt
+index fe0eba0..f01e7d8 100644
+--- a/app/src/main/java/com/nuvio/tv/ui/screens/player/SkipIntroVisibilityRules.kt
++++ b/app/src/main/java/com/nuvio/tv/ui/screens/player/SkipIntroVisibilityRules.kt
+@@ -11,7 +11,9 @@ internal fun findActiveSkipInterval(
+     if (intervals.isEmpty()) return null
+     val positionSec = positionMs / 1000.0
++    if (intervals.any { it.type == "post-credits" && positionSec >= it.startTime && positionSec < it.endTime }) return null
+     return intervals.find { interval ->
+         interval.type != "post-credits" &&
+-            positionSec >= interval.startTime && positionSec < interval.endTime
++            positionSec >= interval.startTime && positionSec < interval.endTime &&
++            (interval.followingPostCreditsScene(intervals, 0L)?.startTime ?: interval.endTime) > positionSec
+     }
+ }
+@@ -30,5 +32,5 @@ internal fun SkipInterval.followingPostCreditsScene(
+     val explicit = intervals.filter {
+         it.type == "post-credits" && it.startTime.isFinite() && it.endTime.isFinite() &&
+-            it.startTime >= endTime && it.endTime > it.startTime &&
++            it.startTime > startTime && it.startTime <= endTime + 3.0 && it.endTime > it.startTime &&
+             // A different release can end before the submitted scene does; its start is still playable.
+             (durationMs <= 0L || it.startTime * 1000.0 < durationMs)
+diff --git a/app/src/test/java/com/nuvio/capsule/SkazPlaybackTest.kt b/app/src/test/java/com/nuvio/capsule/SkazPlaybackTest.kt
+index 4d13bea..acf56bf 100644
+--- a/app/src/test/java/com/nuvio/capsule/SkazPlaybackTest.kt
++++ b/app/src/test/java/com/nuvio/capsule/SkazPlaybackTest.kt
+@@ -236,4 +236,24 @@ class SkazPlaybackTest {
+     }
+ 
++    @Test fun visibleAllohaDubWinsBeforeQualityAndAdIsNotProbed() = runBlocking {
++        val fixture = Fixture(mapOf(
++            "/lite/events" to """[{"name":"Alloha","url":"/lite/alloha"}]""",
++            "/lite/alloha" to """{"type":"movie","data":[
++                {"method":"play","voice_name":"1xbet","quality":{"2160p":"/promo.m3u8"}},
++                {"method":"play","voice_name":"RHS","quality":{"1080p":"/other.m3u8"}},
++                {"method":"play","translate":"52","text":"Дублированный","quality":{"720p":"/dub.m3u8"}}]}"""
++        ))
++        val result = SkazPlayback.Resolver(fixture,account,MediaIdentity(123,"movie",title="Film"),
++            kids=false,heightCap=2160,preferResolution=true,origins=SkazRules.mirrors.take(1)).find()
++        assertEquals("/dub.m3u8",java.net.URI(result.first().url).path)
++        assertFalse("/promo.m3u8" in fixture.calls)
++    }
++
++    @Test fun pairedAdMarkersOnly() {
++        val tags = listOf("#EXT-X-CUE-OUT:10","#EXTINF:10,","#EXT-X-CUE-IN","#EXTINF:20,")
++        assertEquals(listOf(0L to 10000L),parseBreaks(tags,listOf(0L,10000L),null){ null })
++        assertEquals(0,parseBreaks(tags-"#EXT-X-CUE-IN",listOf(0L,10000L),null){ null }.size)
++    }
++
+     private inner class Fixture(
+         private val menus: Map<String, String>,
+diff --git a/app/src/test/java/com/nuvio/tv/ui/screens/personal/PersonalIndexTest.kt b/app/src/test/java/com/nuvio/tv/ui/screens/personal/PersonalIndexTest.kt
+index a94526f..aba122d 100644
+--- a/app/src/test/java/com/nuvio/tv/ui/screens/personal/PersonalIndexTest.kt
++++ b/app/src/test/java/com/nuvio/tv/ui/screens/personal/PersonalIndexTest.kt
+@@ -3,4 +3,11 @@ import org.junit.Assert.*
+ import org.junit.Test
+ class PersonalIndexTest {
++    @Test fun historyCardsKeepNewestEpisodeAndPreserveMovieWithSameId() {
++        val next = item.copy(type="tv", episode=2, time=200)
++        val movie = item.copy(type="movie",season=null,episode=null,time=50)
++        val raw = listOf(item,next,movie)
++        assertEquals(listOf(next,movie), PersonalIndex.historyCards(raw))
++        assertEquals(3, PersonalIndex.merge(raw).size)
++    }
+     private val item = PersonalTitle("tmdb:5","series","Title",time=100,season=1,episode=1,active=true)
+     @Test fun statusesAreExclusiveAndStarsRemain() {
