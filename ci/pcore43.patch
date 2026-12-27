@@ -1,0 +1,1107 @@
+diff --git a/composeApp/src/androidMain/kotlin/com/nuvio/app/features/details/PublicPersonDetail.android.kt b/composeApp/src/androidMain/kotlin/com/nuvio/app/features/details/PublicPersonDetail.android.kt
+index 7f03789..13d0980 100644
+--- a/composeApp/src/androidMain/kotlin/com/nuvio/app/features/details/PublicPersonDetail.android.kt
++++ b/composeApp/src/androidMain/kotlin/com/nuvio/app/features/details/PublicPersonDetail.android.kt
+@@ -40,16 +40,21 @@ internal actual fun observePublicPersonDetail(
+     photo: String?,
+ ): Flow<PersonDetail> = channelFlow {
++    launch {
++        withTimeoutOrNull(5000L) { WikidataFilmography.extra(personId, name, wikidataId) }?.let { extra ->
++            publicFilmography(personId, name, photo, extra.works, extra.bio)?.let { send(it) }
++        }
++    }
+     val works = WikidataFilmography.load(personId, name, wikidataId)
+     publicFilmography(personId, name, photo, works)?.let { send(it) }
+ }
+ 
+-internal fun publicFilmography(personId: Int, name: String, photo: String?, works: List<FilmCredit>): PersonDetail? {
++internal fun publicFilmography(personId: Int, name: String, photo: String?, works: List<FilmCredit>, bio: String? = null): PersonDetail? {
+     val credits = works.groupBy(
+         keySelector = { it.role },
+         valueTransform = { MetaPreview(it.mediaId, it.type, it.name, poster = it.poster, releaseInfo = it.year, imdbId = it.imdbId) },
+     )
+-    if (credits.isEmpty()) return null
++    if (credits.isEmpty() && bio.isNullOrBlank()) return null
+     return PersonDetail(
+-        tmdbId = personId, name = name, biography = null, birthday = null, deathday = null, placeOfBirth = null,
++        tmdbId = personId, name = name, biography = bio, birthday = null, deathday = null, placeOfBirth = null,
+         profilePhoto = photo, knownFor = null,
+         movieCredits = credits[WikidataCreditRole.ACTING].orEmpty().filter { it.type == "movie" },
+diff --git a/composeApp/src/androidMain/kotlin/com/nuvio/capsule/CapsuleSources.kt b/composeApp/src/androidMain/kotlin/com/nuvio/capsule/CapsuleSources.kt
+index 359d611..5b0848b 100644
+--- a/composeApp/src/androidMain/kotlin/com/nuvio/capsule/CapsuleSources.kt
++++ b/composeApp/src/androidMain/kotlin/com/nuvio/capsule/CapsuleSources.kt
+@@ -397,4 +397,7 @@ internal class CapsuleSources private constructor(context: Context, private val
+                     if (key !in merged || previous.str(key).isBlank()) merged[key] = value
+                 }
++                for (field in listOf("name","character")) {
++                    preferRussianText(previous.str(field),row.str(field))?.let { merged[field] = JsonPrimitive(it) }
++                }
+                 result[index] = JsonObject(merged)
+             }
+@@ -412,4 +415,7 @@ internal class CapsuleSources private constructor(context: Context, private val
+             val imdb = requestedImdb ?: entity?.titleClaims("P345")?.singleOrNull()?.takeIf(IMDB_TITLE::matches)
+                 ?: return@supervisorScope null
++            val publicLabels = async {
++                if (type == "series") withTimeoutOrNull(1500L) { russianEpisodes(imdb, id) }.orEmpty() else emptyList()
++            }
+             val reserve = async { Cinemeta.shared.metadata(type, imdb) }
+             val series = if (type == "series") withTimeoutOrNull(3_200) { artwork.metadata(imdb) } else null
+@@ -438,5 +444,5 @@ internal class CapsuleSources private constructor(context: Context, private val
+             }
+             if (type == "series") combined["videos"] = JsonArray(
+-                mergeEpisodeRows(series?.rows("videos").orEmpty().mapNotNull { video(it, id) }, restored?.rows("videos").orEmpty())
++                supplementEpisodes(mergeEpisodeRows(series?.rows("videos").orEmpty().mapNotNull { video(it, id) }, restored?.rows("videos").orEmpty()), publicLabels.await(), imdb)
+             )
+             return@supervisorScope JsonObject(combined)
+@@ -466,4 +472,5 @@ internal class CapsuleSources private constructor(context: Context, private val
+         val seasons = async {
+             if (type != "series") return@async emptyList()
++            val publicLabels = async { withTimeoutOrNull(1650L) { russianEpisodes(imdb, id) }.orEmpty() }
+             val fromTvmaze = alternate.await()?.rows("videos").orEmpty()
+             val knownVideos = mergeEpisodeRows(fromTvmaze.mapNotNull { video(it, id) }, reserve.await()?.rows("videos").orEmpty())
+@@ -482,10 +489,10 @@ internal class CapsuleSources private constructor(context: Context, private val
+                 } else emptyMap()
+             }
+-            val localized = withTimeoutOrNull(1_500L) { localizedEpisodeRows(details, id, initialRows) }.orEmpty()
++            val localized = withTimeoutOrNull(1_950L) { localizedEpisodeRows(details, id, initialRows) }.orEmpty()
+             val rows = mergeEpisodeRows(localized, initialRows).take(4_000)
+             val frames = if (rows.any { it.str("thumbnail").isBlank() }) {
+                 stills.await()
+             } else { stills.cancel(); emptyMap() }
+-            rows.map { row ->
++            val filled = rows.map { row ->
+                 if (row.str("thumbnail").isNotBlank()) return@map row
+                 val season = row.str("season").toIntOrNull() ?: return@map row
+@@ -494,4 +501,5 @@ internal class CapsuleSources private constructor(context: Context, private val
+                 JsonObject(row + ("thumbnail" to JsonPrimitive(thumbnail)))
+             }.sortedWith(compareBy({ it.str("season").toIntOrNull() ?: Int.MAX_VALUE }, { it.str("episode").toIntOrNull() ?: Int.MAX_VALUE }))
++            supplementEpisodes(filled, publicLabels.await(), imdb)
+         }
+         val fallback = alternate.await() ?: JsonObject(emptyMap())
+@@ -684,5 +692,5 @@ internal class CapsuleSources private constructor(context: Context, private val
+             if (identity.type == "series" && imdb != null) withTimeoutOrNull(1_500) { artwork.poster(imdb) } else null
+         }
+-        (listOfNotNull(TmdbImages.url("w342", known?.posterPath), tmdbArtwork.await()) + additional.await() +
++        (listOfNotNull(tmdbArtwork.await(), TmdbImages.url("w342", known?.posterPath)) + additional.await() +
+             listOfNotNull(tvmaze.await())).distinct()
+     }
+@@ -1065,5 +1073,6 @@ internal class CapsuleSources private constructor(context: Context, private val
+         }
+         try {
+-            withTimeoutOrNull(2_900) { replies.flatMap { it.await() } }.orEmpty()
++            withTimeoutOrNull(1750L) { replies.forEach { it.await() } }
++            replies.filter { it.isCompleted && !it.isCancelled }.flatMap { it.await() }
+         } finally {
+             replies.forEach { if (!it.isCompleted) it.cancel() }
+@@ -1078,4 +1087,53 @@ internal class CapsuleSources private constructor(context: Context, private val
+     }
+ 
++    // P1545 on P4908 is episode-within-season. Never use the show's absolute ordinal.
++    private val episodeLabels = android.util.LruCache<String, List<JsonObject>>(12)
++    private suspend fun russianEpisodes(imdb: String?, parent: String): List<JsonObject> {
++        if (imdb == null || !IMDB_TITLE.matches(imdb)) return emptyList()
++        val key = "$parent|$imdb"
++        episodeLabels.get(key)?.let { return it }
++        val query = """
++            SELECT DISTINCT ?season ?episode ?title ?summary WHERE {
++              ?show wdt:P345 "$imdb" .
++              ?part p:P179 [ ps:P179 ?show ; pq:P1545 ?season ] .
++              ?item p:P4908 [ ps:P4908 ?part ; pq:P1545 ?episode ] .
++              ?item rdfs:label ?title . FILTER(LANG(?title) = "ru")
++              OPTIONAL { ?item schema:description ?summary . FILTER(LANG(?summary) = "ru") }
++            } LIMIT 450
++        """.trimIndent()
++        val url = "https://query.wikidata.org/sparql".toHttpUrl().newBuilder()
++            .addQueryParameter("query", query).addQueryParameter("format","json").build()
++        val data = optional {
++            json.parseToJsonElement(http.read(Request.Builder().url(url), limit = 450_000, sameHostRedirects = true)) as? JsonObject
++        } ?: return emptyList()
++        val result = data.obj("results")?.rows("bindings").orEmpty().mapNotNull { row ->
++            fun field(k: String) = row.obj(k)?.str("value").orEmpty().trim()
++            val s = field("season").toIntOrNull()?.takeIf { it in 1..100 } ?: return@mapNotNull null
++            val e = field("episode").toIntOrNull()?.takeIf { it in 1..500 } ?: return@mapNotNull null
++            val title = field("title").takeIf { it.length in 1..220 && it.hasRussianLetters() } ?: return@mapNotNull null
++            buildJsonObject {
++                put("id","$parent:$s:$e")
++                put("season",s)
++                put("episode",e)
++                put("name",title)
++                field("summary").takeIf { it.length in 100..1200 && it.hasRussianLetters() &&
++                    !it.contains("серия телесериала", true) }?.let { put("overview", it) }
++            }
++        }.groupBy { it.str("id") }.values.mapNotNull { it.singleOrNull() }
++        if (result.isNotEmpty()) episodeLabels.put(key,result)
++        return result
++    }
++
++    private fun supplementEpisodes(rows: List<JsonObject>, labels: List<JsonObject>, imdb: String?): List<JsonObject> {
++        val known = rows.mapTo(hashSetOf()) { it.str("id") }
++        return mergeEpisodeRows(rows, labels.filter { it.str("id") in known }).map { row ->
++            if (row.str("thumbnail").isNotBlank() || imdb == null || !IMDB_TITLE.matches(imdb)) return@map row
++            val s = row.str("season").toIntOrNull()?.takeIf { it in 1..100 } ?: return@map row
++            val e = row.str("episode").toIntOrNull()?.takeIf { it in 1..500 } ?: return@map row
++            val still = "https://episodes.metahub.space/$imdb/$s/$e/w500.jpg"
++            JsonObject(row + ("thumbnail" to JsonPrimitive(still)))
++        }
++    }
++
+     private fun mergeEpisodeRows(primary: List<JsonObject>, reserve: List<JsonObject>): List<JsonObject> {
+         val merged = reserve.associateByTo(LinkedHashMap()) { it.str("id") }
+@@ -1086,6 +1144,5 @@ internal class CapsuleSources private constructor(context: Context, private val
+                 episodeTitle(row.str("name"), old.str("name"))?.let { values["name"] = JsonPrimitive(it) }
+                 preferRussianText(row.str("overview"), old.str("overview"))?.let { values["overview"] = JsonPrimitive(it) }
+-                // A missing frame may be recovered; do not overwrite a frame we already have.
+-                old.str("thumbnail").takeIf(String::isNotBlank)?.let { values["thumbnail"] = JsonPrimitive(it) }
++                row.str("thumbnail").ifBlank { old.str("thumbnail") }.takeIf(String::isNotBlank)?.let { values["thumbnail"] = JsonPrimitive(it) }
+                 JsonObject(values)
+             } ?: row
+diff --git a/composeApp/src/androidMain/kotlin/com/nuvio/capsule/WikidataFilmography.kt b/composeApp/src/androidMain/kotlin/com/nuvio/capsule/WikidataFilmography.kt
+index f8c1eff..9dfc8c6 100644
+--- a/composeApp/src/androidMain/kotlin/com/nuvio/capsule/WikidataFilmography.kt
++++ b/composeApp/src/androidMain/kotlin/com/nuvio/capsule/WikidataFilmography.kt
+@@ -96,4 +96,55 @@ internal object WikidataFilmography {
+     }
+ 
++    data class Extra(val bio: String?, val works: List<FilmCredit>)
++    private val profiles = LruCache<String, Extra>(48)
++
++    suspend fun extra(personId: Int, name: String, sourceId: String? = null): Extra? =
++        withContext(Dispatchers.IO) {
++            val id = sourceId?.takeIf(qid::matches) ?: identities.get(personId)
++                ?: safeCreditsIdentity { withTimeoutOrNull(2100) { resolvePerson(personId, name) } }
++                ?: return@withContext null
++            val key = "$personId:$id"
++            profiles.get(key)?.let { return@withContext it }
++            val entity = wiki.request("www.wikidata.org", mapOf(
++                "action" to "wbgetentities", "ids" to id, "props" to "claims|descriptions|sitelinks",
++                "languages" to "ru|en", "sitefilter" to "ruwiki|enwiki"
++            )).obj("entities")?.obj(id) ?: return@withContext null
++            if (personId > 0 && personId.toString() !in entity.claimedIds("P4985")) return@withContext null
++            if (personId <= 0 && sourceId != id) return@withContext null
++            if (personId > 0) identities.put(personId, id)
++            val maze = entity.claimedIds("P11449").singleOrNull()?.toIntOrNull()?.takeIf { it > 0 }
++            val works = async {
++                if (maze == null) emptyList() else safeCredits {
++                    withTimeoutOrNull(1800L) {
++                        val url = "https://api.tvmaze.com/people/$maze/castcredits?embed=show".toHttpUrl()
++                        val rows = Json.parseToJsonElement(http.read(Request.Builder().url(url), sameHostRedirects = true))
++                        (rows as? kotlinx.serialization.json.JsonArray).orEmpty().filterIsInstance<JsonObject>().mapNotNull { row ->
++                            val show = row.obj("_embedded")?.obj("show") ?: return@mapNotNull null
++                            val imdb = show.obj("externals")?.str("imdb")?.takeIf(IMDB_TITLE::matches) ?: return@mapNotNull null
++                            val title = show.str("name").safeText(170).takeIf(String::isNotBlank) ?: return@mapNotNull null
++                            FilmCredit(imdb, "series", title, show.str("premiered").take(4).takeIf { it.toIntOrNull() != null })
++                        }.distinctBy { it.imdbId }
++                    }.orEmpty()
++                }
++            }
++            val links = entity.obj("sitelinks")
++            val lang = if (links?.obj("ruwiki") != null) "ru" else "en"
++            val article = links?.obj(lang + "wiki")?.str("title")?.takeIf { it.length in 1..240 && '|' !in it }
++            val bio = article?.let {
++                withTimeoutOrNull(1650L) {
++                    val intro = wiki.request("$lang.wikipedia.org", mapOf(
++                        "action" to "query", "titles" to article, "prop" to "extracts",
++                        "exintro" to "1", "explaintext" to "1", "exchars" to "1800"
++                    )).obj("query")?.rows("pages")?.singleOrNull()?.str("extract")?.trim()
++                    intro?.takeIf { it.length >= 70 }?.let { text ->
++                        val link = "https://$lang.wikipedia.org/wiki/".toHttpUrl().newBuilder()
++                            .addPathSegment(article.replace(' ', '_')).build()
++                        text.take(1900) + "\n\nВикипедия · CC BY-SA 4.0\n" + link
++                    }
++                }
++            } ?: entity.obj("descriptions")?.obj("ru")?.str("value")?.takeIf(String::isNotBlank)
++            Extra(bio, works.await()).also { if (it.bio != null || it.works.isNotEmpty()) profiles.put(key,it) }
++        }
++
+     private suspend fun resolvePerson(personId: Int, name: String): String? {
+         val text = name.safeText(100)
+diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/collection/DetailDiscoveryPreparation.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/collection/DetailDiscoveryPreparation.kt
+index 24595dd..f9e05b1 100644
+--- a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/collection/DetailDiscoveryPreparation.kt
++++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/collection/DetailDiscoveryPreparation.kt
+@@ -14,6 +14,6 @@ internal object DetailDiscoveryPreparation {
+         tags: suspend () -> List<String>, onPartial: (Sources<T>) -> Unit = {}
+     ): Sources<T> = supervisorScope {
+-        val first = async { bounded(1750L,emptyList<T>(),franchise) }
+-        val second = async { bounded(1750L,emptyList<T>(),candidates) }
++        val first = async { bounded(1500L,emptyList<T>(),franchise) }
++        val second = async { bounded(2500L,emptyList<T>(),candidates) }
+         val third = async { bounded(420L,emptyList<String>(),tags) }
+         val matches = second.await()
+diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/collection/SmartCollectionsScreen.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/collection/SmartCollectionsScreen.kt
+index 4b3bc8e..cf0ea88 100644
+--- a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/collection/SmartCollectionsScreen.kt
++++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/collection/SmartCollectionsScreen.kt
+@@ -33,4 +33,15 @@ import com.nuvio.app.features.library.toMetaPreview
+ import nuvio.composeapp.generated.resources.*
+ 
++
++// Keep large pages out of saved instance state. Only a per-navigation token is saved.
++// Accessed from the UI thread, never shared between two navigation entries.
++private data class ShelfReturn(
++    val shelf: String?, val items: List<MetaPreview>, val cursor: Int?,
++    val titleKey: String, val position: Int, val row: Int, val offset: Int,
++    val watched: Set<String>
++)
++private val shelfReturns = linkedMapOf<Long,ShelfReturn>()
++private fun MetaPreview.returnKey() = type.toString() + ":" + id
++
+ @Composable
+ internal fun SmartCollectionsScreen(
+@@ -67,6 +78,9 @@ internal fun SmartCollectionsScreen(
+     }
+ 
+-    var hits by remember(selected) { mutableStateOf(emptyList<MetaPreview>()) }
+-    var next by remember(selected) { mutableStateOf<Int?>(0) }
++    val token = rememberSaveable { kotlin.random.Random.nextLong() }
++    val restored = remember(selected) { shelfReturns.remove(token)?.takeIf { it.shelf == selected } }
++    var recap by rememberSaveable(selected) { mutableStateOf(false) }
++    var hits by remember(selected) { mutableStateOf(restored?.items.orEmpty()) }
++    var next by remember(selected) { mutableStateOf<Int?>(if (restored == null) 0 else restored.cursor) }
+     var loading by remember(selected) { mutableStateOf(false) }
+     var failed by remember(selected) { mutableStateOf(false) }
+@@ -79,5 +93,43 @@ internal fun SmartCollectionsScreen(
+     val columns = (windowWidth / 300.dp).toInt().coerceIn(1, 4)
+     val resultColumns = (windowWidth / 112.dp).toInt().coerceIn(2, 8)
+-    val resultsListState = key(selected) { rememberLazyListState() }
++    val history = com.nuvio.app.features.watched.WatchedRepository
++    val progress = com.nuvio.app.features.watchprogress.WatchProgressRepository
++    LaunchedEffect(Unit) { history.ensureLoaded(); progress.ensureLoaded() }
++    val watched by history.uiState.collectAsState()
++    val series by history.fullyWatchedSeriesKeys.collectAsState()
++    val recent by progress.uiState.collectAsState()
++    val seen = remember(watched.watchedKeys,series,recent.entries,hits,restored,watched.isLoaded) {
++        val done = recent.entries.filter { it.isEffectivelyCompleted && it.episodeNumber == null }
++            .flatMap { DiscoveryPolicy.aliases(it.parentMetaType,it.parentMetaId,null) }.toSet()
++        val state = com.nuvio.app.features.watching.application.WatchingState
++        val known = hits.filter { item ->
++            state.isPosterWatched(watched.watchedKeys,item,series) ||
++                item.imdbId?.let { state.isPosterWatched(watched.watchedKeys,item.copy(id=it),series) } == true
++        }.flatMap { DiscoveryPolicy.aliases(it.type,it.id,it.imdbId) }.toSet()
++        done + known + if (watched.isLoaded) emptySet() else restored?.watched.orEmpty()
++    }
++    val split = remember(hits,seen) { hits.partition { item ->
++        DiscoveryPolicy.aliases(item.type,item.id,item.imdbId).any(seen::contains)
++    } }
++    val visible = if (recap) split.first else split.second
++    val mainState = key(selected) { rememberLazyListState() }
++    val recapState = key(selected) { rememberLazyListState() }
++    val resultsListState = if (recap) recapState else mainState
++    val openCard: (MetaPreview) -> Unit = { hit ->
++        shelfReturns[token] = ShelfReturn(selected, hits, next, hit.returnKey(), visible.indexOf(hit),
++            resultsListState.firstVisibleItemIndex, resultsListState.firstVisibleItemScrollOffset, seen)
++        while (shelfReturns.size > 3) shelfReturns.remove(shelfReturns.keys.first())
++        onOpenMeta(hit)
++    }
++    var pendingReturn by remember(selected) { mutableStateOf(restored != null) }
++    val target = if (!pendingReturn || restored == null || visible.isEmpty()) null else
++        visible.firstOrNull { it.returnKey() == restored.titleKey } ?: visible[restored.position.coerceIn(0,visible.lastIndex)]
++    LaunchedEffect(active?.key, target?.returnKey(), pendingReturn) {
++        if (active == null || restored == null || target == null || !pendingReturn) return@LaunchedEffect
++        val row = visible.indexOf(target) / resultColumns
++        val start = (restored.row + row - restored.position / resultColumns).coerceAtLeast(0)
++        resultsListState.scrollToItem(start, restored.offset)
++        pendingReturn = false
++    }
+     val listState = if (active == null) overviewListState else resultsListState
+     val lastVisible by remember(resultsListState) { derivedStateOf {
+@@ -87,6 +139,6 @@ internal fun SmartCollectionsScreen(
+         resultsListState.layoutInfo.totalItemsCount
+     } }
+-    LaunchedEffect(active?.key, next, loading, failed, lastVisible, totalRows) {
+-        if (active != null && providerShouldPrefetch(next,hits.size,lastVisible,totalRows,loading,failed)) {
++    LaunchedEffect(active?.key, next, loading, failed, lastVisible, totalRows, recap) {
++        if (active != null && (!recap || (visible.isNotEmpty() && totalRows > 8)) && providerShouldPrefetch(next,hits.size,lastVisible,totalRows,loading,failed)) {
+             kotlinx.coroutines.delay(45)
+             if (!loading && !failed) request++
+@@ -96,4 +148,5 @@ internal fun SmartCollectionsScreen(
+         val shelf = active ?: return@LaunchedEffect
+         val offset = next ?: return@LaunchedEffect
++        if (restored != null && request == 0 && offset > 0) return@LaunchedEffect
+         if (offset == 0 && failed) previewPages.remove(shelf.key)
+         loading = true
+@@ -119,4 +172,15 @@ internal fun SmartCollectionsScreen(
+         NuvioScreenHeader(title = active?.title ?: stringResource(Res.string.pcore_curated_title), onBack = goBack)
+ 
++        if (active != null) {
++            Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
++                listOf("Подборка" to split.second.size, "Recap" to split.first.size).forEachIndexed { index, (label, count) ->
++                    val chosen = recap == (index == 1)
++                    TextButton(onClick = { recap = index == 1 }) {
++                        Text(label + "  ·  " + count, color = MaterialTheme.colorScheme.onBackground.copy(alpha = if (chosen) 1f else 0.58f),
++                            fontWeight = if (chosen) androidx.compose.ui.text.font.FontWeight.Bold else androidx.compose.ui.text.font.FontWeight.Normal)
++                    }
++                }
++            }
++        }
+         if (selected == null) {
+             val names = listOf(Res.string.pcore_personal_catalog,Res.string.pcore_personal_history,
+@@ -195,8 +259,10 @@ internal fun SmartCollectionsScreen(
+                 }
+             } else {
+-                items(hits.chunked(resultColumns), key = { "result:" + it.first().type + ":" + it.first().id }) { row ->
++                items(visible.chunked(resultColumns), key = { "result:" + it.first().type + ":" + it.first().id }) { row ->
+                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                         row.forEach { hit ->
+-                            Box(Modifier.weight(1f)) { ProviderPoster(hit) { onOpenMeta(hit) } }
++                            Box(Modifier.weight(1f)) {
++                                ProviderPoster(hit) { openCard(hit) }
++                            }
+                         }
+                         repeat(resultColumns - row.size) { Spacer(Modifier.weight(1f)) }
+@@ -206,5 +272,5 @@ internal fun SmartCollectionsScreen(
+                     loading -> item { Text(stringResource(Res.string.pcore_curated_loading)) }
+                     failed -> item { TextButton(onClick = { request++ }) { Text(stringResource(Res.string.pcore_curated_retry)) } }
+-                    hits.isEmpty() && next == null -> item { Text(stringResource(Res.string.pcore_curated_empty)) }
++                    visible.isEmpty() && next == null -> item { Text(stringResource(Res.string.pcore_curated_empty)) }
+                     next != null -> item { TextButton(onClick = { request++ }) { Text(stringResource(Res.string.pcore_browse_more)) } }
+                 }
+diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/collection/TmdbCollectionSourceResolver.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/collection/TmdbCollectionSourceResolver.kt
+index ae38520..a2c8468 100644
+--- a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/collection/TmdbCollectionSourceResolver.kt
++++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/collection/TmdbCollectionSourceResolver.kt
+@@ -487,5 +487,5 @@ object TmdbCollectionSourceResolver {
+                 else -> false
+             }) 8 else 0) + (if ((manifest.id + catalog.id).contains("cub", true)) 2 else 0)
+-        }.distinctBy { (manifest, catalog, genre) -> listOf(manifest.transportUrl, catalog.id, genre.orEmpty()) }.take(if (offset > 0) 4 else if (query == null) 8 else 3)
++        }.distinctBy { (manifest, catalog, genre) -> listOf(manifest.transportUrl, catalog.id, genre.orEmpty()) }.take(if (relatedOnly || offset > 0) 4 else if (query == null) 8 else 3)
+         val limiter = kotlinx.coroutines.sync.Semaphore(4)
+         val channel = kotlinx.coroutines.channels.Channel<List<MetaPreview>>(targets.size.coerceAtLeast(1))
+@@ -509,10 +509,14 @@ object TmdbCollectionSourceResolver {
+         val collected = mutableListOf<MetaPreview>()
+         try {
+-            kotlinx.coroutines.withTimeoutOrNull(if (relatedOnly) 2550L else if (query == null) 4500L else 3400L) {
+-                repeat(targets.size) { collected.addAll(channel.receive()) }
++            kotlinx.coroutines.withTimeoutOrNull(if (relatedOnly) 1250L else if (query == null) 4500L else 3400L) {
++                repeat(targets.size) {
++                    collected.addAll(channel.receive())
++                    if (relatedOnly && collected.size >= 36) return@withTimeoutOrNull
++                }
+             }
+         } finally { jobs.forEach { it.cancel() }; channel.close() }
+         collected.groupBy { it.id }.values.map { group ->
+-            group.first().copy(genres = group.flatMap { it.genres }.distinct())
++            (group.firstOrNull { item -> item.name.any { it in 'А'..'я' || it in "Ёё" } } ?: group.first())
++                .copy(genres = group.flatMap { it.genres }.distinct())
+         }.take(800)
+     }
+@@ -622,11 +626,11 @@ object TmdbCollectionSourceResolver {
+             val expression = DiscoveryPolicy.genreExpression(genres,type)
+             val catalog = async {
+-                if (expression == null) emptyList() else try {
++                if (expression == null && genres.isEmpty()) emptyList() else try {
+                     discoveryCatalogs(type,genreExpression = expression, relatedOnly = true)
+                 } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+                 catch (_: Exception) { emptyList() }
+             }
+-            val remote = remotePreload.get(discoveryKey(type,id,null)) {
+-                try { if (key.isBlank()) emptyList() else kotlinx.coroutines.withTimeoutOrNull(2400) {
++            val lookup = async { remotePreload.get(discoveryKey(type,id,null)) {
++                try { if (key.isBlank()) emptyList() else kotlinx.coroutines.withTimeoutOrNull(1550) {
+                 val numeric = id.takeIf { it.startsWith("tmdb:") }?.substringAfter(':')?.toIntOrNull()
+                     ?: publicFranchiseNumeric(type,id)
+@@ -636,10 +640,10 @@ object TmdbCollectionSourceResolver {
+                     }
+                 if (numeric == null) emptyList() else {
+-                    val settings = TmdbSettingsRepository.snapshot()
++
+                     kotlinx.coroutines.supervisorScope {
+                         listOf("recommendations","similar").map { endpoint -> async {
+                             try {
+                                 fetch<TmdbDiscoverResponse>(kind + "/" + numeric + "/" + endpoint, key,
+-                                    mapOf("language" to normalizeTmdbLanguage(settings.language), "page" to "1"))
++                                    mapOf("language" to "ru-RU", "page" to "1"))
+                                     ?.results.orEmpty().mapNotNull { it.toPreview(mediaType) }
+                             } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+@@ -652,4 +656,16 @@ object TmdbCollectionSourceResolver {
+             catch (_: Exception) { emptyList() }
+             }
++            }
++            // Don't lose a complete catalog when one of the TMDB requests stalls.
++            val firstRemote = kotlinx.coroutines.selects.select<Boolean> {
++                lookup.onAwait { true }
++                catalog.onAwait { false }
++            }
++            val remote = if (firstRemote) lookup.await() else {
++                val available = catalog.await()
++                if (available.size < 10) lookup.await()
++                else kotlinx.coroutines.withTimeoutOrNull(180L) { lookup.await() }.orEmpty()
++            }
++            if (!lookup.isCompleted) lookup.cancel()
+             val direct = remote.filter { DiscoveryPolicy.sameMediaFamily(type, genres, it.type, it.genres) }
+             if (direct.size >= 10) {
+@@ -657,5 +673,7 @@ object TmdbCollectionSourceResolver {
+                 return@withContext direct
+             }
+-            val fallback = catalog.await()
++            val fallback = if (direct.isEmpty()) catalog.await()
++                else kotlinx.coroutines.withTimeoutOrNull(260L) { catalog.await() }.orEmpty()
++            if (!catalog.isCompleted) catalog.cancel()
+             val supplemental = SmartFallbackPolicy.related(fallback, type, genres).filter {
+                 DiscoveryPolicy.sameMediaFamily(type, genres, it.type, it.genres)
+diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/MetaDetailsScreen.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/MetaDetailsScreen.kt
+index d1441fa..2936932 100644
+--- a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/MetaDetailsScreen.kt
++++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/MetaDetailsScreen.kt
+@@ -857,8 +857,7 @@ fun MetaDetailsScreen(
+                                 val resolvedSource = kotlinx.coroutines.supervisorScope {
+                                     val backup = async {
+-                                        if (clipKeys.any { it !in failedKeys }) clipKeys
+-                                        else try { kotlinx.coroutines.withTimeoutOrNull(3200L) { linkedTrailerKeys(meta) }.orEmpty() }
++                                        try { (clipKeys + kotlinx.coroutines.withTimeoutOrNull(2600L) { linkedTrailerKeys(meta) }.orEmpty()).distinct() }
+                                         catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+-                                        catch (_: Exception) { emptyList<String>() }
++                                        catch (_: Exception) { clipKeys }
+                                     }
+                                     val direct = async { capsule() }
+@@ -878,9 +877,21 @@ fun MetaDetailsScreen(
+                                         return null
+                                     }
++                                    val alternate = async {
++                                        if (trailer.site == "Capsule") kotlinx.coroutines.delay(650L)
++                                        official()
++                                    }
+                                     try {
+-                                        if (trailer.site == "Capsule") {
+-                                            direct.await() ?: official()
+-                                        } else official() ?: direct.await()
++                                        val primary = if (trailer.site == "Capsule") direct else alternate
++                                        val reserve = if (trailer.site == "Capsule") alternate else direct
++                                        val first = kotlinx.coroutines.selects.select {
++                                            primary.onAwait { true }
++                                            reserve.onAwait { false }
++                                        }
++                                        if (first) primary.await() ?: reserve.await()
++                                        else reserve.await()?.let { candidate ->
++                                            kotlinx.coroutines.withTimeoutOrNull(400L) { primary.await() } ?: candidate
++                                        } ?: primary.await()
+                                     } finally {
++                                        alternate.cancel()
+                                         backup.cancel()
+                                         direct.cancel()
+@@ -890,4 +901,5 @@ fun MetaDetailsScreen(
+                                     return@launch
+                                 }
++                                if (resolvedSource?.publicTrailer == true) currentVideoKey = null
+                                 trailerPlaybackSource = resolvedSource
+                                 trailerErrorMessage = if (resolvedSource == null) {
+@@ -1207,6 +1219,5 @@ fun MetaDetailsScreen(
+                         heroTrailerSourceUrl != null &&
+                             selectedTrailer == null &&
+-                            !isLeavingDetails &&
+-                            !isHeroCollapsed.value
++                            !isLeavingDetails
+                     }
+                     val onBackdropLoaded: (Painter, ImageBitmap?) -> Unit = { painter, imageBitmap ->
+@@ -1272,4 +1283,10 @@ fun MetaDetailsScreen(
+                                 ) {
+                                     item(key = "detail-hero") {
++                                        // Keep the existing video surface instead of rebuilding it on scroll back.
++                                        val container = androidx.compose.ui.layout.LocalPinnableContainer.current
++                                        androidx.compose.runtime.DisposableEffect(container, heroTrailerSourceUrl, useTabletLayout) {
++                                            val handle = if (!useTabletLayout && heroTrailerSourceUrl != null) container?.pin() else null
++                                            onDispose { handle?.release() }
++                                        }
+                                         if (useTabletLayout) {
+                                             TabletDetailHero(
+@@ -2132,5 +2149,6 @@ private fun rememberPcoreDiscoveryRows(meta: MetaDetails, watchedKeys: Set<Strin
+             franchise = { resolver.catalogFranchise(meta.type,meta.id,meta.imdbId) },
+             candidates = { resolver.catalogSimilar(meta.type,meta.id,meta.imdbId,meta.genres) },
+-            tags = { resolver.metadataTags(meta.type,meta.id,meta.imdbId) }
++            tags = { resolver.metadataTags(meta.type,meta.id,meta.imdbId) },
++            onPartial = { value = it }
+         )
+         }
+@@ -2140,5 +2158,7 @@ private fun rememberPcoreDiscoveryRows(meta: MetaDetails, watchedKeys: Set<Strin
+         null, remoteDetails, meta.genres, meta.runtime, meta.cast, meta.moreLikeThis, meta.collectionItems, watchedKeys, fullyWatchedSeriesKeys, home.sections, library.items
+     ) {
+-        val prepared = remoteDetails ?: return@produceState
++        val prepared = remoteDetails ?: if (meta.moreLikeThis.isNotEmpty() || meta.collectionItems.isNotEmpty() || home.sections.isNotEmpty()) {
++            com.nuvio.app.features.collection.DetailDiscoveryPreparation.Sources<MetaPreview>(emptyList(),emptyList(),emptyList())
++        } else return@produceState
+         val providerSimilar = prepared.candidates
+         val titleHits = (meta.collectionItems + prepared.franchise).distinctBy { it.id }
+diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/PersonDetail.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/PersonDetail.kt
+index 0a35a10..4381677 100644
+--- a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/PersonDetail.kt
++++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/PersonDetail.kt
+@@ -48,5 +48,9 @@ internal fun PersonDetail.mergeCredits(other: PersonDetail, preferOtherProfile:
+         name = profile.name.ifBlank { fallback.name },
+         profilePhoto = profile.profilePhoto ?: fallback.profilePhoto,
+-        biography = profile.biography?.takeIf(String::isNotBlank) ?: fallback.biography,
++        biography = listOfNotNull(profile.biography, fallback.biography)
++            .filter(String::isNotBlank).maxByOrNull { text ->
++                (if (text.take(180).count { it in 'А'..'я' || it in "Ёё" } >= 5) 10000 else 0) +
++                    text.length.coerceAtMost(1400)
++            },
+         birthday = profile.birthday ?: fallback.birthday,
+         deathday = profile.deathday ?: fallback.deathday,
+diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/PersonSnapshotRepository.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/PersonSnapshotRepository.kt
+index 9721ced..1ae678e 100644
+--- a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/PersonSnapshotRepository.kt
++++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/PersonSnapshotRepository.kt
+@@ -61,12 +61,12 @@ internal object PersonSnapshotRepository {
+     private suspend fun fetch(id: Int, name: String, wiki: String?, photo: String?): PersonDetail? = supervisorScope {
+         val tmdb = async {
+-            TmdbMetadataService.cachedPersonDetail(id) ?: withTimeoutOrNull(26_000) {
++            TmdbMetadataService.cachedPersonDetail(id) ?: withTimeoutOrNull(8_000) {
+                 TmdbMetadataService.fetchPersonDetail(id)
+             }
+         }
++        var merged = cachedPublicPersonDetail(id, name, wiki, photo)
+         val public = async {
+-            var merged = cachedPublicPersonDetail(id, name, wiki, photo)
+             var independentCredits = false
+-            withTimeoutOrNull(26_000) {
++            withTimeoutOrNull(8_000) {
+                 observePublicPersonDetail(id, name, wiki, photo).collect { incoming ->
+                     if (incoming.filmography().values.flatten().distinctBy { it.id }.size > 1) independentCredits = true
+@@ -79,9 +79,9 @@ internal object PersonSnapshotRepository {
+         val primaryComplete = primary?.hasFilmography == true && TmdbMetadataService.cachedPersonDetail(id) != null
+         val alternativeResult = if (primaryComplete) {
+-            val ready = withTimeoutOrNull(1_200) { safeAwait(public) }
+-            if (!public.isCompleted) public.cancel()
++            val ready = withTimeoutOrNull(if (primary?.biography.isNullOrBlank()) 3500L else 1800L) { safeAwait(public) }
++            if (!public.isCompleted) { public.cancel(); public.join() }
+             ready
+         } else safeAwait(public)
+-        val alternative = alternativeResult?.first ?: cachedPublicPersonDetail(id, name, wiki, photo)
++        val alternative = alternativeResult?.first ?: merged ?: cachedPublicPersonDetail(id, name, wiki, photo)
+         val combined = if (primary != null && alternative != null) primary.mergeCredits(alternative)
+             else primary ?: alternative ?: return@supervisorScope null
+diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/components/DetailActionButtons.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/components/DetailActionButtons.kt
+index d5be973..3d7d6d0 100644
+--- a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/components/DetailActionButtons.kt
++++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/components/DetailActionButtons.kt
+@@ -2,24 +2,17 @@ package com.nuvio.app.features.details.components
+ 
+ 
+-import androidx.compose.animation.core.FastOutSlowInEasing
+ import androidx.compose.animation.core.animateFloatAsState
+-import androidx.compose.animation.core.tween
++import androidx.compose.animation.core.spring
++import androidx.compose.foundation.layout.fillMaxSize
+ import androidx.compose.foundation.ExperimentalFoundationApi
+ import androidx.compose.foundation.clickable
+ import androidx.compose.foundation.combinedClickable
+-import androidx.compose.foundation.layout.Arrangement
+ import androidx.compose.foundation.layout.Box
+ import androidx.compose.foundation.layout.BoxWithConstraints
+-import androidx.compose.foundation.layout.padding
+-import androidx.compose.foundation.layout.Row
+-import androidx.compose.foundation.layout.Spacer
+ import androidx.compose.foundation.layout.fillMaxWidth
+ import androidx.compose.foundation.layout.height
+ import androidx.compose.foundation.layout.size
+-import androidx.compose.foundation.layout.width
+-import androidx.compose.foundation.layout.requiredSize
+ import androidx.compose.foundation.layout.widthIn
+ import androidx.compose.foundation.shape.CircleShape
+-import androidx.compose.foundation.shape.RoundedCornerShape
+ import androidx.compose.material.icons.Icons
+ import androidx.compose.material.icons.filled.Add
+@@ -43,5 +36,4 @@ import androidx.compose.ui.Alignment
+ import androidx.compose.ui.Modifier
+ import androidx.compose.ui.graphics.graphicsLayer
+-import androidx.compose.ui.graphics.lerp
+ import androidx.compose.ui.graphics.vector.ImageVector
+ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+@@ -52,5 +44,4 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
+ import androidx.compose.ui.semantics.contentDescription
+ import androidx.compose.ui.semantics.semantics
+-import androidx.compose.ui.text.style.TextOverflow
+ import androidx.compose.ui.unit.Constraints
+ import androidx.compose.ui.unit.Dp
+@@ -71,5 +62,4 @@ import nuvio.composeapp.generated.resources.random_episode_title
+ import nuvio.composeapp.generated.resources.shuffle_stop
+ import org.jetbrains.compose.resources.stringResource
+-import kotlin.math.roundToInt
+ 
+ data class DetailSecondaryAction(
+@@ -97,14 +87,13 @@ fun DetailActionButtons(
+     val playPainter = appIconPainter(AppIconResource.PlayerPlay)
+     val buttonHeight = if (isTablet) 56.dp else 52.dp
+-    val playShape = RoundedCornerShape(40.dp)
+-    val hapticFeedback = LocalHapticFeedback.current
+-    var actionsExpanded by remember { mutableStateOf(false) }
+-    val menuProgress by animateFloatAsState(
+-        targetValue = if (actionsExpanded) 1f else 0f,
+-        animationSpec = tween(durationMillis = 260, easing = androidx.compose.animation.core.FastOutSlowInEasing),
+-        label = "detail_action_menu_progress",
++    val haptic = LocalHapticFeedback.current
++    val count = secondaryActions.size
++    var expanded by remember { mutableStateOf(false) }
++    // Read in layout and drawing only. Spring retargeting preserves velocity on reversal.
++    val progress = animateFloatAsState(
++        targetValue = if (expanded && count > 0) 1f else 0f,
++        animationSpec = spring(dampingRatio = 1f, stiffness = 76f, visibilityThreshold = 0.001f),
++        label = "detail_actions",
+     )
+-    val hasSecondaryActions = secondaryActions.isNotEmpty()
+-
+     BoxWithConstraints(
+         modifier = modifier
+@@ -113,208 +102,145 @@ fun DetailActionButtons(
+             .height(buttonHeight),
+     ) {
+-        val fixedSlots = (if (hasSecondaryActions) 1 else 0) + (if (pinnedAction != null) 1 else 0)
+-        val expandedSlots = fixedSlots + secondaryActions.size
+-        val expandedGap = if (maxWidth < 380.dp) 6.dp else 10.dp
+-        val expandedSize = if (expandedSlots > 0) {
+-            ((maxWidth - buttonHeight) / expandedSlots - expandedGap).coerceIn(28.dp, buttonHeight)
+-        } else {
+-            buttonHeight
+-        }
+         val compact = maxWidth < 360.dp || pinnedAction != null
+-        val restingSize = if (compact) 44.dp else buttonHeight
+-        val restingGap = if (compact) 6.dp else 10.dp
+-        val iconButtonSize = restingSize + (expandedSize - restingSize) * menuProgress
+-        val gap = restingGap + (expandedGap - restingGap) * menuProgress
+-        val playIconSize = if (isTablet) 20.dp else 18.dp
+-        val labelGap = if (compact) 4.dp else 8.dp
+-        val playPadding = if (compact) 5.dp else 10.dp
+-        val trailerWidth = if (onTrailer == null) 0.dp else restingSize
+-        val restingPlayWidth = maxWidth - (restingSize + restingGap) * (fixedSlots + if (onTrailer == null) 0 else 1)
+-        val trailerSpace = if (onTrailer == null) 0.dp else (trailerWidth + restingGap) * (1f - menuProgress)
+-        Row(
+-            modifier = Modifier
+-                .align(Alignment.BottomCenter)
+-                .fillMaxWidth(),
+-            horizontalArrangement = Arrangement.Start,
+-            verticalAlignment = Alignment.CenterVertically,
+-        ) {
+-            Surface(
+-                modifier = Modifier
+-                    .weight(1f)
+-                    .height(buttonHeight),
+-                shape = playShape,
+-                color = if (playEnabled) MaterialTheme.colorScheme.onBackground else MaterialTheme.colorScheme.surfaceVariant,
+-                contentColor = if (playEnabled) MaterialTheme.colorScheme.background else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f),
+-            ) {
+-                Layout(
+-                    modifier = Modifier
+-                        .fillMaxWidth()
+-                        .semantics { contentDescription = playLabel }
+-                        .combinedClickable(
+-                            enabled = playEnabled,
+-                            onClick = {
+-                                onPlayClick()
+-                            },
+-                            onLongClick = onPlayLongClick,
+-                            role = Role.Button,
+-                        )
+-                        .height(buttonHeight),
+-                    content = {
+-                        Icon(
+-                            painter = playPainter,
+-                            contentDescription = null,
+-                            modifier = Modifier.size(playIconSize),
+-                        )
+-                        Text(
+-                            text = playLabel,
+-                            modifier = Modifier.clearAndSetSemantics {},
+-                            style = if (isTablet) {
+-                                MaterialTheme.typography.titleMedium
+-                            } else {
+-                                MaterialTheme.typography.titleSmall
+-                            },
+-                            maxLines = 1,
+-                            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+-                            overflow = TextOverflow.Ellipsis,
+-                        )
+-                    },
+-                ) { children, constraints ->
+-                    val width = constraints.maxWidth
+-                    val height = constraints.maxHeight
+-                    val icon = children[0].measure(Constraints(maxWidth = width, maxHeight = height))
+-                    val room = (restingPlayWidth.roundToPx() - icon.width - labelGap.roundToPx() - playPadding.roundToPx() * 2).coerceAtLeast(0)
+-                    // Measure the full label. A collapsed control is always icon-only.
+-                    val label = children[1].measure(Constraints(maxHeight = height))
+-                    val gapPx = labelGap.roundToPx()
+-                    val canFit = label.width <= room && label.height <= height
+-                    // Both directions use the same continuous progress, even on a rapid reversal.
+-                    val fraction = if (canFit) (1f - menuProgress / 0.54f).coerceIn(0f, 1f) else 0f
+-                    val alpha = fraction * fraction * (3f - 2f * fraction)
+-                    val iconX = ((width - icon.width - (label.width + gapPx) * alpha) / 2f).roundToInt().coerceAtLeast(0)
+-                    layout(width, height) {
+-                        icon.placeRelative(iconX, (height - icon.height) / 2)
+-                        if (alpha > 0f) {
+-                            label.placeRelativeWithLayer(iconX + icon.width + gapPx, (height - label.height) / 2) {
+-                                this.alpha = alpha
+-                                translationX = -label.width * (1f - alpha) * 0.16f
+-                            }
+-                        }
+-                    }
+-                }
++        val density = androidx.compose.ui.platform.LocalDensity.current
++        val motion = remember(constraints, density, count, compact, pinnedAction != null, onTrailer != null) {
++            with(density) {
++                PlayActionMotion(
++                    width = constraints.maxWidth, height = constraints.maxHeight,
++                    preferredSide = (if (compact) 44.dp else buttonHeight).roundToPx(),
++                    preferredGap = (if (compact) 6.dp else 10.dp).roundToPx(),
++                    count = count, pinned = pinnedAction != null, trailer = onTrailer != null,
++                )
+             }
+-
+-            if (onTrailer != null && trailerSpace > 0.dp) {
+-                Spacer(Modifier.width(restingGap * (1f - menuProgress)))
+-                Box(Modifier.width(trailerWidth * (1f - menuProgress)).height(restingSize)
+-                    .graphicsLayer { clip = true }, contentAlignment = Alignment.Center) {
++        }
++        val side = with(density) { motion.side.toDp() }
++        Layout(
++            modifier = Modifier.fillMaxWidth().height(buttonHeight),
++            content = {
+                 Surface(
+-                    modifier = Modifier.requiredSize(restingSize)
+-                        .graphicsLayer {
+-                            alpha = (1f - menuProgress * 3f).coerceIn(0f, 1f)
+-                            scaleX = 0.85f + 0.15f * alpha
+-                            scaleY = scaleX
+-                        },
+                     shape = CircleShape,
+-                    color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.14f),
+-                    contentColor = MaterialTheme.colorScheme.onBackground,
++                    color = if (playEnabled) MaterialTheme.colorScheme.onBackground else MaterialTheme.colorScheme.surfaceVariant,
++                    contentColor = if (playEnabled) MaterialTheme.colorScheme.background else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f),
+                 ) {
+-                    Box(
+-                        modifier = Modifier.fillMaxWidth().height(buttonHeight)
+-                            .clickable(enabled = !actionsExpanded, role = Role.Button, onClick = onTrailer),
+-                        contentAlignment = Alignment.Center
++                    Layout(
++                        modifier = Modifier.fillMaxSize()
++                            .semantics { contentDescription = playLabel }
++                            .combinedClickable(enabled = playEnabled, onClick = onPlayClick,
++                                onLongClick = onPlayLongClick, role = Role.Button),
++                        content = {
++                            Icon(playPainter, null, Modifier.size(if (isTablet) 20.dp else 18.dp))
++                            Text(
++                                text = playLabel,
++                                modifier = Modifier.clearAndSetSemantics {},
++                                style = if (isTablet) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleSmall,
++                                maxLines = 1, softWrap = false,
++                            )
++                        }
++                    ) { children, bounds ->
++                        val w = bounds.maxWidth
++                        val h = bounds.maxHeight
++                        val icon = children[0].measure(Constraints(maxWidth = w, maxHeight = h))
++                        val label = children[1].measure(Constraints())
++                        val gap = (if (compact) 5.dp else 8.dp).roundToPx()
++                        val padding = (if (compact) 6.dp else 10.dp).roundToPx()
++                        val fits = icon.width + gap + label.width + 2 * padding <= motion.resting && label.height <= h
++                        val space = if (fits) gap + label.width else 0
++                        layout(w, h) {
++                            val p = progress.value
++                            val x = motion.iconX(p, icon.width, space)
++                            icon.placeRelative(x, (h - icon.height) / 2)
++                            val opacity = if (fits) motion.labelAlpha(p, icon.width, space) else 0f
++                            if (opacity > 0f) {
++                                label.placeRelativeWithLayer(x + icon.width + gap, (h - label.height) / 2) {
++                                    alpha = opacity
++                                }
++                            }
++                        }
++                    }
++                }
++                if (onTrailer != null) {
++                    Surface(
++                        shape = CircleShape,
++                        color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.14f),
++                        contentColor = MaterialTheme.colorScheme.onBackground,
+                     ) {
+-                        Icon(imageVector = Icons.Default.Movie, contentDescription = "Трейлер",
+-                            modifier = Modifier.size(24.dp))
++                        Box(Modifier.fillMaxSize().clickable(enabled = !expanded, role = Role.Button, onClick = onTrailer),
++                            contentAlignment = Alignment.Center) {
++                            Icon(Icons.Default.Movie, "Трейлер", Modifier.size(24.dp))
++                        }
+                     }
+                 }
++                if (pinnedAction != null) {
++                    DetailIconAction(
++                        label = pinnedAction.label, icon = pinnedAction.icon, active = pinnedAction.isActive,
++                        size = side, onClick = {
++                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
++                            pinnedAction.onClick()
++                        },
++                    )
+                 }
+-            }
+-            if (pinnedAction != null) {
+-                Spacer(modifier = Modifier.width(gap))
+-                DetailIconAction(
+-                    label = pinnedAction.label,
+-                    icon = pinnedAction.icon,
+-                    active = pinnedAction.isActive,
+-                    progress = 1f,
+-                    size = iconButtonSize,
+-                    onClick = {
+-                        hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
+-                        pinnedAction.onClick()
+-                    },
+-                )
+-            }
+-
+-            if (hasSecondaryActions) Spacer(modifier = Modifier.width(gap))
+-            if (hasSecondaryActions) {
+-                secondaryActions.forEachIndexed { index, action ->
+-                    Box(
+-                        modifier = Modifier
+-                            .width(iconButtonSize * menuProgress)
+-                            .height(iconButtonSize)
+-                            .graphicsLayer {
+-                                clip = true
+-                            },
+-                        contentAlignment = Alignment.Center,
++                secondaryActions.forEach { action ->
++                    DetailIconAction(
++                        label = action.label, icon = action.icon, active = action.isActive,
++                        size = side, enabled = expanded,
++                        onClick = {
++                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
++                            action.onClick()
++                        },
++                        onLongClick = action.onLongClick?.let { callback ->
++                            {
++                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
++                                callback()
++                            }
++                        },
++                    )
++                }
++                if (count > 0) {
++                    Surface(
++                        shape = CircleShape,
++                        color = backdropControlColor(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.82f)),
++                        contentColor = MaterialTheme.colorScheme.onSurface,
+                     ) {
+-                        if (actionsExpanded || menuProgress > 0.01f) {
+-                            DetailIconAction(
+-                                label = action.label,
+-                                icon = action.icon,
+-                                active = action.isActive,
+-                                progress = ((menuProgress - 0.25f) / 0.75f).coerceIn(0f, 1f),
+-                                modifier = Modifier.requiredSize(iconButtonSize),
+-                                size = iconButtonSize,
+-                                onClick = {
+-                                    hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
+-                                    action.onClick()
+-                                },
+-                                onLongClick = action.onLongClick?.let { longClick ->
+-                                    {
+-                                        hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
+-                                        longClick()
+-                                    }
+-                                },
+-                            )
++                        Box(Modifier.fillMaxSize().clickable(role = Role.Button) {
++                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
++                            expanded = !expanded
++                        }, contentAlignment = Alignment.Center) {
++                            Icon(Icons.Default.MoreHoriz, actionsMenuLabel, Modifier.size(24.dp).graphicsLayer {
++                                rotationZ = 90f * progress.value
++                            })
+                         }
+                     }
+-
+-                    if (index != secondaryActions.lastIndex) {
+-                        Spacer(modifier = Modifier.width(gap * menuProgress))
++                }
++            },
++        ) { children, bounds ->
++            val buttonWidth = motion.playWidth(progress.value)
++            val play = children.first().measure(Constraints.fixed(buttonWidth, motion.height))
++            val square = Constraints.fixed(motion.side, motion.side)
++            val controls = children.drop(1).map { it.measure(square) }
++            layout(bounds.maxWidth, bounds.maxHeight) {
++                val p = progress.value
++                val y = (motion.height - motion.side) / 2
++                var next = 0
++                play.placeRelative(0, 0)
++                if (motion.trailer) {
++                    val trailer = controls[next++]
++                    val opacity = motion.trailerAlpha(p)
++                    if (opacity > 0f) trailer.placeRelativeWithLayer(motion.trailerX, y) {
++                        alpha = opacity
++                        scaleX = 0.9f + opacity * 0.1f
++                        scaleY = scaleX
+                     }
+                 }
+-                Spacer(modifier = Modifier.width(gap * menuProgress))
+-            }
+-
+-            if (hasSecondaryActions) {
+-                Surface(
+-                    modifier = Modifier.size(iconButtonSize),
+-                    shape = CircleShape,
+-                    color = lerp(
+-                        backdropControlColor(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.82f)),
+-                        MaterialTheme.colorScheme.onBackground,
+-                        menuProgress,
+-                    ),
+-                    contentColor = lerp(MaterialTheme.colorScheme.onSurface, MaterialTheme.colorScheme.background, menuProgress),
+-                ) {
+-                    Box(
+-                        modifier = Modifier
+-                            .size(iconButtonSize)
+-                            .clickable(role = Role.Button) {
+-                                hapticFeedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+-                                actionsExpanded = !actionsExpanded
+-                            },
+-                        contentAlignment = Alignment.Center,
+-                    ) {
+-                        Icon(
+-                            imageVector = Icons.Default.MoreHoriz,
+-                            contentDescription = actionsMenuLabel,
+-                            modifier = Modifier
+-                                .size(24.dp)
+-                                .graphicsLayer {
+-                                    rotationZ = 90f * menuProgress
+-                                },
+-                        )
++                if (motion.pinned) controls[next++].placeRelative(motion.pinnedX, y)
++                repeat(count) { index ->
++                    val action = controls[next++]
++                    val opacity = motion.actionAlpha(index, p)
++                    if (opacity > 0f) action.placeRelativeWithLayer(motion.actionX(index), y) {
++                        alpha = opacity
++                        scaleX = 0.86f + 0.14f * opacity
++                        scaleY = scaleX
+                     }
+                 }
++                if (count > 0) controls[next].placeRelative(motion.menuX, y)
+             }
+         }
+@@ -392,5 +318,5 @@ private fun DetailIconAction(
+     icon: ImageVector,
+     active: Boolean,
+-    progress: Float,
++    enabled: Boolean = true,
+     onClick: () -> Unit,
+     modifier: Modifier = Modifier,
+@@ -399,9 +325,5 @@ private fun DetailIconAction(
+ ) {
+     Surface(
+-        modifier = modifier.graphicsLayer {
+-            alpha = progress
+-            scaleX = 0.86f + (0.14f * progress)
+-            scaleY = 0.86f + (0.14f * progress)
+-        },
++        modifier = modifier,
+         shape = CircleShape,
+         color = if (active) {
+@@ -421,4 +343,5 @@ private fun DetailIconAction(
+                 .size(size)
+                 .combinedClickable(
++                    enabled = enabled,
+                     onClick = onClick,
+                     onLongClick = onLongClick,
+diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/components/PlayActionMotion.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/components/PlayActionMotion.kt
+new file mode 100644
+index 0000000..19f4f55
+--- /dev/null
++++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/components/PlayActionMotion.kt
+@@ -0,0 +1,61 @@
++package com.nuvio.app.features.details.components
++
++import kotlin.math.roundToInt
++
++/** All coordinates are logical start offsets, in pixels. The overflow button never moves. */
++internal class PlayActionMotion(
++    val width: Int,
++    val height: Int,
++    preferredSide: Int,
++    preferredGap: Int,
++    val count: Int,
++    val pinned: Boolean,
++    val trailer: Boolean,
++) {
++    private val fixed = (if (pinned) 1 else 0) + (if (count > 0) 1 else 0)
++    private val slots = fixed + maxOf(count, if (trailer) 1 else 0)
++    private val budget = (width - height).coerceAtLeast(0) / slots.coerceAtLeast(1)
++    private val gap = minOf(preferredGap, budget / 6)
++    val side = minOf(preferredSide, (budget - gap).coerceAtLeast(0))
++    val menuX = width - side
++    val pinnedX = menuX - if (count > 0) side + gap else 0
++    private val end = width - fixed * (side + gap)
++    val resting = end - if (trailer) side + gap else 0
++    val trailerX = end - side
++    private val compact = minOf(resting, height)
++    private val spacing = (end - compact - count * side).toFloat() / count.coerceAtLeast(1)
++
++    fun playWidth(progress: Float): Int =
++        resting - ((resting - compact) * smooth(progress)).roundToInt()
++
++    fun actionX(index: Int): Int =
++        compact + index * side + ((index + 1) * spacing).roundToInt()
++
++    fun actionAlpha(index: Int, progress: Float): Float {
++        val space = (actionX(index) - playWidth(progress)).toFloat()
++        val clear = smooth(space / minOf(spacing, side * 0.42f).coerceAtLeast(1f))
++        val start = 0.32f + 0.22f * (count - 1 - index) / (count - 1).coerceAtLeast(1)
++        return clear * smooth((progress - start) / 0.43f)
++    }
++
++    fun trailerAlpha(progress: Float) = 1f - smooth(progress / 0.34f)
++
++    // The triangle follows a single path. Text opacity must never shift its center.
++    fun iconX(progress: Float, icon: Int, labelSpace: Int): Int {
++        val start = (resting - icon - labelSpace) / 2f
++        val finish = (compact - icon) / 2f
++        return (start + (finish - start) * smooth(progress)).roundToInt()
++    }
++
++    fun labelAlpha(progress: Float, icon: Int, labelSpace: Int): Float {
++        val free = playWidth(progress) - iconX(progress, icon, labelSpace) - icon - labelSpace
++        val initial = (resting - icon - labelSpace) * 0.5f
++        val fadeRoom = minOf(height * 0.35f, initial - 1f).coerceAtLeast(1f)
++        return (1f - smooth(progress / 0.58f)) * smooth(free / fadeRoom)
++    }
++
++    private fun smooth(value: Float): Float {
++        val t = value.coerceIn(0f, 1f)
++        return t * t * (3f - 2f * t)
++    }
++}
+diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/tmdb/TmdbSettings.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/tmdb/TmdbSettings.kt
+index 6e21c60..27bf0c1 100644
+--- a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/tmdb/TmdbSettings.kt
++++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/tmdb/TmdbSettings.kt
+@@ -4,5 +4,5 @@ data class TmdbSettings(
+     val enabled: Boolean = false,
+     val apiKey: String = "",
+-    val language: String = "en",
++    val language: String = "ru",
+     val useTrailers: Boolean = true,
+     val useArtwork: Boolean = true,
+diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/tmdb/TmdbSettingsRepository.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/tmdb/TmdbSettingsRepository.kt
+index 0477c47..ad7a6fa 100644
+--- a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/tmdb/TmdbSettingsRepository.kt
++++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/tmdb/TmdbSettingsRepository.kt
+@@ -16,5 +16,5 @@ object TmdbSettingsRepository {
+     private var enabled = false
+     private var apiKey = ""
+-    private var language = "en"
++    private var language = "ru"
+     private var useTrailers = true
+     private var useArtwork = true
+@@ -169,5 +169,5 @@ object TmdbSettingsRepository {
+         apiKey = TmdbSettingsStorage.loadApiKey()?.trim().orEmpty()
+         val storedLanguage = TmdbSettingsStorage.loadLanguage()
+-        language = if (storedLanguage == null) "en" else normalizeLanguage(storedLanguage)
++        language = if (storedLanguage == null) "ru" else normalizeLanguage(storedLanguage)
+         useTrailers = TmdbSettingsStorage.loadUseTrailers() ?: true
+         useArtwork = TmdbSettingsStorage.loadUseArtwork() ?: true
+diff --git a/iosApp/Configuration/Version.xcconfig b/iosApp/Configuration/Version.xcconfig
+index 4616bac..d6055dc 100644
+--- a/iosApp/Configuration/Version.xcconfig
++++ b/iosApp/Configuration/Version.xcconfig
+@@ -1,2 +1,2 @@
+-CURRENT_PROJECT_VERSION=201
+-MARKETING_VERSION=1.0.42
++CURRENT_PROJECT_VERSION=202
++MARKETING_VERSION=1.0.43
