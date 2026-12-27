@@ -877,7 +877,7 @@ index 7932b90..84f1dd1 100644
              verticalAlignment = Alignment.CenterVertically,
              horizontalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.sm)
 diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/detail/MetaDetailsScreen.kt b/app/src/main/java/com/nuvio/tv/ui/screens/detail/MetaDetailsScreen.kt
-index 5add1b4..d1ed9ce 100644
+index 5add1b4..b00c110 100644
 --- a/app/src/main/java/com/nuvio/tv/ui/screens/detail/MetaDetailsScreen.kt
 +++ b/app/src/main/java/com/nuvio/tv/ui/screens/detail/MetaDetailsScreen.kt
 @@ -1062,10 +1062,10 @@ fun MetaDetailsScreen(
@@ -966,7 +966,7 @@ index 5add1b4..d1ed9ce 100644
 @@ -2814,4 +2820,11 @@ private fun MetaDetailsContent(
                                  CastSection(
                                      cast = normalCastMembers,
-+                                    modifier = Modifier.onPreviewKeyEvent { event ->
++                                    modifier = Modifier.onSizeChanged { castSectionHeightPx = it.height }.onPreviewKeyEvent { event ->
 +                                        val key = event.nativeKeyEvent
 +                                        if (hasVisiblePeopleTabs && key.action == KeyEvent.ACTION_DOWN &&
 +                                            key.keyCode == KeyEvent.KEYCODE_DPAD_UP && key.repeatCount == 0) {
@@ -975,6 +975,14 @@ index 5add1b4..d1ed9ce 100644
 +                                    },
                                      listState = castRowListState,
                                      title = if (hasVisiblePeopleTabs) "" else strTabCast,
+@@ -2840,6 +2853,5 @@ private fun MetaDetailsContent(
+                                             member.character.equals("Writer", ignoreCase = true)
+                                         onNavigateToCastDetail(id, member.name, preferCrew, member.photo)
+-                                    },
+-                                    modifier = Modifier.onSizeChanged { castSectionHeightPx = it.height }
++                                    }
+                                 )
+                             }
 diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/detail/MetaDetailsUiState.kt b/app/src/main/java/com/nuvio/tv/ui/screens/detail/MetaDetailsUiState.kt
 index b316f9d..e461e53 100644
 --- a/app/src/main/java/com/nuvio/tv/ui/screens/detail/MetaDetailsUiState.kt
