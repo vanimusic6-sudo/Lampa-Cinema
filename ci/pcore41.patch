@@ -1,0 +1,624 @@
+diff --git a/composeApp/build.gradle.kts b/composeApp/build.gradle.kts
+index b52c138..fcb2b04 100644
+--- a/composeApp/build.gradle.kts
++++ b/composeApp/build.gradle.kts
+@@ -440,5 +440,4 @@ kotlin {
+ 
+             dependencies {
+-                implementation("com.google.mlkit:text-recognition:16.0.1")
+                 implementation(libs.compose.uiToolingPreview)
+                 implementation(libs.androidx.appcompat)
+diff --git a/composeApp/src/androidMain/kotlin/com/nuvio/app/features/player/PlayerEngine.android.kt b/composeApp/src/androidMain/kotlin/com/nuvio/app/features/player/PlayerEngine.android.kt
+index 29b3cb1..d91b2e9 100644
+--- a/composeApp/src/androidMain/kotlin/com/nuvio/app/features/player/PlayerEngine.android.kt
++++ b/composeApp/src/androidMain/kotlin/com/nuvio/app/features/player/PlayerEngine.android.kt
+@@ -1284,11 +1284,4 @@ private fun ExoPlayerSurface(
+     }
+ 
+-    DisposableEffect(playerViewRef,exoPlayer,sourceUrl) {
+-        val filter = playerViewRef?.takeIf { !useYoutubeChunkedPlayback && capsuleClip == null }?.let {
+-            com.nuvio.capsule.PcoreBannerFilter(it) { PlayerSettingsRepository.uiState.value.skipIntroEnabled }
+-        }
+-        onDispose { filter?.close() }
+-    }
+-
+     Box(modifier = modifier) {
+         AndroidView(
+diff --git a/composeApp/src/androidMain/kotlin/com/nuvio/capsule/CapsuleSources.kt b/composeApp/src/androidMain/kotlin/com/nuvio/capsule/CapsuleSources.kt
+index dc85cdc..359d611 100644
+--- a/composeApp/src/androidMain/kotlin/com/nuvio/capsule/CapsuleSources.kt
++++ b/composeApp/src/androidMain/kotlin/com/nuvio/capsule/CapsuleSources.kt
+@@ -854,5 +854,5 @@ internal class CapsuleSources private constructor(context: Context, private val
+         val keywords = SearchQueryPlanner.keywords(clean)
+         val key = type to clean.lowercase().replace('ё', 'е')
+-        titleSearchCache.get(key)?.takeIf { android.os.SystemClock.elapsedRealtime() - it.time < 90_000L }
++        titleSearchCache.get(key)?.takeIf { android.os.SystemClock.elapsedRealtime() - it.time < 240_000L }
+             ?.let { return@supervisorScope it.items }
+ 
+@@ -924,6 +924,8 @@ internal class CapsuleSources private constructor(context: Context, private val
+         val fullMatch = direct.any(::exact)
+         val local = localCharacterHits(type, keywords)
+-        val people = optional { personOrGenre.await() }.orEmpty()
+-            .takeUnless { fullMatch && genre == null }.orEmpty()
++        val people = if (fullMatch && genre == null) {
++            personOrGenre.cancel()
++            emptyList()
++        } else optional { personOrGenre.await() }.orEmpty()
+         val extended = mergeTitleHits(people + local)
+         val fallback = if (!fullMatch && keywords.isNotEmpty() && extended.isEmpty()) {
+@@ -946,5 +948,10 @@ internal class CapsuleSources private constructor(context: Context, private val
+             }.orEmpty()
+         } else emptyList()
+-        val publicMatches = optional { publicTitles.await() }.orEmpty()
++        val publicMatches = if (fullMatch && !publicTitles.isCompleted) {
++            // Do not hold an exact localised hit behind the optional title mirror.
++            val extra = withTimeoutOrNull(250L) { optional { publicTitles.await() } }
++            publicTitles.cancel()
++            extra.orEmpty()
++        } else optional { publicTitles.await() }.orEmpty()
+         val verified = if (type == "tv" && PcoreTitleQuery.matchesNewDaughters(words)) {
+             val row = buildJsonObject {
+@@ -967,5 +974,5 @@ internal class CapsuleSources private constructor(context: Context, private val
+         }.thenByDescending { it.popularity ?: 0.0 }).take(100)
+         cub.remember(ranked)
+-        if (ranked.isNotEmpty()) if (ranked.isNotEmpty()) titleSearchCache.put(key, SearchCache(ranked, android.os.SystemClock.elapsedRealtime()))
++        if (ranked.isNotEmpty()) titleSearchCache.put(key, SearchCache(ranked, android.os.SystemClock.elapsedRealtime()))
+         ranked
+     }
+diff --git a/composeApp/src/androidMain/kotlin/com/nuvio/capsule/CapsuleTrailer.kt b/composeApp/src/androidMain/kotlin/com/nuvio/capsule/CapsuleTrailer.kt
+index 07a9ca7..8ecd054 100644
+--- a/composeApp/src/androidMain/kotlin/com/nuvio/capsule/CapsuleTrailer.kt
++++ b/composeApp/src/androidMain/kotlin/com/nuvio/capsule/CapsuleTrailer.kt
+@@ -34,5 +34,5 @@ internal enum class TrailerProvider(val label: String, val home: String, private
+ }
+ 
+-internal data class TrailerStream(val url: String, val mime: String, val title: String, val provider: TrailerProvider) {
++internal data class TrailerStream(val url: String, val mime: String, val title: String, val provider: TrailerProvider, val height: Int = 0) {
+     val headers get() = mapOf("User-Agent" to TRAILER_AGENT, "Referer" to provider.home, "Accept" to "*/*")
+ }
+@@ -114,5 +114,5 @@ internal class CapsuleTrailer constructor(
+         val failedProviders = failed.map { it.first }.toSet()
+         val providers = TrailerProvider.entries.filterNot { it in failedProviders }.ifEmpty { TrailerProvider.entries.toList() }
+-        val results = PcoreCompletionRace.collect(providers, 350L) { provider ->
++        val results = PcoreCompletionRace.collect(providers, 1050L) { provider ->
+             val search: suspend (String) -> List<Candidate> = when (provider) {
+                 TrailerProvider.OK -> ::okSearch
+@@ -134,16 +134,17 @@ internal class CapsuleTrailer constructor(
+                         (provider to it.first.id) !in failed && attempted.add(it.first.id)
+                     }.take(3)) {
+-                        val resolved = withTimeoutOrNull(5_000L) { safely { resolve(candidate.first) } }.orEmpty()
++                        // A second cut can be better, but never stall a verified result for it.
++                        val improving = winner != null
++                        val resolved = withTimeoutOrNull(if (improving) 550L else 5_000L) { safely { resolve(candidate.first) } }.orEmpty()
+                         android.util.Log.d("PcoreTrailer", "Resolve " + provider.name + " candidates=" + resolved.size)
+-                        // Try each available transport before spending all attempts on MP4 variants.
+-                        val distinct = (resolved.distinctBy { it.mime } + resolved).distinctBy { it.url }
+-                        for (stream in distinct.asSequence().filter { it.url !in excluded && seen.add(it.url) }.take(4)) {
++                        val distinct = resolved.filter { playbackScore(it.height, it.mime, candidate.second) > (winner?.second ?: 0) }
++                        for (stream in distinct.asSequence().filter { it.url !in excluded && seen.add(it.url) }.take(if (improving) 1 else 4)) {
+                             var verified = stream
+-                            when (withTimeoutOrNull(3_500L) { http.probeTrailerMedia(stream) { verified = it } }
++                            when (withTimeoutOrNull(if (improving) 500L else 3_500L) { http.probeTrailerMedia(stream) { verified = it } }
+                                 ?: TrailerHttpPolicy.Decision.STOP) {
+                                 TrailerHttpPolicy.Decision.ACCEPT -> {
+                                     if (verified.url in excluded) continue
+                                     played.put(verified.url, provider to candidate.first.id)
+-                                    winner = verified to candidate.second
++                                    winner = verified to playbackScore(verified.height, verified.mime, candidate.second)
+                                     break
+                                 }
+@@ -152,5 +153,5 @@ internal class CapsuleTrailer constructor(
+                             }
+                         }
+-                        if (winner != null || denied) break
++                        if (denied || improving || (winner?.first?.height ?: 0) >= 2160) break
+                     }
+                     if (winner != null || denied) break
+@@ -182,5 +183,5 @@ internal class CapsuleTrailer constructor(
+     private fun rank(item: Candidate, details: AnimeDetailsDto) =
+         score(item.title, item.duration, details.name, details.nativeTitle, details.date.take(4).toIntOrNull())
+-            ?.let { item to (it + if (item.provider == TrailerProvider.OK) 12 else 0) }
++            ?.let { item to it }
+ 
+     private fun query(title: String, date: String, label: String) =
+@@ -316,6 +317,6 @@ internal class CapsuleTrailer constructor(
+             }
+         }
+-        return links.distinctBy { it.url }.sortedWith(compareByDescending<Link> { it.mime == "video/mp4" }.thenBy { kotlin.math.abs((it.rank.takeIf { height -> height > 0 } ?: 0) - 1080) })
+-            .map { TrailerStream(it.url.toString(), it.mime, item.title, item.provider) }
++        return links.distinctBy { it.url }.sortedWith(compareByDescending<Link> { playbackScore(it.rank, it.mime, 0) }.thenByDescending { it.mime == "video/mp4" })
++            .map { TrailerStream(it.url.toString(), it.mime, item.title, item.provider, it.rank) }
+     }
+ 
+@@ -384,6 +385,17 @@ internal class CapsuleTrailer constructor(
+         private fun clean(value: String) = Normalizer.normalize(value.lowercase(), Normalizer.Form.NFKC).replace('ё', 'е')
+             .replace(Regex("[^\\p{L}\\p{N}]+"), " ").trim().replace(Regex(" +"), " ")
+-        private fun quality(value: String): Int = value.toIntOrNull() ?: when (value.lowercase()) {
+-            "ultra" -> 2160; "quad" -> 1440; "full", "fullhd" -> 1080; "hd" -> 720; "sd" -> 480; "low" -> 360; else -> 0
++        private val heightPattern = Regex("""(?:^|[^0-9])(2160|1440|1080|720|540|480|360|240)(?:[^0-9]|$)""")
++        internal fun playbackScore(height: Int, mime: String, match: Int) = match + when {
++            height >= 2160 -> 73
++            height >= 1440 -> 63
++            height >= 1080 -> 55
++            height >= 720 -> 36
++            height == 0 && mime != "video/mp4" -> 28
++            height >= 480 -> 14
++            height >= 360 -> 6
++            else -> 0
++        }
++        internal fun quality(value: String): Int = heightPattern.find(value)?.groupValues?.get(1)?.toIntOrNull() ?: when (value.trim().lowercase()) {
++            "4k", "uhd", "ultra" -> 2160; "quad" -> 1440; "full", "fullhd" -> 1080; "hd" -> 720; "sd" -> 480; "low" -> 360; else -> 0
+         }
+ 
+@@ -401,5 +413,5 @@ internal class CapsuleTrailer constructor(
+             val years = yearPattern.findAll(text).mapNotNull { it.value.toIntOrNull() }.filter { it.toString() !in match }.toList()
+             if (year != null && years.isNotEmpty() && years.none { kotlin.math.abs(it - year) <= 1 }) return null
+-            return 230 + (if (!teaser) 30 else 0) + (if (year in years) 45 else 0) +
++            return 230 + (if (!teaser) 80 else 0) + (if (year in years) 45 else 0) +
+                 (if (Regex("русск|дубляж|дублиров").containsMatchIn(text)) 40 else 0) +
+                 (if (Regex("официальн|official").containsMatchIn(text)) 35 else 0) + (if (duration in 45..240) 16 else 0)
+diff --git a/composeApp/src/androidMain/kotlin/com/nuvio/capsule/PcoreBannerFilter.kt b/composeApp/src/androidMain/kotlin/com/nuvio/capsule/PcoreBannerFilter.kt
+deleted file mode 100644
+index 83c2db5..0000000
+--- a/composeApp/src/androidMain/kotlin/com/nuvio/capsule/PcoreBannerFilter.kt
++++ /dev/null
+@@ -1,133 +0,0 @@
+-package com.nuvio.capsule
+-
+-import android.graphics.Bitmap
+-import android.graphics.Rect
+-import android.graphics.drawable.BitmapDrawable
+-import android.os.Build
+-import android.os.Handler
+-import android.os.Looper
+-import android.view.PixelCopy
+-import android.view.SurfaceView
+-import androidx.media3.ui.PlayerView
+-import com.google.mlkit.vision.common.InputImage
+-import com.google.mlkit.vision.text.TextRecognition
+-import com.google.mlkit.vision.text.latin.TextRecognizerOptions
+-import kotlin.math.abs
+-
+-/** One small local OCR request at a time. No storage or upload of video frames. */
+-@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+-internal class PcoreBannerFilter(private val view: PlayerView, private val enabled: () -> Boolean) {
+-    private val main = Handler(Looper.getMainLooper())
+-    private var closed = false
+-    private var previous = emptyList<Rect>()
+-    private val masks = mutableListOf<BitmapDrawable>()
+-    private val engine = lazy { TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS) }
+-    private val brand = Regex("""\b(?:1\s*[xх]\s*bet|1\s*win|melbet|mostbet|betboom|fonbet|vavada|pin[- ]?up casino|joycasino|casino|azino777|1xbet|parimatch|winline|leonbet)\b""",RegexOption.IGNORE_CASE)
+-    private var failures = 0
+-    private var generation = 0
+-    private val expire = Runnable { clear() }
+-    private val tick = Runnable { sample() }
+-    private val player = view.player
+-    private val listener = object : androidx.media3.common.Player.Listener {
+-        override fun onPositionDiscontinuity(oldPosition: androidx.media3.common.Player.PositionInfo,
+-            newPosition: androidx.media3.common.Player.PositionInfo, reason: Int) = reset()
+-        override fun onIsPlayingChanged(isPlaying: Boolean) { if (!isPlaying) reset() }
+-    }
+-
+-    init {
+-        if (Build.VERSION.SDK_INT >= 26) {
+-            player?.addListener(listener)
+-            main.postDelayed(tick, 1800)
+-        }
+-    }
+-
+-    private fun clear() {
+-        masks.forEach { view.overlay.remove(it) }
+-        masks.clear()
+-    }
+-
+-    private fun reset() {
+-        generation++
+-        previous = emptyList()
+-        clear()
+-    }
+-
+-    private fun schedule(failed: Boolean = false) {
+-        if (closed) return
+-        failures = if (failed) failures + 1 else 0
+-        if (failed) reset()
+-        if (failures < 3) main.postDelayed(tick, if (failed) 5000L else if (previous.isEmpty()) 2300L else 800L)
+-    }
+-
+-    private fun sample() {
+-        if (closed || Build.VERSION.SDK_INT < 26) return
+-        val surface = view.videoSurfaceView as? SurfaceView ?: return
+-        if (!enabled() || !view.isShown || !surface.holder.surface.isValid || player?.isPlaying != true ||
+-            player.currentMediaItem?.localConfiguration?.drmConfiguration != null || view.width < 240) {
+-            reset()
+-            schedule()
+-            return
+-        }
+-        val frame = try { Bitmap.createBitmap(640,360,Bitmap.Config.ARGB_8888) }
+-        catch (_: OutOfMemoryError) { reset(); return }
+-        val token = generation
+-        fun finish(failed: Boolean) { frame.recycle(); schedule(failed) }
+-        try {
+-            PixelCopy.request(surface, frame, { status ->
+-                if (closed || token != generation || status != PixelCopy.SUCCESS) {
+-                    finish(status != PixelCopy.SUCCESS)
+-                } else try {
+-                    engine.value.process(InputImage.fromBitmap(frame,0)).addOnCompleteListener { result ->
+-                        try {
+-                            if (!closed && generation == token && result.isSuccessful && enabled()) {
+-                                val boxes = result.result.textBlocks.flatMap { it.lines }.mapNotNull { line ->
+-                                    val box = line.boundingBox ?: return@mapNotNull null
+-                                    if (!brand.containsMatchIn(line.text) || box.height() > 64 ||
+-                                        (box.centerY() in 95..265 && box.centerX() in 135..505)) return@mapNotNull null
+-                                    Rect(box).apply { inset(-14,-8) }.takeIf { it.intersect(0,0,640,360) }
+-                                }.take(4)
+-                                clear()
+-                                for (box in boxes) {
+-                                    if (previous.any { Rect.intersects(it,box) && abs(it.centerX()-box.centerX()) < 24 }) {
+-                                        blur(surface, frame, box)
+-                                    }
+-                                }
+-                                previous = boxes
+-                                main.removeCallbacks(expire)
+-                                main.postDelayed(expire,2000L)
+-                            }
+-                        } catch (_: RuntimeException) {
+-                            reset()
+-                        } finally { finish(!result.isSuccessful) }
+-                    }
+-                } catch (_: Exception) { finish(true) }
+-            },main)
+-        } catch (_: Exception) { finish(true) }
+-    }
+-
+-    private fun blur(surface: SurfaceView, frame: Bitmap, region: Rect) {
+-        val src = IntArray(2)
+-        val dst = IntArray(2)
+-        surface.getLocationOnScreen(src)
+-        view.getLocationOnScreen(dst)
+-        fun x(v: Int) = src[0] - dst[0] + v * surface.width / frame.width
+-        fun y(v: Int) = src[1] - dst[1] + v * surface.height / frame.height
+-        val patch = Bitmap.createBitmap(frame,region.left,region.top,region.width(),region.height())
+-        val blurred = Bitmap.createScaledBitmap(patch,6,2,true)
+-        val mask = BitmapDrawable(view.resources,blurred).apply {
+-            setFilterBitmap(true)
+-            setBounds(x(region.left), y(region.top), x(region.right), y(region.bottom))
+-        }
+-        masks.add(mask)
+-        view.overlay.add(mask)
+-    }
+-
+-    fun close() {
+-        closed = true
+-        player?.removeListener(listener)
+-        main.removeCallbacks(tick)
+-        main.removeCallbacks(expire)
+-        reset()
+-        if (engine.isInitialized()) engine.value.close()
+-    }
+-}
+diff --git a/composeApp/src/androidMain/kotlin/com/nuvio/capsule/PcoreBreaks.kt b/composeApp/src/androidMain/kotlin/com/nuvio/capsule/PcoreBreaks.kt
+index 6a8348c..7b671d4 100644
+--- a/composeApp/src/androidMain/kotlin/com/nuvio/capsule/PcoreBreaks.kt
++++ b/composeApp/src/androidMain/kotlin/com/nuvio/capsule/PcoreBreaks.kt
+@@ -28,4 +28,6 @@ internal fun parseBreaks(tags: List<String>, starts: List<Long>, epoch: Long?,
+         }
+     }
++    val dates = mutableMapOf<String, Map<String,String>>()
++    val attrsPattern = Regex("""([A-Z0-9-]+)=("[^"]*"|[^,]+)""")
+     for (tag in tags) {
+         when {
+@@ -33,5 +35,5 @@ internal fun parseBreaks(tags: List<String>, starts: List<Long>, epoch: Long?,
+             paired && (tag == "#EXT-X-CUE-OUT" || tag.startsWith("#EXT-X-CUE-OUT:")) ->
+                 from = starts.getOrNull(index)
+-            paired && tag == "#EXT-X-CUE-IN" -> {
++            paired && (tag == "#EXT-X-CUE-IN" || tag.startsWith("#EXT-X-CUE-IN:")) -> {
+                 val start = from
+                 from = null
+@@ -39,20 +41,31 @@ internal fun parseBreaks(tags: List<String>, starts: List<Long>, epoch: Long?,
+             }
+             epoch != null && tag.startsWith("#EXT-X-DATERANGE:") -> {
+-                val attrs = tag.substringAfter(':').split(',').associate {
+-                    it.substringBefore('=').trim() to it.substringAfter('=').trim('"')
++                val part = attrsPattern.findAll(tag.substringAfter(':')).associate {
++                    it.groupValues[1] to it.groupValues[2].trim('"')
+                 }
+-                if (attrs["CLASS"]?.lowercase() !in setOf("ad","ads","advertisement","ad-break","commercial")
+-                    && "SCTE35-OUT" !in attrs) continue
+-                val start = attrs["START-DATE"]?.let(timestamp) ?: continue
+-                val end = attrs["END-DATE"]?.let(timestamp)
+-                    ?: attrs["DURATION"]?.toDoubleOrNull()?.takeIf { it in 1.0..180.0 }?.let { start + (it*1000).toLong() }
+-                    ?: continue
+-                add(start-epoch, end-epoch)
++                // Some packagers send a second DATERANGE tag with the same ID for the end.
++                val id = part["ID"] ?: ("#" + dates.size)
++                dates[id] = dates[id].orEmpty() + part
+             }
+         }
+     }
++    if (epoch != null) for (attrs in dates.values) {
++        if (attrs["CLASS"]?.lowercase() !in setOf("ad","ads","advertisement","ad-break","commercial",
++                "adbreak","ad_break","commercial-break","com.apple.hls.interstitial.ad")
++            && "SCTE35-OUT" !in attrs) continue
++        val start = attrs["START-DATE"]?.let(timestamp) ?: continue
++        val end = attrs["END-DATE"]?.let(timestamp)
++            ?: attrs["DURATION"]?.toDoubleOrNull()?.takeIf { it in 1.0..180.0 }?.let { start + (it*1000).toLong() }
++            ?: continue
++        add(start-epoch,end-epoch)
++    }
+     val result = mutableListOf<Pair<Long,Long>>()
+     for (range in intervals.distinct().sortedBy { it.first }) {
+-        if (result.isEmpty() || range.first >= result.last().second) result.add(range)
++        val last = result.lastOrNull()
++        if (last == null || range.first > last.second) result.add(range)
++        else {
++            val end = maxOf(last.second,range.second)
++            if (end - last.first <= 180000L) result[result.lastIndex] = last.first to end
++        }
+     }
+     return result
+diff --git a/composeApp/src/androidMain/kotlin/com/nuvio/capsule/SkazPlayback.kt b/composeApp/src/androidMain/kotlin/com/nuvio/capsule/SkazPlayback.kt
+index 074908a..e9383fc 100644
+--- a/composeApp/src/androidMain/kotlin/com/nuvio/capsule/SkazPlayback.kt
++++ b/composeApp/src/androidMain/kotlin/com/nuvio/capsule/SkazPlayback.kt
+@@ -100,5 +100,5 @@ internal class SkazPlayback constructor(
+             }
+         }
+-        private class Playlist(val index: MenuIndex, val voice: Int, val quality: Int, val savedAt: Long)
++        private class Playlist(val indexes: List<MenuIndex>, val voice: Int, val quality: Int, val savedAt: Long)
+         private object Playlists {
+             private val cache = LinkedHashMap<String,Playlist>(4,0.75f,true)
+@@ -109,5 +109,5 @@ internal class SkazPlayback constructor(
+             @Synchronized fun get(key: String, now: Long): Playlist? {
+                 val value = cache[key] ?: return null
+-                if (now < value.savedAt || now - value.savedAt >= 600_000L) {
++                if (now < value.savedAt || now - value.savedAt >= 10_800_000L) {
+                     cache.remove(key)
+                     return null
+@@ -124,11 +124,16 @@ internal class SkazPlayback constructor(
+             val key = playlistKey()
+             val saved = Playlists.get(key, seasonNow()) ?: return null
+-            val index = saved.index
+-            val tasks = index.forEpisode(identity.episode,fields).takeIf { it.isNotEmpty() } ?: return null
+-            if (index.origin !in origins) return null
+-            val videos = sourceVideos(index.origin,index.source,5_200L,tasks)
+-            // A changed dub, missing quality or expired menu triggers full selection.
+-            if (!denied.get() && videos.any { it.voiceOrder() <= saved.voice && it.quality.selectionRank() >= saved.quality }) {
+-                return videos
++            // Reopen authenticated episode calls, never reuse a previous episode's signed media URL.
++            for (index in saved.indexes) {
++                if (index.origin !in origins) continue
++                val tasks = index.forEpisode(identity.episode,fields)
++                if (tasks.isEmpty()) continue
++                val videos = sourceVideos(index.origin,index.source,5_200L,tasks)
++                if (denied.get()) return null
++                if (videos.any { it.voiceOrder() <= saved.voice && it.quality.selectionRank() >= saved.quality }) {
++                    val reordered = listOf(index) + saved.indexes.filterNot { it === index }
++                    Playlists.save(key, Playlist(reordered, saved.voice, saved.quality, seasonNow()))
++                    return videos
++                }
+             }
+             Playlists.discard(key,saved)
+@@ -181,8 +186,10 @@ internal class SkazPlayback constructor(
+                 PcoreSeasonAffinity.put(seasonKey,provider,seasonNow())
+                 val best = result.firstOrNull()
+-                if (fast == null && provider != null && best != null && best.voiceOrder() <= 5) {
+-                    val index = menus[provider]
+-                    if (index != null && index.size > 1) {
+-                        Playlists.save(playlistKey(), Playlist(index, best.voiceOrder(), best.quality.selectionRank(), seasonNow()))
++                if (canIndex && fast == null && provider != null && best != null && best.voiceOrder() <= 7) {
++                    // Cache the winning season directory and one independently probed backup.
++                    val indexes = orderAutomatic(raw).mapNotNull { seasonCandidateProviders[it.id] }
++                        .distinct().mapNotNull { menus[it] }.take(2)
++                    if (indexes.firstOrNull()?.source?.name == provider) {
++                        Playlists.save(playlistKey(), Playlist(indexes, best.voiceOrder(), best.quality.selectionRank(), seasonNow()))
+                     }
+                 }
+diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/MetaDetailsScreen.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/MetaDetailsScreen.kt
+index 591adf4..9f948c0 100644
+--- a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/MetaDetailsScreen.kt
++++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/MetaDetailsScreen.kt
+@@ -546,5 +546,5 @@ fun MetaDetailsScreen(
+                 val entrance = remember(meta.id) { androidx.compose.animation.core.Animatable(0f) }
+                 LaunchedEffect(entrance) {
+-                    entrance.animateTo(1f, androidx.compose.animation.core.tween(300,
++                    entrance.animateTo(1f, androidx.compose.animation.core.tween(210,
+                         easing = androidx.compose.animation.core.CubicBezierEasing(0.18f, 0.76f, 0.20f, 1f)))
+                 }
+@@ -770,5 +770,5 @@ fun MetaDetailsScreen(
+                 val uriHandler = LocalUriHandler.current
+                 val inAppTrailerPlaybackEnabled = AppFeaturePolicy.trailerPlaybackMode == TrailerPlaybackMode.IN_APP
+-                val hasTrailersSection = meta.trailers.isNotEmpty()
++                val hasTrailersSection = false // Playback is offered by the compact hero action.
+                 val trailerScope = rememberCoroutineScope()
+                 var selectedTrailer by remember(meta.id) { mutableStateOf<MetaTrailer?>(null) }
+diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/components/DetailActionButtons.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/components/DetailActionButtons.kt
+index d7168e4..16f93dc 100644
+--- a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/components/DetailActionButtons.kt
++++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/components/DetailActionButtons.kt
+@@ -130,9 +130,4 @@ fun DetailActionButtons(
+         val trailerWidth = if (onTrailer == null) 0.dp else restingSize
+         val trailerSpace = if (onTrailer == null) 0.dp else (trailerWidth + restingGap) * (1f - menuProgress)
+-        val labelMaxWidth = (maxWidth - trailerSpace - (restingSize + restingGap) * fixedSlots -
+-            playIconSize - labelGap - playPadding * 2).coerceAtLeast(0.dp)
+-        val expandedLabelWidth = maxWidth - (expandedSize + expandedGap) * expandedSlots -
+-            playIconSize - labelGap - playPadding * 2
+-
+         Row(
+             modifier = Modifier
+@@ -177,5 +172,5 @@ fun DetailActionButtons(
+                                 MaterialTheme.typography.titleSmall
+                             },
+-                            maxLines = 2,
++                            maxLines = 1,
+                             textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                             overflow = TextOverflow.Ellipsis,
+@@ -187,12 +182,11 @@ fun DetailActionButtons(
+                     val icon = children[0].measure(Constraints(maxWidth = width, maxHeight = height))
+                     val room = (width - icon.width - labelGap.roundToPx() - playPadding.roundToPx() * 2).coerceAtLeast(0)
+-                    val label = children[1].measure(Constraints(maxWidth = minOf(room, labelMaxWidth.roundToPx()), maxHeight = height))
++                    // Measure the full label. A collapsed control is always icon-only.
++                    val label = children[1].measure(Constraints(maxHeight = height))
+                     val gapPx = labelGap.roundToPx()
+-                    val labelSpace = (label.width + gapPx).takeIf { label.width > 0 } ?: 0
+-                    val available = width - icon.width - playPadding.roundToPx() * 2
+-                    val fit = if (labelSpace > 0) (available.toFloat() / labelSpace).coerceIn(0f, 1f) else 0f
+-                    val fraction = fit * if (label.width > expandedLabelWidth.roundToPx()) 1f - menuProgress else 1f
+-                    val alpha = ((fraction - 0.18f) / 0.72f).coerceIn(0f, 1f)
+-                    val iconX = ((width - icon.width - labelSpace * fraction) / 2f).roundToInt()
++                    val canFit = label.width <= room && label.height <= height
++                    val fraction = if (canFit && !actionsExpanded) (1f - menuProgress * 2f).coerceIn(0f,1f) else 0f
++                    val alpha = fraction
++                    val iconX = ((width - icon.width - (label.width + gapPx) * fraction) / 2f).roundToInt()
+                     layout(width, height) {
+                         icon.placeRelative(iconX, (height - icon.height) / 2)
+diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/player/ChapterSkipIntervals.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/player/ChapterSkipIntervals.kt
+index 74dca4c..b48862d 100644
+--- a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/player/ChapterSkipIntervals.kt
++++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/player/ChapterSkipIntervals.kt
+@@ -90,5 +90,6 @@ internal object ChapterSkipIntervals {
+             "ранее в сериале", "в предыдущих сериях", "ранее" -> return ChapterType.RECAP
+             "реклама", "рекламная пауза", "рекламный блок", "рекламная вставка",
+-            "ad", "ads", "advertisement", "ad break", "commercial", "commercial break" -> return ChapterType.AD
++            "преролл", "мидролл", "рекламная интеграция", "рекламный ролик", "рекламная заставка",
++            "ad", "ads", "advertisement", "ad break", "commercial", "commercial break", "pre-roll ad", "mid-roll ad" -> return ChapterType.AD
+         }
+         if (POST_CREDITS_PATTERN.containsMatchIn(title)) return ChapterType.POST_CREDITS
+diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/player/OpeningOverlay.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/player/OpeningOverlay.kt
+index 30fb75c..1d7dc32 100644
+--- a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/player/OpeningOverlay.kt
++++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/player/OpeningOverlay.kt
+@@ -3,9 +3,5 @@ package com.nuvio.app.features.player
+ import androidx.compose.animation.Crossfade
+ import androidx.compose.animation.core.LinearEasing
+-import androidx.compose.animation.core.RepeatMode
+-import androidx.compose.animation.core.animateFloat
+ import androidx.compose.animation.core.animateFloatAsState
+-import androidx.compose.animation.core.infiniteRepeatable
+-import androidx.compose.animation.core.rememberInfiniteTransition
+ import androidx.compose.animation.core.tween
+ import androidx.compose.foundation.background
+@@ -73,14 +69,5 @@ internal fun OpeningOverlay(
+         label = "openingOverlayContentAlpha",
+     )
+-    val pulse = rememberInfiniteTransition(label = "openingOverlayContentPulse")
+-    val contentScale by pulse.animateFloat(
+-        initialValue = 1f,
+-        targetValue = 1.04f,
+-        animationSpec = infiniteRepeatable(
+-            animation = tween(durationMillis = 2000, easing = LinearEasing),
+-            repeatMode = RepeatMode.Reverse,
+-        ),
+-        label = "openingOverlayContentScale",
+-    )
++    val contentScale = 1f
+     var logoLoadError by remember(logo) { mutableStateOf(false) }
+     val logoUrl = logo?.takeIf { it.isNotBlank() }
+@@ -132,14 +119,17 @@ internal fun OpeningOverlay(
+         )
+ 
+-        val targetProgress = progress?.coerceIn(0f, 1f)
++        // Reserve the first third for discovery, where no byte count exists.
++        var searching by remember { mutableStateOf(false) }
++        androidx.compose.runtime.LaunchedEffect(Unit) { searching = true }
++        val targetFill = progress?.let { 0.36f + 0.64f * it.coerceIn(0f, 1f) }
++            ?: if (searching) 0.36f else 0.04f
+         val animatedProgress by animateFloatAsState(
+-            targetValue = targetProgress ?: 0f,
++            targetValue = targetFill,
+             animationSpec = tween(
+-                durationMillis = if ((targetProgress ?: 0f) >= 0.999f) 160 else 400,
+-                easing = LinearEasing,
+-            ),
+-            label = "openingOverlayP2pProgress",
++                durationMillis = if (progress == null) 6500 else if (targetFill >= 0.999f) 160 else 320,
++                easing = androidx.compose.animation.core.LinearOutSlowInEasing
++            ), label = "streamOpeningFill"
+         )
+-        val progressActive = targetProgress != null
++        val progressActive = true
+         Layout(
+             modifier = Modifier
+diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/player/PlayerSettingsRepository.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/player/PlayerSettingsRepository.kt
+index 6d59372..361a89d 100644
+--- a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/player/PlayerSettingsRepository.kt
++++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/player/PlayerSettingsRepository.kt
+@@ -97,5 +97,5 @@ data class PlayerSettingsUiState(
+     val introDbApiKey: String = "",
+     val introSubmitEnabled: Boolean = false,
+-    val streamAutoPlayNextEpisodeEnabled: Boolean = false,
++    val streamAutoPlayNextEpisodeEnabled: Boolean = true,
+     val streamAutoPlayNextEpisodeFallbackEnabled: Boolean = true,
+     val streamAutoPlayPreferBingeGroup: Boolean = true,
+@@ -104,5 +104,5 @@ data class PlayerSettingsUiState(
+     val nextEpisodeThresholdPercent: Float = 99f,
+     val nextEpisodeThresholdMinutesBeforeEnd: Float = 2f,
+-    val preloadNextEpisodeSources: Boolean = false,
++    val preloadNextEpisodeSources: Boolean = true,
+     val useLibass: Boolean = true,
+     val libassRenderType: String = "CUES",
+@@ -212,5 +212,5 @@ object PlayerSettingsRepository {
+     private var introDbApiKey = ""
+     private var introSubmitEnabled = false
+-    private var streamAutoPlayNextEpisodeEnabled = false
++    private var streamAutoPlayNextEpisodeEnabled = true
+     private var streamAutoPlayNextEpisodeFallbackEnabled = true
+     private var streamAutoPlayPreferBingeGroup = true
+@@ -219,5 +219,5 @@ object PlayerSettingsRepository {
+     private var nextEpisodeThresholdPercent = 99f
+     private var nextEpisodeThresholdMinutesBeforeEnd = 2f
+-    private var preloadNextEpisodeSources = false
++    private var preloadNextEpisodeSources = true
+     private var useLibass = true
+     private var libassRenderType = "OVERLAY_OPEN_GL"
+@@ -315,5 +315,5 @@ object PlayerSettingsRepository {
+         introDbApiKey = ""
+         introSubmitEnabled = false
+-        streamAutoPlayNextEpisodeEnabled = false
++        streamAutoPlayNextEpisodeEnabled = true
+         streamAutoPlayNextEpisodeFallbackEnabled = true
+         streamAutoPlayPreferBingeGroup = true
+@@ -322,5 +322,5 @@ object PlayerSettingsRepository {
+         nextEpisodeThresholdPercent = 99f
+         nextEpisodeThresholdMinutesBeforeEnd = 2f
+-        preloadNextEpisodeSources = false
++        preloadNextEpisodeSources = true
+         useLibass = true
+         libassRenderType = "OVERLAY_OPEN_GL"
+@@ -491,5 +491,5 @@ object PlayerSettingsRepository {
+         introDbApiKey = PlayerSettingsStorage.loadIntroDbApiKey() ?: ""
+         introSubmitEnabled = PlayerSettingsStorage.loadIntroSubmitEnabled() ?: false
+-        streamAutoPlayNextEpisodeEnabled = PlayerSettingsStorage.loadStreamAutoPlayNextEpisodeEnabled() ?: false
++        streamAutoPlayNextEpisodeEnabled = PlayerSettingsStorage.loadStreamAutoPlayNextEpisodeEnabled() ?: true
+         streamAutoPlayNextEpisodeFallbackEnabled = PlayerSettingsStorage.loadStreamAutoPlayNextEpisodeFallbackEnabled() ?: true
+         streamAutoPlayPreferBingeGroup = PlayerSettingsStorage.loadStreamAutoPlayPreferBingeGroup() ?: true
+@@ -500,5 +500,5 @@ object PlayerSettingsRepository {
+         nextEpisodeThresholdPercent = PlayerSettingsStorage.loadNextEpisodeThresholdPercent() ?: 99f
+         nextEpisodeThresholdMinutesBeforeEnd = PlayerSettingsStorage.loadNextEpisodeThresholdMinutesBeforeEnd() ?: 2f
+-        preloadNextEpisodeSources = PlayerSettingsStorage.loadPreloadNextEpisodeSources() ?: false
++        preloadNextEpisodeSources = PlayerSettingsStorage.loadPreloadNextEpisodeSources() ?: true
+         useLibass = PlayerSettingsStorage.loadUseLibass() ?: true
+         libassRenderType = PlayerSettingsStorage.loadLibassRenderType() ?: "CUES"
+diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/search/SearchScreen.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/search/SearchScreen.kt
+index f593d1b..83a1431 100644
+--- a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/search/SearchScreen.kt
++++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/search/SearchScreen.kt
+@@ -164,8 +164,8 @@ fun SearchScreen(
+         } else {
+             lastRequestedQuery = null
+-            delay(240)
++            delay(180)
+             if (addonManifestsLoading) {
+                 // Give pending manifests a chance to change the request set.
+-                delay(1800)
++                delay(400)
+             }
+             lastRequestedQuery = normalizedQuery
+diff --git a/iosApp/Configuration/Version.xcconfig b/iosApp/Configuration/Version.xcconfig
+index 36ab234..6a4fe52 100644
+--- a/iosApp/Configuration/Version.xcconfig
++++ b/iosApp/Configuration/Version.xcconfig
+@@ -1,2 +1,2 @@
+-CURRENT_PROJECT_VERSION=199
+-MARKETING_VERSION=1.0.40
++CURRENT_PROJECT_VERSION=200
++MARKETING_VERSION=1.0.41
