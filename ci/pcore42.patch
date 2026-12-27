@@ -1,0 +1,286 @@
+diff --git a/app/build.gradle.kts b/app/build.gradle.kts
+index 4754c34..71001f2 100644
+--- a/app/build.gradle.kts
++++ b/app/build.gradle.kts
+@@ -136,6 +136,6 @@ android {
+         minSdk = 24
+         targetSdk = 36
+-        versionCode = 1121
+-        versionName = "1.1.41"
++        versionCode = 1122
++        versionName = "1.1.42"
+ 
+         buildConfigField("String", "PARENTAL_GUIDE_API_URL", "\"${localProperties.getProperty("PARENTAL_GUIDE_API_URL", "")}\"")
+diff --git a/app/src/main/java/com/nuvio/capsule/CapsuleTrailer.kt b/app/src/main/java/com/nuvio/capsule/CapsuleTrailer.kt
+index baddf7c..40158f0 100644
+--- a/app/src/main/java/com/nuvio/capsule/CapsuleTrailer.kt
++++ b/app/src/main/java/com/nuvio/capsule/CapsuleTrailer.kt
+@@ -53,5 +53,5 @@ internal class CapsuleTrailer constructor(
+     private var vk: Pair<String, Long>? = null
+ 
+-    private data class Candidate(val provider: TrailerProvider, val id: String, val title: String, val duration: Int, val details: JsonObject? = null)
++    private data class Candidate(val provider: TrailerProvider, val id: String, val title: String, val duration: Int, val details: JsonObject? = null, val audio: String = "")
+     private data class Link(val url: HttpUrl, val rank: Int, val mime: String)
+ 
+@@ -81,7 +81,10 @@ internal class CapsuleTrailer constructor(
+             // valid slow result when an invalid fast URL is returned.
+             withTimeoutOrNull(14_000L) {
+-                for (term in queries) {
+-                    val ranked = withTimeoutOrNull(4_500L) { safely { search(term) } }.orEmpty()
+-                        .mapNotNull { rank(it, details) }.sortedByDescending { it.second }
++                val primary = queries.take(if (details.nativeTitle.isNullOrBlank()) 1 else 2)
++                for (terms in listOf(primary, queries.drop(primary.size)).filter { it.isNotEmpty() }) {
++                    val ranked = PcoreCompletionRace.collect(terms, 850L) { term ->
++                        withTimeoutOrNull(4_500L) { safely { search(term) } }.orEmpty()
++                            .mapNotNull { rank(it, details) }
++                    }.sortedByDescending { it.second }.distinctBy { it.first.id }
+                     android.util.Log.d("PcoreTrailer", "Search " + provider.name + " candidates=" + ranked.size)
+                     for (candidate in ranked.asSequence().filter {
+@@ -90,10 +93,10 @@ internal class CapsuleTrailer constructor(
+                         // A second cut can be better, but never stall a verified result for it.
+                         val improving = winner != null
+-                        val resolved = withTimeoutOrNull(if (improving) 550L else 5_000L) { safely { resolve(candidate.first) } }.orEmpty()
++                        val resolved = withTimeoutOrNull(if (improving) 650L else 5_000L) { safely { resolve(candidate.first) } }.orEmpty()
+                         android.util.Log.d("PcoreTrailer", "Resolve " + provider.name + " candidates=" + resolved.size)
+                         val distinct = resolved.filter { playbackScore(it.height, it.mime, candidate.second) > (winner?.second ?: 0) }
+                         for (stream in distinct.asSequence().filter { it.url !in excluded && seen.add(it.url) }.take(if (improving) 1 else 4)) {
+                             var verified = stream
+-                            when (withTimeoutOrNull(if (improving) 500L else 3_500L) { http.probeTrailerMedia(stream) { verified = it } }
++                            when (withTimeoutOrNull(if (improving) 750L else 3_500L) { http.probeTrailerMedia(stream) { verified = it } }
+                                 ?: TrailerHttpPolicy.Decision.STOP) {
+                                 TrailerHttpPolicy.Decision.ACCEPT -> {
+@@ -107,5 +110,6 @@ internal class CapsuleTrailer constructor(
+                             }
+                         }
+-                        if (denied || improving || (winner?.first?.height ?: 0) >= 2160) break
++                        if (denied || (winner?.first?.height ?: 0) >= 2160 &&
++                            languageBonus(clean(candidate.first.title), candidate.first.audio) == 42) break
+                     }
+                     if (winner != null || denied) break
+@@ -136,5 +140,5 @@ internal class CapsuleTrailer constructor(
+ 
+     private fun rank(item: Candidate, details: AnimeDetailsDto) =
+-        score(item.title, item.duration, details.name, details.nativeTitle, details.date.take(4).toIntOrNull())
++        score(item.title, item.duration, details.name, details.nativeTitle, details.date.take(4).toIntOrNull(), item.audio)
+             ?.let { item to it }
+ 
+@@ -154,5 +158,5 @@ internal class CapsuleTrailer constructor(
+             val id = movie.str("id").takeIf { it.matches(Regex("-?[0-9]{1,20}")) } ?: return@mapNotNull null
+             if (movie.str("blocked") in setOf("1", "true") || movie.str("provider").replace("_", "").uppercase() !in setOf("", "UPLOADEDODKL", "LIVETVAPP")) return@mapNotNull null
+-            Candidate(TrailerProvider.OK, id, row.str("name").ifBlank { movie.str("title") }, (movie.str("duration").toIntOrNull() ?: 0).let { if (it > 1000) it / 1000 else it })
++            Candidate(TrailerProvider.OK, id, row.str("name").ifBlank { movie.str("title") }, (movie.str("duration").toIntOrNull() ?: 0).let { if (it > 1000) it / 1000 else it }, audio = audioTag(movie))
+         }
+     }
+@@ -169,5 +173,5 @@ internal class CapsuleTrailer constructor(
+             val id = link.pathSegments.lastOrNull { it.isNotBlank() }?.takeIf(videoId::matches) ?: return@mapNotNull null
+             val video = row.obj("video")
+-            Candidate(TrailerProvider.DZEN, id, row.str("title"), video?.str("duration")?.toIntOrNull() ?: 0, video)
++            Candidate(TrailerProvider.DZEN, id, row.str("title"), video?.str("duration")?.toIntOrNull() ?: 0, video, audioTag(video))
+         }
+         if (hits.isNotEmpty()) return hits
+@@ -204,5 +208,5 @@ internal class CapsuleTrailer constructor(
+             val video = row.obj("video") ?: row
+             val id = "${video.str("owner_id")}_${video.str("id")}".takeIf(vkId::matches) ?: return@mapNotNull null
+-            Candidate(TrailerProvider.VK, id, video.str("title"), video.str("duration").toIntOrNull() ?: 0, video.obj("files"))
++            Candidate(TrailerProvider.VK, id, video.str("title"), video.str("duration").toIntOrNull() ?: 0, video.obj("files"), audioTag(video))
+         }
+     }
+@@ -336,13 +340,29 @@ internal class CapsuleTrailer constructor(
+             .replace(Regex("[^\\p{L}\\p{N}]+"), " ").trim().replace(Regex(" +"), " ")
+         private val heightPattern = Regex("""(?:^|[^0-9])(2160|1440|1080|720|540|480|360|240)(?:[^0-9]|$)""")
++        private val audioKeys = listOf("audio_language", "audioLanguage", "audio_lang", "audioLang")
++        private fun audioTag(row: JsonObject?) = audioKeys.firstNotNullOfOrNull {
++            row?.str(it)?.takeIf(String::isNotBlank)
++        }.orEmpty()
++        private val ruLabel = Regex("""(?:^| )(?:русск[а-я]*|рус|ru|rus|russian|дубляж[а-я]*|дублирован[а-я]*|на русском)(?: |$)""")
++        private val otherAudio = Regex("""(?:^| )(?:англ[а-я]*|english|eng|en|укр[а-я]*|оригинал|без перевода|без дубляжа|субтитр[а-я]*|сабы|subtitles?|subbed|subs|sub)(?: |$)""")
++        private val official = Regex("официальн|official")
++        private fun languageBonus(label: String, audio: String): Int {
++            val tag = clean(audio).substringBefore(' ')
++            if (tag in setOf("ru","rus","russian","рус","русский")) return 42
++            if (tag in setOf("en","eng","english","uk","ukr","de","deu","fr","fra","ja","jpn","es","spa")) return 0
++            if (otherAudio.containsMatchIn(label)) return 0
++            if (ruLabel.containsMatchIn(label)) return 42
++            return if ("трейлер" in label || "тизер" in label) 7 else 0
++        }
++        // One quality step costs less than a labelled Russian dub. Two steps take precedence.
+         internal fun playbackScore(height: Int, mime: String, match: Int) = match + when {
+-            height >= 2160 -> 73
+-            height >= 1440 -> 63
+-            height >= 1080 -> 55
+-            height >= 720 -> 36
+-            height == 0 && mime != "video/mp4" -> 28
+-            height >= 480 -> 14
+-            height >= 360 -> 6
+-            else -> 0
++            height >= 2160 -> 98
++            height >= 1440 -> 73
++            height >= 1080 -> 48
++            height >= 720 -> 24
++            height == 0 && mime != "video/mp4" -> 18
++            height >= 480 -> 0
++            height >= 360 -> -24
++            else -> -36
+         }
+         internal fun quality(value: String): Int = heightPattern.find(value)?.groupValues?.get(1)?.toIntOrNull() ?: when (value.trim().lowercase()) {
+@@ -350,5 +370,5 @@ internal class CapsuleTrailer constructor(
+         }
+ 
+-        internal fun score(raw: String, duration: Int, title: String, original: String?, year: Int?): Int? {
++        internal fun score(raw: String, duration: Int, title: String, original: String?, year: Int?, audio: String = ""): Int? {
+             val text = clean(org.jsoup.parser.Parser.unescapeEntities(raw, false))
+             if (!trailerWords.containsMatchIn(text) || misleading.containsMatchIn(text)) return null
+@@ -363,7 +383,8 @@ internal class CapsuleTrailer constructor(
+             val years = yearPattern.findAll(text).mapNotNull { it.value.toIntOrNull() }.filter { it.toString() !in match }.toList()
+             if (year != null && years.isNotEmpty() && years.none { kotlin.math.abs(it - year) <= 1 }) return null
+-            return 230 + (if (!teaser) 80 else 0) + (if (year in years) 45 else 0) +
+-                (if (Regex("русск|дубляж|дублиров").containsMatchIn(text)) 40 else 0) +
+-                (if (Regex("официальн|official").containsMatchIn(text)) 35 else 0) + (if (duration in 45..240) 16 else 0)
++            val label = text.replace(match, " ")
++            return 230 + (if (!teaser) 200 else 0) + languageBonus(label, audio) +
++                (if (year in years) 2 else 0) + (if (official.containsMatchIn(label)) 2 else 0) +
++                (if (duration in 45..240) 1 else 0)
+         }
+     }
+diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/detail/MetaDetailsScreen.kt b/app/src/main/java/com/nuvio/tv/ui/screens/detail/MetaDetailsScreen.kt
+index 272f467..5add1b4 100644
+--- a/app/src/main/java/com/nuvio/tv/ui/screens/detail/MetaDetailsScreen.kt
++++ b/app/src/main/java/com/nuvio/tv/ui/screens/detail/MetaDetailsScreen.kt
+@@ -2463,5 +2463,6 @@ private fun MetaDetailsContent(
+                                     val moved = listState.firstVisibleItemIndex != beforeIndex ||
+                                         kotlin.math.abs(listState.firstVisibleItemScrollOffset - beforeOffset) > 2
+-                                    if (moved || listState.isScrollInProgress || !listState.canScrollForward) {
++                                    if (moved || tapScroll.lastDownAt != now || tapScroll.lastKey != KeyEvent.KEYCODE_DPAD_DOWN ||
++                                        detailFastScrolling || listState.isScrollInProgress || !listState.canScrollForward) {
+                                         return@launch
+                                     }
+@@ -2472,5 +2473,7 @@ private fun MetaDetailsContent(
+                                         else -> remaining.toFloat()
+                                     }
+-                                    listState.scroll { scrollBy(step) }
++                                    val bounded = minOf(step, with(localDensity) { 160.dp.toPx() })
++                                    listState.animateScrollBy(bounded, tween(durationMillis = 205,
++                                        easing = androidx.compose.animation.core.FastOutSlowInEasing))
+                                 }
+                             }
+@@ -3426,5 +3429,5 @@ private fun BackdropLayer(
+             else -> 1f
+         },
+-        animationSpec = tween(durationMillis = if (isScrolledPastHero) 220 else 360),
++        animationSpec = tween(durationMillis = if (isScrolledPastHero) 165 else 240),
+         label = "backdropFade"
+     )
+@@ -3436,10 +3439,10 @@ private fun BackdropLayer(
+             else -> 1f
+         },
+-        animationSpec = tween(durationMillis = if (isScrolledPastHero) 220 else 360),
++        animationSpec = tween(durationMillis = if (isScrolledPastHero) 165 else 240),
+         label = "trailerFade"
+     )
+     val gradientAlphaState = animateFloatAsState(
+         targetValue = if ((isTrailerPlaying && isTrailerRendered) || isScrolledPastHero) 0f else 1f,
+-        animationSpec = tween(durationMillis = if (isScrolledPastHero) 220 else 360),
++        animationSpec = tween(durationMillis = if (isScrolledPastHero) 165 else 240),
+         label = "gradientFade"
+     )
+diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/home/ModernHomeRows.kt b/app/src/main/java/com/nuvio/tv/ui/screens/home/ModernHomeRows.kt
+index ea24bb8..70f7641 100644
+--- a/app/src/main/java/com/nuvio/tv/ui/screens/home/ModernHomeRows.kt
++++ b/app/src/main/java/com/nuvio/tv/ui/screens/home/ModernHomeRows.kt
+@@ -665,6 +665,6 @@ internal fun ModernRowSection(
+         LaunchedEffect(
+             row.key,
+-            isActiveRow(),
+-            isVerticalRowsScrollingState.value,
++            rowListState,
++            isVerticalRowsScrollingState,
+             useLandscapePosters,
+             alwaysShowLandscapeClearlogo,
+@@ -679,7 +679,5 @@ internal fun ModernRowSection(
+             blurUnwatchedEpisodes
+         ) {
+-            if (MemoryBudget.isLowRamTier || !isActiveRow() || isVerticalRowsScrollingState.value) return@LaunchedEffect
+-            delay(150)
+-            if (!isActiveRow() || isVerticalRowsScrollingState.value) return@LaunchedEffect
++            if (MemoryBudget.isLowRamTier) return@LaunchedEffect
+             val cwWidthPx = with(density) {
+                 continueWatchingArtworkWidth(
+@@ -743,5 +741,5 @@ internal fun ModernRowSection(
+             // Visible items already have an active Coil request.
+             snapshotFlow {
+-                if (isRowScrollingState.value) null
++                if (!isActiveRow() || isVerticalRowsScrollingState.value || isRowScrollingState.value) null
+                 else rowListState.layoutInfo.visibleItemsInfo.lastOrNull()?.index
+             }
+@@ -749,5 +747,5 @@ internal fun ModernRowSection(
+                 .collectLatest { lastVisibleIndex ->
+                     if (lastVisibleIndex == null) return@collectLatest
+-                    delay(65)
++                    delay(110)
+                     if (!isActiveRow() || isVerticalRowsScrollingState.value) return@collectLatest
+                     val currentItems = currentRowState.value.items.list
+@@ -1177,5 +1175,5 @@ private fun ModernCarouselCard(
+             val builder = ImageRequest.Builder(context)
+                 .data(it)
+-                .crossfade(if (showExpandedPreview && !MemoryBudget.isLowRamTier) 140 else 0)
++                .crossfade(if ((showExpandedPreview || previousArtworkKey[0] != null) && !MemoryBudget.isLowRamTier) 155 else 0)
+                 .memoryCacheKey("${it}_${requestWidthPx}x${requestHeightPx}_v$revalidationKey")
+                 .size(width = requestWidthPx, height = requestHeightPx)
+diff --git a/app/src/main/java/com/nuvio/tv/ui/util/DpadFastScrollModifier.kt b/app/src/main/java/com/nuvio/tv/ui/util/DpadFastScrollModifier.kt
+index 1ad7e56..4a22398 100644
+--- a/app/src/main/java/com/nuvio/tv/ui/util/DpadFastScrollModifier.kt
++++ b/app/src/main/java/com/nuvio/tv/ui/util/DpadFastScrollModifier.kt
+@@ -26,5 +26,5 @@ import kotlinx.coroutines.launch
+  * tearing on typical TV refresh rates.
+  */
+-private const val DEFAULT_VERTICAL_VELOCITY_DP_PER_SEC = 3200f
++private const val DEFAULT_VERTICAL_VELOCITY_DP_PER_SEC = 2050f
+ 
+ /**
+@@ -39,7 +39,7 @@ private const val DEFAULT_END_TIMEOUT_MS = 160L
+  * Upper bound on a single frame's delta so a long frame stall (GC, layout
+  * thrash) can't teleport the list by hundreds of dp on the next frame.
+- * Roughly three frames at 60 Hz.
++ * Roughly two frames at 60 Hz.
+  */
+-private const val DEFAULT_MAX_FRAME_DT_SEC = 0.048f
++private const val DEFAULT_MAX_FRAME_DT_SEC = 0.033f
+ 
+ private enum class FastScrollMode { None, Vertical }
+@@ -210,4 +210,5 @@ fun Modifier.dpadVerticalFastScroll(
+                         scrollableState.scroll {
+                             var lastFrame = withFrameNanos { it }
++                            var ramp = 0f
+                             while (true) {
+                                 val now = withFrameNanos { it }
+@@ -218,5 +219,6 @@ fun Modifier.dpadVerticalFastScroll(
+                                 if (sign > 0 && shouldHaltForward()) break
+ 
+-                                val delta = sign * velocityPxPerSec * dtSec
++                                ramp = (ramp + dtSec / 0.22f).coerceAtMost(1f)
++                                val delta = sign * velocityPxPerSec * dtSec * (0.36f + 0.64f * ramp)
+                                 val consumed = scrollBy(delta)
+                                 if (consumed == 0f && delta != 0f) break
+diff --git a/app/src/test/java/com/nuvio/capsule/TrailerHttpPolicyTest.kt b/app/src/test/java/com/nuvio/capsule/TrailerHttpPolicyTest.kt
+index cfd4f72..5e381f1 100644
+--- a/app/src/test/java/com/nuvio/capsule/TrailerHttpPolicyTest.kt
++++ b/app/src/test/java/com/nuvio/capsule/TrailerHttpPolicyTest.kt
+@@ -6,4 +6,18 @@ import com.nuvio.capsule.TrailerHttpPolicy.Decision
+ 
+ class TrailerHttpPolicyTest {
++    @Test fun preferRussianUnlessQualityGapIsLarge() {
++        fun rank(label: String, height: Int, audio: String = "") = CapsuleTrailer.playbackScore(
++            height, "video/mp4", checkNotNull(CapsuleTrailer.score("Дюна " + label, 120, "Дюна", "Dune", 2021, audio)))
++        val ru = "русский трейлер"
++        val en = "official trailer 2021"
++        check(rank(ru, 720) > rank(en, 1080))
++        check(rank(ru, 1080) > rank(ru, 720))
++        check(rank(ru, 480) < rank(en, 1080))
++        check(rank(ru, 1080) < rank(en, 2160))
++        check(rank(ru, 720) > rank("трейлер с русскими субтитрами", 1080))
++        check(rank(en, 720, "ru-RU") > rank(ru, 1080, "en"))
++        check(rank("тизер RU", 2160) < rank(en, 480))
++    }
++
+     @Test fun compareQualityAfterRelevance() {
+         assertEquals(2160, CapsuleTrailer.quality("4K"))
