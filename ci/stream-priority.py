@@ -92,3 +92,9 @@ changes = Path(__file__).with_name("pcore42.patch").resolve()
 subprocess.run(["patch", "--batch", "--fuzz=0", "--forward", "-p1", "-i", str(changes)], cwd=root, check=True)
 changes = Path(__file__).with_name("pcore43.patch").resolve()
 subprocess.run(["patch", "--batch", "--fuzz=0", "--forward", "-p1", "-i", str(changes)], cwd=root, check=True)
+changes = Path(__file__).with_name("pcore44.patch").resolve()
+subprocess.run(["patch", "--batch", "--fuzz=0", "--forward", "-p1", "-i", str(changes)], cwd=root, check=True)
+import zipfile
+for part in range(2):
+    with zipfile.ZipFile(Path(__file__).with_name(f"art44-{part}.zip")) as bundle:
+        bundle.extractall(root)
