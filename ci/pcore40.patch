@@ -9,7 +9,7 @@ index fcb2b04..b52c138 100644
                  implementation(libs.compose.uiToolingPreview)
                  implementation(libs.androidx.appcompat)
 diff --git a/composeApp/src/androidMain/kotlin/com/nuvio/app/features/player/PlayerEngine.android.kt b/composeApp/src/androidMain/kotlin/com/nuvio/app/features/player/PlayerEngine.android.kt
-index 2453cf3..1828d51 100644
+index 2453cf3..29b3cb1 100644
 --- a/composeApp/src/androidMain/kotlin/com/nuvio/app/features/player/PlayerEngine.android.kt
 +++ b/composeApp/src/androidMain/kotlin/com/nuvio/app/features/player/PlayerEngine.android.kt
 @@ -1008,4 +1008,8 @@ private fun ExoPlayerSurface(
@@ -40,12 +40,20 @@ index 2453cf3..1828d51 100644
 +            mpv.command("seek", (positionMs.coerceAtLeast(0L) / 1000.0).toString(), "absolute+exact")
          }
      }
+@@ -2712,5 +2723,6 @@ private fun ExoPlayer.extractAudioTracks(context: Context): List<AudioTrack> {
+         if (group.type != C.TRACK_TYPE_AUDIO) continue
+         val format = group.mediaTrackGroup.getFormat(0)
+-        val label = trackNameProvider.getTrackName(format).takeIf { it.isNotBlank() }
++        val label = format.label?.takeIf { markedRussianDub(it, format.language) }
++            ?: trackNameProvider.getTrackName(format).takeIf { it.isNotBlank() }
+             ?: runBlocking { getString(Res.string.compose_player_track_number, idx + 1) }
+         tracks.add(
 diff --git a/composeApp/src/androidMain/kotlin/com/nuvio/capsule/PcoreBannerFilter.kt b/composeApp/src/androidMain/kotlin/com/nuvio/capsule/PcoreBannerFilter.kt
 new file mode 100644
-index 0000000..232eae3
+index 0000000..83c2db5
 --- /dev/null
 +++ b/composeApp/src/androidMain/kotlin/com/nuvio/capsule/PcoreBannerFilter.kt
-@@ -0,0 +1,130 @@
+@@ -0,0 +1,133 @@
 +package com.nuvio.capsule
 +
 +import android.graphics.Bitmap
@@ -116,7 +124,8 @@ index 0000000..232eae3
 +            schedule()
 +            return
 +        }
-+        val frame = Bitmap.createBitmap(640,360,Bitmap.Config.ARGB_8888)
++        val frame = try { Bitmap.createBitmap(640,360,Bitmap.Config.ARGB_8888) }
++        catch (_: OutOfMemoryError) { reset(); return }
 +        val token = generation
 +        fun finish(failed: Boolean) { frame.recycle(); schedule(failed) }
 +        try {
@@ -143,6 +152,8 @@ index 0000000..232eae3
 +                                main.removeCallbacks(expire)
 +                                main.postDelayed(expire,2000L)
 +                            }
++                        } catch (_: RuntimeException) {
++                            reset()
 +                        } finally { finish(!result.isSuccessful) }
 +                    }
 +                } catch (_: Exception) { finish(true) }
@@ -242,28 +253,53 @@ index 0000000..6a8348c
 +    return result
 +}
 diff --git a/composeApp/src/androidMain/kotlin/com/nuvio/capsule/PcoreVoicePriority.kt b/composeApp/src/androidMain/kotlin/com/nuvio/capsule/PcoreVoicePriority.kt
-index 5a3a9ca..1c0da11 100644
+index 5a3a9ca..3a554a8 100644
 --- a/composeApp/src/androidMain/kotlin/com/nuvio/capsule/PcoreVoicePriority.kt
 +++ b/composeApp/src/androidMain/kotlin/com/nuvio/capsule/PcoreVoicePriority.kt
-@@ -4,4 +4,6 @@ internal object PcoreVoicePriority {
+@@ -2,17 +2,26 @@ package com.nuvio.capsule
+ 
+ internal object PcoreVoicePriority {
++    private val separators = Regex("[^\\p{L}\\p{N}]+")
++    private val ukrainian = setOf("ua","укр","uk","ukr","ukrainian")
++    private val russianLabels = setOf("ru","rus","russian")
++    private val foreignLabels = setOf("en","eng","english","original")
++    private val dubLabels = setOf("dub","dubbed","дубл","дуб","дублир","дублировка")
      private fun normalize(value: String): String =
-         value.lowercase().replace('ё','е').replace(Regex("[^\\p{L}\\p{N}]+")," ").trim()
-+    private val promotion = Regex("""(?:^| )(?:casino|казино|казиношная|1 ?x ?bet|1 ?win|betboom|melbet|mostbet|fonbet|1 ?xbet|казик|[а-яa-z]*ставки)(?: |$)""")
+-        value.lowercase().replace('ё','е').replace(Regex("[^\\p{L}\\p{N}]+")," ").trim()
++        value.lowercase().replace('ё','е').replace(separators," ").trim()
++    private val promotion = Regex("""(?:^| )(?:casino|казино|казиношная|1 ?[xх] ?bet|1 ?win|betboom|melbet|mostbet|fonbet|winline|pin up casino|казик|ставки)(?: |$)""")
 +    fun promoted(value: String) = promotion.containsMatchIn(normalize(value))
      fun rank(value: String, nativeRank: Int): Int {
          val text = normalize(value)
-@@ -13,6 +15,8 @@ internal object PcoreVoicePriority {
-                 text.contains("английск") || text.contains("оригинал"))) return 90
+-        val words = text.split(' ').toSet()
+-        if (words.any { it in setOf("ua","укр","uk","ukr","ukrainian","украинский","украинская","украинское","украинская","українська","український","українською","украинском","українське","український","украинской") } ||
+-            text.contains("украин") || text.contains("україн")) return 100
+-        val russian = words.any { it in setOf("ru","rus","russian") } || text.contains("русск")
+-        if (!russian && (words.any { it in setOf("en","eng","english","original") } ||
+-                text.contains("английск") || text.contains("оригинал"))) return 90
++        val words = text.split(' ')
++        if (words.any { it in ukrainian } || text.contains("украин") || text.contains("україн")) return 100
++        val russian = words.any { it in russianLabels } || text.contains("русск")
++        val dubbed = !text.contains("без дубляж") && !text.contains("не дублирован") &&
++            words.any { it.startsWith("дублирован") || it.startsWith("дубляж") || it in dubLabels }
++        if (!russian && (words.any { it in foreignLabels } || text.contains("английск") ||
++                text.contains("оригинал")) && !(dubbed && text.contains("дуб") && !text.contains("английск"))) return 90
          return when {
 +            text.contains("без дубляж") || text.contains("не дублирован") -> 50
-+            words.any { it.startsWith("дублирован") || it.startsWith("дубляж") ||
-+                it in setOf("dub","dubbed","дубл","дуб","дублир","дублировка") } -> 0
++            dubbed -> 0
              "rhs" in words || text.contains("red head sound") || text.contains("redheadsound") -> 1
 -            text.contains("дубляж") || text.contains("дублирован") || "dub" in words -> 0
              text.contains("lostfilm") || text.contains("lost film") || text.contains("лостфильм") -> 2
              text.contains("hdrezka") || text.contains("rezka") || text.contains("резка") -> 3
+@@ -22,5 +31,5 @@ internal object PcoreVoicePriority {
+             nativeRank == 1 -> 0
+             nativeRank in 2..6 -> nativeRank
+-            "ru" in words || "rus" in words || "russian" in words || text.contains("русск") -> 7
++            russian -> 7
+             text.contains("оригинал") || "original" in words || "english" in words -> 90
+             else -> 50
 diff --git a/composeApp/src/androidMain/kotlin/com/nuvio/capsule/SkazPlayback.kt b/composeApp/src/androidMain/kotlin/com/nuvio/capsule/SkazPlayback.kt
-index 89395b1..65d36f7 100644
+index 89395b1..074908a 100644
 --- a/composeApp/src/androidMain/kotlin/com/nuvio/capsule/SkazPlayback.kt
 +++ b/composeApp/src/androidMain/kotlin/com/nuvio/capsule/SkazPlayback.kt
 @@ -370,4 +370,5 @@ internal class SkazPlayback constructor(
@@ -272,7 +308,7 @@ index 89395b1..65d36f7 100644
 +                    .filterNot { !allSources && PcoreVoicePriority.promoted(it.voice) }
                      .sortedWith(order.thenByDescending { it.hdr })
                      .distinctBy { it.url }
-@@ -419,10 +420,24 @@ internal class SkazPlayback constructor(
+@@ -419,10 +420,25 @@ internal class SkazPlayback constructor(
              "capsule-skaz-${source.name.hashCode()}-${video.voice.hashCode()}-${video.quality.name}-${video.hdr}"
  
 +        private fun priority(label: String) = PcoreVoicePriority.rank(label, SkazRules.voiceRank(label))
@@ -283,7 +319,8 @@ index 89395b1..65d36f7 100644
 +                "visible_label","text","name","title").map { SkazRules.label(row.text(it)) }
 +            val specific = fields.take(5).firstOrNull { it.isNotBlank() && it.toIntOrNull() == null }
 +            val labels = fields.filter { it.isNotBlank() }
-+            labels.firstOrNull { PcoreVoicePriority.promoted(it) || SkazRules.adultVoice(it) }?.let { return it }
++            if (PcoreVoicePriority.promoted(inherited) || (kids && SkazRules.adultVoice(inherited))) return inherited
++            labels.firstOrNull { PcoreVoicePriority.promoted(it) || (kids && SkazRules.adultVoice(it)) }?.let { return it }
 +            labels.firstOrNull { priority(it) == 0 }?.let { return it }
 +            return labels.firstOrNull { priority(it) != 50 } ?: inherited.ifBlank { specific.orEmpty() }
 +        }
@@ -299,44 +336,46 @@ index 89395b1..65d36f7 100644
 +                queue.remove(task)
                  if (!seen.add(task)) continue
                  val menu = request(origin, task.url.toString(), task.fields, 2700) ?: continue
-@@ -442,5 +457,5 @@ internal class SkazPlayback constructor(
+@@ -442,5 +458,5 @@ internal class SkazPlayback constructor(
                      }
                      payload?.rows("streams").orEmpty().take(24).forEach { stream ->
 -                        val voice = SkazRules.label(stream.text("voice", "voice_name").ifBlank { task.voice })
 +                        val voice = voiceOf(stream, task.voice)
                          if (!kids || !SkazRules.adultVoice(voice)) addMedia(relayUrl, stream, voice, out)
                      }
-@@ -453,5 +468,5 @@ internal class SkazPlayback constructor(
+@@ -453,5 +469,5 @@ internal class SkazPlayback constructor(
                      if (!series || (reportedSeason == null || reportedSeason == identity.season) &&
                          (reportedEpisode == null || reportedEpisode == identity.episode)) {
 -                        val voice = SkazRules.label(objectMenu.text("voice_name", "translate").ifBlank { task.voice })
 +                        val voice = voiceOf(objectMenu, task.voice)
                          if (!kids || !SkazRules.adultVoice(voice)) addMedia(task.url, objectMenu, voice, out)
                      }
-@@ -465,4 +480,6 @@ internal class SkazPlayback constructor(
+@@ -465,4 +481,6 @@ internal class SkazPlayback constructor(
                      else -> objectMenu.rows("data").ifEmpty { objectMenu.rows("results") }
                  }
 +                val tracks = objectMenu?.rows("voice").orEmpty()
 +                val active = tracks.firstOrNull { it.flag("active") }?.let { voiceOf(it, task.voice) } ?: task.voice
                  for (row in rows.take(if (directory == null) 250 else 600)) {
                      val route = SkazRules.route(task.url, row.text("url", "stream"))
-@@ -471,5 +488,5 @@ internal class SkazPlayback constructor(
+@@ -471,5 +489,5 @@ internal class SkazPlayback constructor(
                      val method = row.text("method")
                      val text = row.text("text", "name")
 -                    val voice = SkazRules.label(row.text("voice_name", "translate_voice", "translate", "details").ifBlank { task.voice })
 +                    val voice = voiceOf(row, active)
                      if (kids && SkazRules.adultVoice("$voice $text")) continue
                      // Only provider-supplied, sanitized menu calls with exact coordinates.
-@@ -503,8 +520,9 @@ internal class SkazPlayback constructor(
+@@ -503,8 +521,11 @@ internal class SkazPlayback constructor(
                      }
                  }
 -                for (row in objectMenu?.rows("voice").orEmpty().take(12)) {
 -                    if (row.flag("active") || queue.size >= 25) continue
-+                for (row in tracks.sortedBy { priority(voiceOf(it, "")) }.take(12)) {
-+                    if (row.flag("active")) continue
++                val options = tracks.filterNot { it.flag("active") }.map { row ->
++                    row to voiceOf(row, "").ifBlank { SkazRules.label(row.text("name","text")) }
++                }.sortedBy { priority(it.second) }
++                for ((row, voice) in options.take(12)) {
++                    if (!allSources && PcoreVoicePriority.promoted(voice)) continue
                      val route = SkazRules.route(task.url, row.text("url")) ?: continue
 -                    val voice = SkazRules.label(row.text("voice_name", "name", "text").ifBlank { task.voice })
-+                    val voice = voiceOf(row, "").ifBlank { SkazRules.label(row.text("name","text")) }
 +                    if (queue.size >= 25 && priority(voice) != 0) continue
                      if (!kids || !SkazRules.adultVoice(voice)) queue += Task(route, season = task.season, matched = task.matched, voice = voice)
                  }
@@ -367,7 +406,7 @@ index a4e437b..24595dd 100644
          val matches = second.await()
          if (matches.isNotEmpty() && (!first.isCompleted || !third.isCompleted)) {
 diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/collection/SmartCollectionsScreen.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/collection/SmartCollectionsScreen.kt
-index 1e62080..7a798eb 100644
+index 1e62080..4b3bc8e 100644
 --- a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/collection/SmartCollectionsScreen.kt
 +++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/collection/SmartCollectionsScreen.kt
 @@ -46,5 +46,7 @@ internal fun SmartCollectionsScreen(
@@ -406,21 +445,22 @@ index 1e62080..7a798eb 100644
 @@ -219,14 +222,23 @@ private fun ProviderPoster(item: MetaPreview, onClick: () -> Unit) {
  
  
--@Composable
++private fun coverUrls(entry: ProviderShelf, page: ProviderPage): List<String> {
++    val cards = page.items.take(12)
++    val offset = (entry.key.hashCode() and Int.MAX_VALUE) % cards.size.coerceAtLeast(1)
++    return (cards.drop(offset) + cards.take(offset)).flatMap { card ->
++        listOfNotNull(card.banner, card.landscapePoster, card.poster, card.rawPosterUrl)
++    }.filter { it.isNotBlank() }.distinct().take(5)
++}
++
+ @Composable
 -private fun ShelfArt(entry: ProviderShelf, page: ProviderPage?, modifier: Modifier, onClick: () -> Unit) {
 -    val urls = remember(page?.items, entry.key) {
 -        val cards = page?.items.orEmpty().take(12)
-+private fun coverUrls(entry: ProviderShelf, page: ProviderPage): List<String> {
-+        val cards = page.items.take(12)
-         val offset = (entry.key.hashCode() and Int.MAX_VALUE) % cards.size.coerceAtLeast(1)
+-        val offset = (entry.key.hashCode() and Int.MAX_VALUE) % cards.size.coerceAtLeast(1)
 -        (cards.drop(offset) + cards.take(offset)).flatMap { card ->
-+        return (cards.drop(offset) + cards.take(offset)).flatMap { card ->
-             listOfNotNull(card.banner, card.landscapePoster, card.poster, card.rawPosterUrl)
-         }.filter { it.isNotBlank() }.distinct().take(5)
-     }
--    var cover by remember(urls) { mutableIntStateOf(0) }
-+
-+@Composable
+-            listOfNotNull(card.banner, card.landscapePoster, card.poster, card.rawPosterUrl)
+-        }.filter { it.isNotBlank() }.distinct().take(5)
 +private fun ShelfArt(entry: ProviderShelf, urls: List<String>, modifier: Modifier, onClick: () -> Unit) {
 +    var cover by remember(entry.key, urls) { mutableIntStateOf(0) }
 +    var retried by remember(entry.key, urls) { mutableStateOf(false) }
@@ -430,7 +470,8 @@ index 1e62080..7a798eb 100644
 +            retried = true
 +            cover = 0
 +        }
-+    }
+     }
+-    var cover by remember(urls) { mutableIntStateOf(0) }
      val url = urls.getOrNull(cover)
      
 @@ -298,5 +310,10 @@ private fun ProfileCatalog(tab:Int, onOpenMeta:(MetaPreview)->Unit) {
@@ -446,7 +487,7 @@ index 1e62080..7a798eb 100644
                      .filter { tab==1 || (!it.isEffectivelyCompleted && it.parentMetaId !in progress.hiddenContentIds &&
                          (it.progressFraction>0f || it.lastPositionMs>0L)) }
 diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/collection/TmdbCollectionSourceResolver.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/collection/TmdbCollectionSourceResolver.kt
-index 5202434..21c262e 100644
+index 5202434..ae38520 100644
 --- a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/collection/TmdbCollectionSourceResolver.kt
 +++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/collection/TmdbCollectionSourceResolver.kt
 @@ -548,4 +548,5 @@ object TmdbCollectionSourceResolver {
@@ -459,7 +500,7 @@ index 5202434..21c262e 100644
                  kotlinx.coroutines.supervisorScope {
                      val first = async { runCatching { catalogFranchise(type,id,imdb) } }
 -                    val second = async { if (genres.isNotEmpty()) { runCatching { catalogSimilar(type,id,imdb,genres) } }; Unit }
-+                    val second = async { run { runCatching { catalogSimilar(type,id,imdb,genres) } }; Unit }
++                    val second = async { runCatching { catalogSimilar(type,id,imdb,genres) }; Unit }
                      first.await(); second.await()
                  }
 @@ -567,5 +568,5 @@ object TmdbCollectionSourceResolver {
@@ -469,7 +510,15 @@ index 5202434..21c262e 100644
 +        return franchisePreload.get(discoveryKey(type,id,null)) { fetchFranchise(type,id,imdb) }
      }
      internal suspend fun catalogSimilar(type: String,id: String,imdb: String?,genres: List<String>): List<MetaPreview> =
-@@ -625,5 +626,6 @@ object TmdbCollectionSourceResolver {
+@@ -584,5 +585,6 @@ object TmdbCollectionSourceResolver {
+         }
+         val linked = async { publicFranchise(type,id,imdb) }
+-        val primary = official.await()
++        val primary = kotlinx.coroutines.withTimeoutOrNull(1250L) { official.await() }
++            ?: run { official.cancel(); emptyList() }
+         val seed = verifiedFranchise(type,id,imdb)
+         val secondary = if (primary.isNotEmpty() || seed.isNotEmpty()) { linked.cancel(); emptyList() } else linked.await()
+@@ -625,5 +627,6 @@ object TmdbCollectionSourceResolver {
                  catch (_: Exception) { emptyList() }
              }
 -            val remote = try { if (key.isBlank()) emptyList() else kotlinx.coroutines.withTimeoutOrNull(2400) {
@@ -477,7 +526,7 @@ index 5202434..21c262e 100644
 +                try { if (key.isBlank()) emptyList() else kotlinx.coroutines.withTimeoutOrNull(2400) {
                  val numeric = id.takeIf { it.startsWith("tmdb:") }?.substringAfter(':')?.toIntOrNull()
                      ?: publicFranchiseNumeric(type,id)
-@@ -648,6 +650,7 @@ object TmdbCollectionSourceResolver {
+@@ -648,6 +651,7 @@ object TmdbCollectionSourceResolver {
              } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
              catch (_: Exception) { emptyList() }
 +            }
@@ -606,6 +655,41 @@ index 503e19b..74dca4c 100644
 +    val used = first.mapNotNull { category(it) }.toSet()
 +    return (first + second.filter { category(it) !in used }).distinct().sortedBy { it.startTime }
  }
+diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/player/PcoreDubTrack.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/player/PcoreDubTrack.kt
+new file mode 100644
+index 0000000..1995a4b
+--- /dev/null
++++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/player/PcoreDubTrack.kt
+@@ -0,0 +1,12 @@
++package com.nuvio.app.features.player
++
++// Do not rely on track order or the container's DEFAULT flag for multi-audio releases.
++private val dubLabel = Regex("""(?:^|[^a-zа-яё0-9])(?:дубляж[а-я]*|дублирован[а-я]*|дублировка|дубл|дуб|dubbed|dub)(?:$|[^a-zа-яё0-9])""")
++private val rejected = Regex("""укра[иї]н|английск|казино|casino|1xbet|1win|betboom|melbet|mostbet|без дубл|не дублирован|(?:^|\W)(?:ua|ukr|eng|english)(?:\W|$)""")
++
++internal fun markedRussianDub(label: String, language: String?): Boolean {
++    val lang = language?.lowercase()?.substringBefore('-')?.substringBefore('_')
++    if (lang != null && lang !in setOf("","ru","rus","und","unknown","russian","русский")) return false
++    val name = label.lowercase()
++    return dubLabel.containsMatchIn(name) && !rejected.containsMatchIn(name)
++}
+diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/player/PlayerScreenRuntimeAudioPreferences.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/player/PlayerScreenRuntimeAudioPreferences.kt
+index 720a0f2..34fdbf6 100644
+--- a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/player/PlayerScreenRuntimeAudioPreferences.kt
++++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/player/PlayerScreenRuntimeAudioPreferences.kt
+@@ -34,6 +34,11 @@ internal fun PlayerScreenRuntime.applyPreferredAudioTrack(targets: List<String>)
+     )
+     if (appliedAudioPreferences != preferences) {
+-        controller.applyAudioLanguagePreferences(targets)
++        val dub = audioTracks.firstOrNull { markedRussianDub(it.label, it.language) }
+         appliedAudioPreferences = preferences
++        if (dub != null && audioTracks.size > 1) {
++            if (!dub.isSelected) controller.selectAudioTrack(dub.index)
++        } else {
++            controller.applyAudioLanguagePreferences(targets)
++        }
+         preferredAudioSelectionApplied = false
+     } else {
 diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/player/PlayerScreenRuntimeEffects.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/player/PlayerScreenRuntimeEffects.kt
 index 1de5f12..4551e79 100644
 --- a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/player/PlayerScreenRuntimeEffects.kt
@@ -668,6 +752,17 @@ index b6a4c2f..58e1903 100644
 -                it.startTime >= endTime &&
 +                it.startTime > startTime && it.startTime <= endTime + 3.0 &&
                  (durationMs <= 0L || it.startTime < durationMs / 1000.0)
+         }.minByOrNull { it.startTime }
+diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/player/skip/PlayerNextEpisodeRules.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/player/skip/PlayerNextEpisodeRules.kt
+index ab4fc72..89c10f8 100644
+--- a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/player/skip/PlayerNextEpisodeRules.kt
++++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/player/skip/PlayerNextEpisodeRules.kt
+@@ -149,5 +149,5 @@ object PlayerNextEpisodeRules {
+             it.type.trim().lowercase() == "post-credits" &&
+                 it.startTime.isFinite() && it.endTime.isFinite() &&
+-                it.startTime >= endTime && it.endTime > it.startTime &&
++                it.startTime > startTime && it.startTime <= endTime + 3.0 && it.endTime > it.startTime &&
+                 (durationMs <= 0L || it.startTime * 1000.0 < durationMs)
          }.minByOrNull { it.startTime }
 diff --git a/iosApp/Configuration/Version.xcconfig b/iosApp/Configuration/Version.xcconfig
 index f7f220c..36ab234 100644
