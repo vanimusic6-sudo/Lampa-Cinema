@@ -1,0 +1,845 @@
+diff --git a/composeApp/src/androidMain/kotlin/com/nuvio/app/features/player/PlayerEngine.android.kt b/composeApp/src/androidMain/kotlin/com/nuvio/app/features/player/PlayerEngine.android.kt
+index d91b2e9..06d4620 100644
+--- a/composeApp/src/androidMain/kotlin/com/nuvio/app/features/player/PlayerEngine.android.kt
++++ b/composeApp/src/androidMain/kotlin/com/nuvio/app/features/player/PlayerEngine.android.kt
+@@ -250,5 +250,6 @@ private fun ExoPlayerSurface(
+         normalizeStreamType(streamType)
+     }
+-    val useLibass = playerSettings.useLibass
++    val trailerWindow = com.nuvio.app.features.trailer.LocalTrailerWindow.current
++    val useLibass = playerSettings.useLibass && !trailerWindow
+     val libassRenderMode = playerSettings.libassRenderMode
+     val playerSourceKey = listOf(
+@@ -475,5 +476,5 @@ private fun ExoPlayerSurface(
+             var parameters = buildUponParameters()
+                 .setAllowInvalidateSelectionsOnRendererCapabilitiesChange(true)
+-            if (playerSettings.tunnelingEnabled) {
++            if (playerSettings.tunnelingEnabled && !trailerWindow) {
+                 parameters = parameters.setTunnelingEnabled(true)
+             }
+@@ -1288,5 +1289,11 @@ private fun ExoPlayerSurface(
+             modifier = Modifier.fillMaxSize(),
+             factory = { viewContext ->
+-                PlayerView(viewContext).apply {
++                // TextureView stays in the dialog's composited layer. SurfaceView can
++                // expose the activity behind letterboxed frames on Android.
++                val videoView = if (trailerWindow) {
++                    android.view.LayoutInflater.from(viewContext)
++                        .inflate(R.layout.pcore_trailer_player, null, false) as PlayerView
++                } else PlayerView(viewContext)
++                videoView.apply {
+                     useController = useNativeController
+                     layoutParams = android.view.ViewGroup.LayoutParams(MATCH_PARENT, MATCH_PARENT)
+diff --git a/composeApp/src/androidMain/kotlin/com/nuvio/capsule/CapsuleTrailer.kt b/composeApp/src/androidMain/kotlin/com/nuvio/capsule/CapsuleTrailer.kt
+index 8ecd054..6e54400 100644
+--- a/composeApp/src/androidMain/kotlin/com/nuvio/capsule/CapsuleTrailer.kt
++++ b/composeApp/src/androidMain/kotlin/com/nuvio/capsule/CapsuleTrailer.kt
+@@ -56,5 +56,5 @@ internal class CapsuleTrailer constructor(
+     private var vk: Pair<String, Long>? = null
+ 
+-    private data class Candidate(val provider: TrailerProvider, val id: String, val title: String, val duration: Int, val details: JsonObject? = null)
++    private data class Candidate(val provider: TrailerProvider, val id: String, val title: String, val duration: Int, val details: JsonObject? = null, val audio: String = "")
+     private data class Link(val url: HttpUrl, val rank: Int, val mime: String)
+ 
+@@ -127,7 +127,10 @@ internal class CapsuleTrailer constructor(
+             // valid slow result when an invalid fast URL is returned.
+             withTimeoutOrNull(14_000L) {
+-                for (term in queries) {
+-                    val ranked = withTimeoutOrNull(4_500L) { safely { search(term) } }.orEmpty()
+-                        .mapNotNull { rank(it, details) }.sortedByDescending { it.second }
++                val primary = queries.take(if (details.nativeTitle.isNullOrBlank()) 1 else 2)
++                for (terms in listOf(primary, queries.drop(primary.size)).filter { it.isNotEmpty() }) {
++                    val ranked = PcoreCompletionRace.collect(terms, 850L) { term ->
++                        withTimeoutOrNull(4_500L) { safely { search(term) } }.orEmpty()
++                            .mapNotNull { rank(it, details) }
++                    }.sortedByDescending { it.second }.distinctBy { it.first.id }
+                     android.util.Log.d("PcoreTrailer", "Search " + provider.name + " candidates=" + ranked.size)
+                     for (candidate in ranked.asSequence().filter {
+@@ -136,10 +139,10 @@ internal class CapsuleTrailer constructor(
+                         // A second cut can be better, but never stall a verified result for it.
+                         val improving = winner != null
+-                        val resolved = withTimeoutOrNull(if (improving) 550L else 5_000L) { safely { resolve(candidate.first) } }.orEmpty()
++                        val resolved = withTimeoutOrNull(if (improving) 650L else 5_000L) { safely { resolve(candidate.first) } }.orEmpty()
+                         android.util.Log.d("PcoreTrailer", "Resolve " + provider.name + " candidates=" + resolved.size)
+                         val distinct = resolved.filter { playbackScore(it.height, it.mime, candidate.second) > (winner?.second ?: 0) }
+                         for (stream in distinct.asSequence().filter { it.url !in excluded && seen.add(it.url) }.take(if (improving) 1 else 4)) {
+                             var verified = stream
+-                            when (withTimeoutOrNull(if (improving) 500L else 3_500L) { http.probeTrailerMedia(stream) { verified = it } }
++                            when (withTimeoutOrNull(if (improving) 750L else 3_500L) { http.probeTrailerMedia(stream) { verified = it } }
+                                 ?: TrailerHttpPolicy.Decision.STOP) {
+                                 TrailerHttpPolicy.Decision.ACCEPT -> {
+@@ -153,5 +156,6 @@ internal class CapsuleTrailer constructor(
+                             }
+                         }
+-                        if (denied || improving || (winner?.first?.height ?: 0) >= 2160) break
++                        if (denied || (winner?.first?.height ?: 0) >= 2160 &&
++                            languageBonus(clean(candidate.first.title), candidate.first.audio) == 42) break
+                     }
+                     if (winner != null || denied) break
+@@ -182,5 +186,5 @@ internal class CapsuleTrailer constructor(
+ 
+     private fun rank(item: Candidate, details: AnimeDetailsDto) =
+-        score(item.title, item.duration, details.name, details.nativeTitle, details.date.take(4).toIntOrNull())
++        score(item.title, item.duration, details.name, details.nativeTitle, details.date.take(4).toIntOrNull(), item.audio)
+             ?.let { item to it }
+ 
+@@ -204,5 +208,5 @@ internal class CapsuleTrailer constructor(
+             val id = movie.str("id").takeIf { it.matches(Regex("-?[0-9]{1,20}")) } ?: return@mapNotNull null
+             if (movie.str("blocked") in setOf("1", "true") || movie.str("provider").replace("_", "").uppercase() !in setOf("", "UPLOADEDODKL", "LIVETVAPP")) return@mapNotNull null
+-            Candidate(TrailerProvider.OK, id, row.str("name").ifBlank { movie.str("title") }, (movie.str("duration").toIntOrNull() ?: 0).let { if (it > 1000) it / 1000 else it })
++            Candidate(TrailerProvider.OK, id, row.str("name").ifBlank { movie.str("title") }, (movie.str("duration").toIntOrNull() ?: 0).let { if (it > 1000) it / 1000 else it }, audio = audioTag(movie))
+         }
+     }
+@@ -219,5 +223,5 @@ internal class CapsuleTrailer constructor(
+             val id = link.pathSegments.lastOrNull { it.isNotBlank() }?.takeIf(videoId::matches) ?: return@mapNotNull null
+             val video = row.obj("video")
+-            Candidate(TrailerProvider.DZEN, id, row.str("title"), video?.str("duration")?.toIntOrNull() ?: 0, video)
++            Candidate(TrailerProvider.DZEN, id, row.str("title"), video?.str("duration")?.toIntOrNull() ?: 0, video, audioTag(video))
+         }
+         if (hits.isNotEmpty()) return hits
+@@ -254,5 +258,5 @@ internal class CapsuleTrailer constructor(
+             val video = row.obj("video") ?: row
+             val id = "${video.str("owner_id")}_${video.str("id")}".takeIf(vkId::matches) ?: return@mapNotNull null
+-            Candidate(TrailerProvider.VK, id, video.str("title"), video.str("duration").toIntOrNull() ?: 0, video.obj("files"))
++            Candidate(TrailerProvider.VK, id, video.str("title"), video.str("duration").toIntOrNull() ?: 0, video.obj("files"), audioTag(video))
+         }
+     }
+@@ -386,13 +390,29 @@ internal class CapsuleTrailer constructor(
+             .replace(Regex("[^\\p{L}\\p{N}]+"), " ").trim().replace(Regex(" +"), " ")
+         private val heightPattern = Regex("""(?:^|[^0-9])(2160|1440|1080|720|540|480|360|240)(?:[^0-9]|$)""")
++        private val audioKeys = listOf("audio_language", "audioLanguage", "audio_lang", "audioLang")
++        private fun audioTag(row: JsonObject?) = audioKeys.firstNotNullOfOrNull {
++            row?.str(it)?.takeIf(String::isNotBlank)
++        }.orEmpty()
++        private val ruLabel = Regex("""(?:^| )(?:русск[а-я]*|рус|ru|rus|russian|дубляж[а-я]*|дублирован[а-я]*|на русском)(?: |$)""")
++        private val otherAudio = Regex("""(?:^| )(?:англ[а-я]*|english|eng|en|укр[а-я]*|оригинал|без перевода|без дубляжа|субтитр[а-я]*|сабы|subtitles?|subbed|subs|sub)(?: |$)""")
++        private val official = Regex("официальн|official")
++        private fun languageBonus(label: String, audio: String): Int {
++            val tag = clean(audio).substringBefore(' ')
++            if (tag in setOf("ru","rus","russian","рус","русский")) return 42
++            if (tag in setOf("en","eng","english","uk","ukr","de","deu","fr","fra","ja","jpn","es","spa")) return 0
++            if (otherAudio.containsMatchIn(label)) return 0
++            if (ruLabel.containsMatchIn(label)) return 42
++            return if ("трейлер" in label || "тизер" in label) 7 else 0
++        }
++        // One quality step costs less than a labelled Russian dub. Two steps take precedence.
+         internal fun playbackScore(height: Int, mime: String, match: Int) = match + when {
+-            height >= 2160 -> 73
+-            height >= 1440 -> 63
+-            height >= 1080 -> 55
+-            height >= 720 -> 36
+-            height == 0 && mime != "video/mp4" -> 28
+-            height >= 480 -> 14
+-            height >= 360 -> 6
+-            else -> 0
++            height >= 2160 -> 98
++            height >= 1440 -> 73
++            height >= 1080 -> 48
++            height >= 720 -> 24
++            height == 0 && mime != "video/mp4" -> 18
++            height >= 480 -> 0
++            height >= 360 -> -24
++            else -> -36
+         }
+         internal fun quality(value: String): Int = heightPattern.find(value)?.groupValues?.get(1)?.toIntOrNull() ?: when (value.trim().lowercase()) {
+@@ -400,5 +420,5 @@ internal class CapsuleTrailer constructor(
+         }
+ 
+-        internal fun score(raw: String, duration: Int, title: String, original: String?, year: Int?): Int? {
++        internal fun score(raw: String, duration: Int, title: String, original: String?, year: Int?, audio: String = ""): Int? {
+             val text = clean(org.jsoup.parser.Parser.unescapeEntities(raw, false))
+             if (!trailerWords.containsMatchIn(text) || misleading.containsMatchIn(text)) return null
+@@ -413,7 +433,8 @@ internal class CapsuleTrailer constructor(
+             val years = yearPattern.findAll(text).mapNotNull { it.value.toIntOrNull() }.filter { it.toString() !in match }.toList()
+             if (year != null && years.isNotEmpty() && years.none { kotlin.math.abs(it - year) <= 1 }) return null
+-            return 230 + (if (!teaser) 80 else 0) + (if (year in years) 45 else 0) +
+-                (if (Regex("русск|дубляж|дублиров").containsMatchIn(text)) 40 else 0) +
+-                (if (Regex("официальн|official").containsMatchIn(text)) 35 else 0) + (if (duration in 45..240) 16 else 0)
++            val label = text.replace(match, " ")
++            return 230 + (if (!teaser) 200 else 0) + languageBonus(label, audio) +
++                (if (year in years) 2 else 0) + (if (official.containsMatchIn(label)) 2 else 0) +
++                (if (duration in 45..240) 1 else 0)
+         }
+     }
+diff --git a/composeApp/src/androidMain/res/layout/pcore_trailer_player.xml b/composeApp/src/androidMain/res/layout/pcore_trailer_player.xml
+new file mode 100644
+index 0000000..7541ea5
+--- /dev/null
++++ b/composeApp/src/androidMain/res/layout/pcore_trailer_player.xml
+@@ -0,0 +1,9 @@
++<?xml version="1.0" encoding="utf-8"?>
++<androidx.media3.ui.PlayerView xmlns:android="http://schemas.android.com/apk/res/android"
++    xmlns:app="http://schemas.android.com/apk/res-auto"
++    android:layout_width="match_parent"
++    android:layout_height="match_parent"
++    android:background="@android:color/black"
++    app:surface_type="texture_view"
++    app:resize_mode="fit"
++    app:use_controller="false" />
+diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/core/ui/CardDepthEffect.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/core/ui/CardDepthEffect.kt
+index 3578cc4..c4b4597 100644
+--- a/composeApp/src/commonMain/kotlin/com/nuvio/app/core/ui/CardDepthEffect.kt
++++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/core/ui/CardDepthEffect.kt
+@@ -6,5 +6,5 @@ import androidx.compose.runtime.collectAsState
+ import androidx.compose.runtime.getValue
+ import androidx.compose.ui.Modifier
+-import androidx.compose.ui.draw.drawWithContent
++import androidx.compose.ui.draw.drawWithCache
+ import androidx.compose.ui.geometry.Size
+ import androidx.compose.ui.graphics.Brush
+@@ -76,23 +76,15 @@ fun Modifier.cardDepthVisual(
+ 
+     return if (sheen > 0f) {
+-        withEdge.drawWithContent {
+-            drawContent()
++        withEdge.drawWithCache {
+             val sheenHeight = size.height * 0.22f
+-            if (sheenHeight > 0f) {
+-                val outline = shape.createOutline(size, layoutDirection, this)
+-                val shapePath = outline.toPath()
+-                clipPath(shapePath) {
+-                    drawRect(
+-                        brush = Brush.verticalGradient(
+-                            colors = listOf(
+-                                Color.White.copy(alpha = sheen),
+-                                Color.Transparent,
+-                            ),
+-                            startY = 0f,
+-                            endY = sheenHeight,
+-                        ),
+-                        size = Size(size.width, sheenHeight),
+-                    )
+-                }
++            val shapePath = shape.createOutline(size, layoutDirection, this).toPath()
++            val brush = Brush.verticalGradient(
++                colors = listOf(Color.White.copy(alpha = sheen), Color.Transparent),
++                endY = sheenHeight.coerceAtLeast(1f),
++            )
++            val band = Size(size.width, sheenHeight)
++            onDrawWithContent {
++                drawContent()
++                if (sheenHeight > 0f) clipPath(shapePath) { drawRect(brush = brush, size = band) }
+             }
+         }
+diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/core/ui/PosterLift.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/core/ui/PosterLift.kt
+index 00ecd23..96d81f5 100644
+--- a/composeApp/src/commonMain/kotlin/com/nuvio/app/core/ui/PosterLift.kt
++++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/core/ui/PosterLift.kt
+@@ -19,5 +19,6 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
+ import androidx.compose.ui.graphics.drawscope.scale
+ import androidx.compose.ui.graphics.layer.drawLayer
+-import androidx.compose.ui.layout.onGloballyPositioned
++import androidx.compose.ui.layout.onPlaced
++import androidx.compose.ui.layout.LayoutCoordinates
+ import androidx.compose.ui.layout.positionInRoot
+ import androidx.compose.ui.platform.LocalGraphicsContext
+@@ -28,5 +29,11 @@ internal val LocalPosterClickAnchor = staticCompositionLocalOf<((PosterZoomAncho
+ internal class PosterLiftSource(private val graphicsContext: GraphicsContext) : RememberObserver {
+     val layer = graphicsContext.createGraphicsLayer()
+-    var bounds: Rect? = null
++    var placement: LayoutCoordinates? = null
++    val bounds: Rect?
++        get() {
++            val node = placement?.takeIf { it.isAttached } ?: return null
++            val origin = node.positionInRoot()
++            return Rect(origin.x, origin.y, origin.x + node.size.width, origin.y + node.size.height)
++        }
+     var isLifted by mutableStateOf(false)
+         private set
+@@ -53,4 +60,5 @@ internal class PosterLiftSource(private val graphicsContext: GraphicsContext) :
+     override fun onForgotten() {
+         rememberCount--
++        if (rememberCount == 0) placement = null
+         if (rememberCount == 0 && !isLifted) release()
+     }
+@@ -81,13 +89,6 @@ internal fun Modifier.posterCardClickable(
+             if (!source.isLifted) drawLayer(source.layer)
+         }
+-        .onGloballyPositioned { coordinates ->
+-            val position = coordinates.positionInRoot()
+-            source.bounds = Rect(
+-                left = position.x,
+-                top = position.y,
+-                right = position.x + coordinates.size.width,
+-                bottom = position.y + coordinates.size.height,
+-            )
+-        }
++        // Read live root coordinates only on press/return, not for every poster on each scroll frame.
++        .onPlaced { source.placement = it }
+         .then(this)
+     if (onClick == null && onLongClick == null) return posterModifier
+diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/core/ui/ShelfComponents.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/core/ui/ShelfComponents.kt
+index 578c8c8..629fcf6 100644
+--- a/composeApp/src/commonMain/kotlin/com/nuvio/app/core/ui/ShelfComponents.kt
++++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/core/ui/ShelfComponents.kt
+@@ -147,6 +147,6 @@ fun NuvioPosterCard(
+     originalImageUrl: String? = null,
+ ) {
+-    val identity = PosterIdentity.from(contentType, contentId, imdbId)
+-    val resolvedImage = posterModelUrl(imageUrl, fallbackImageUrl, identity)
++    val identity = remember(contentType, contentId, imdbId) { PosterIdentity.from(contentType, contentId, imdbId) }
++    val resolvedImage = remember(imageUrl, fallbackImageUrl, identity) { posterModelUrl(imageUrl, fallbackImageUrl, identity) }
+     val posterCardStyle = rememberPosterCardStyleUiState()
+     val tokens = MaterialTheme.nuvio
+@@ -186,5 +186,5 @@ fun NuvioPosterCard(
+                     coil3.request.ImageRequest.Builder(platformContext)
+                         .data(resolvedImage)
+-                        .crossfade(180)
++                        .crossfade(false)
+                         .posterArtwork(identity, fallbackImageUrl, originalImageUrl, secondaryImageUrl)
+                         .build()
+diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/MetaDetailsScreen.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/MetaDetailsScreen.kt
+index 9f948c0..d1441fa 100644
+--- a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/MetaDetailsScreen.kt
++++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/MetaDetailsScreen.kt
+@@ -80,5 +80,4 @@ import androidx.compose.ui.graphics.ImageBitmap
+ import androidx.compose.ui.graphics.graphicsLayer
+ import androidx.compose.ui.graphics.painter.Painter
+-import androidx.compose.ui.input.nestedscroll.nestedScroll
+ import androidx.compose.ui.layout.ContentScale
+ import androidx.compose.ui.platform.LocalDensity
+@@ -112,5 +111,4 @@ import com.nuvio.app.core.ui.TrackingListPickerDialog
+ import com.nuvio.app.core.ui.nuvioSafeBottomPadding
+ import com.nuvio.app.core.ui.rememberArtworkBackdrop
+-import com.nuvio.app.core.ui.rememberHeroStretchState
+ import dev.chrisbanes.haze.hazeSource
+ import dev.chrisbanes.haze.rememberHazeState
+@@ -1104,5 +1102,4 @@ fun MetaDetailsScreen(
+                 }
+                 val listState = rememberLazyListState()
+-                val heroStretchState = rememberHeroStretchState(listState)
+                 val density = LocalDensity.current
+                 val safeAreaTopPx = with(density) {
+@@ -1272,5 +1269,4 @@ fun MetaDetailsScreen(
+                                     modifier = Modifier
+                                         .fillMaxSize()
+-                                        .nestedScroll(heroStretchState.nestedScrollConnection)
+                                         .zIndex(1f),
+                                 ) {
+@@ -1319,5 +1315,5 @@ fun MetaDetailsScreen(
+                                                 contentMaxWidth = contentMaxWidth,
+                                                 scrollOffset = heroScrollOffset,
+-                                                stretchPx = { heroStretchState.stretchPx },
++                                                stretchPx = { 0f },
+                                                 onHeightChanged = { heroHeightPx.intValue = it },
+                                                 heroTrailerSourceUrl = heroTrailerSourceUrl,
+diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/components/DetailActionButtons.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/components/DetailActionButtons.kt
+index 16f93dc..d5be973 100644
+--- a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/components/DetailActionButtons.kt
++++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/components/DetailActionButtons.kt
+@@ -18,4 +18,5 @@ import androidx.compose.foundation.layout.height
+ import androidx.compose.foundation.layout.size
+ import androidx.compose.foundation.layout.width
++import androidx.compose.foundation.layout.requiredSize
+ import androidx.compose.foundation.layout.widthIn
+ import androidx.compose.foundation.shape.CircleShape
+@@ -101,5 +102,5 @@ fun DetailActionButtons(
+     val menuProgress by animateFloatAsState(
+         targetValue = if (actionsExpanded) 1f else 0f,
+-        animationSpec = tween(durationMillis = 225, easing = androidx.compose.animation.core.CubicBezierEasing(0.20f, 0.76f, 0.24f, 1f)),
++        animationSpec = tween(durationMillis = 260, easing = androidx.compose.animation.core.FastOutSlowInEasing),
+         label = "detail_action_menu_progress",
+     )
+@@ -116,5 +117,5 @@ fun DetailActionButtons(
+         val expandedGap = if (maxWidth < 380.dp) 6.dp else 10.dp
+         val expandedSize = if (expandedSlots > 0) {
+-            ((maxWidth - 48.dp) / expandedSlots - expandedGap).coerceIn(36.dp, buttonHeight)
++            ((maxWidth - buttonHeight) / expandedSlots - expandedGap).coerceIn(28.dp, buttonHeight)
+         } else {
+             buttonHeight
+@@ -129,4 +130,5 @@ fun DetailActionButtons(
+         val playPadding = if (compact) 5.dp else 10.dp
+         val trailerWidth = if (onTrailer == null) 0.dp else restingSize
++        val restingPlayWidth = maxWidth - (restingSize + restingGap) * (fixedSlots + if (onTrailer == null) 0 else 1)
+         val trailerSpace = if (onTrailer == null) 0.dp else (trailerWidth + restingGap) * (1f - menuProgress)
+         Row(
+@@ -181,17 +183,19 @@ fun DetailActionButtons(
+                     val height = constraints.maxHeight
+                     val icon = children[0].measure(Constraints(maxWidth = width, maxHeight = height))
+-                    val room = (width - icon.width - labelGap.roundToPx() - playPadding.roundToPx() * 2).coerceAtLeast(0)
++                    val room = (restingPlayWidth.roundToPx() - icon.width - labelGap.roundToPx() - playPadding.roundToPx() * 2).coerceAtLeast(0)
+                     // Measure the full label. A collapsed control is always icon-only.
+                     val label = children[1].measure(Constraints(maxHeight = height))
+                     val gapPx = labelGap.roundToPx()
+                     val canFit = label.width <= room && label.height <= height
+-                    val fraction = if (canFit && !actionsExpanded) (1f - menuProgress * 2f).coerceIn(0f,1f) else 0f
+-                    val alpha = fraction
+-                    val iconX = ((width - icon.width - (label.width + gapPx) * fraction) / 2f).roundToInt()
++                    // Both directions use the same continuous progress, even on a rapid reversal.
++                    val fraction = if (canFit) (1f - menuProgress / 0.54f).coerceIn(0f, 1f) else 0f
++                    val alpha = fraction * fraction * (3f - 2f * fraction)
++                    val iconX = ((width - icon.width - (label.width + gapPx) * alpha) / 2f).roundToInt().coerceAtLeast(0)
+                     layout(width, height) {
+                         icon.placeRelative(iconX, (height - icon.height) / 2)
+                         if (alpha > 0f) {
+                             label.placeRelativeWithLayer(iconX + icon.width + gapPx, (height - label.height) / 2) {
+-                                this.alpha = alpha * alpha * (3f - 2f * alpha)
++                                this.alpha = alpha
++                                translationX = -label.width * (1f - alpha) * 0.16f
+                             }
+                         }
+@@ -202,7 +206,13 @@ fun DetailActionButtons(
+             if (onTrailer != null && trailerSpace > 0.dp) {
+                 Spacer(Modifier.width(restingGap * (1f - menuProgress)))
++                Box(Modifier.width(trailerWidth * (1f - menuProgress)).height(restingSize)
++                    .graphicsLayer { clip = true }, contentAlignment = Alignment.Center) {
+                 Surface(
+-                    modifier = Modifier.width(trailerWidth * (1f - menuProgress)).height(restingSize)
+-                        .graphicsLayer { alpha = (1f - menuProgress * 2f).coerceIn(0f, 1f) },
++                    modifier = Modifier.requiredSize(restingSize)
++                        .graphicsLayer {
++                            alpha = (1f - menuProgress * 3f).coerceIn(0f, 1f)
++                            scaleX = 0.85f + 0.15f * alpha
++                            scaleY = scaleX
++                        },
+                     shape = CircleShape,
+                     color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.14f),
+@@ -218,4 +228,5 @@ fun DetailActionButtons(
+                     }
+                 }
++                }
+             }
+             if (pinnedAction != null) {
+@@ -251,5 +262,6 @@ fun DetailActionButtons(
+                                 icon = action.icon,
+                                 active = action.isActive,
+-                                progress = menuProgress,
++                                progress = ((menuProgress - 0.25f) / 0.75f).coerceIn(0f, 1f),
++                                modifier = Modifier.requiredSize(iconButtonSize),
+                                 size = iconButtonSize,
+                                 onClick = {
+diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/components/DetailHero.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/components/DetailHero.kt
+index 8ca6057..d7b2a23 100644
+--- a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/components/DetailHero.kt
++++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/components/DetailHero.kt
+@@ -148,7 +148,5 @@ fun DetailHero(
+                                 .graphicsLayer {
+                                     alpha = backdropFocus.revealAlpha
+-                                    translationY = scrollOffset() * 0.5f
+-                                    scaleX = 1.08f
+-                                    scaleY = 1.08f
++                                    // Move with the list to keep the backdrop and title in sync.
+                                 },
+                             alignment = backdropFocus.focusedAlignment(
+@@ -186,7 +184,5 @@ fun DetailHero(
+                                 .graphicsLayer {
+                                     alpha = trailerAlpha
+-                                    translationY = scrollOffset() * 0.5f
+-                                    scaleX = 1.08f
+-                                    scaleY = 1.08f
++                                    // Move with the list to keep the backdrop and title in sync.
+                                 },
+                             onReady = onHeroTrailerReady,
+diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/components/TrailerPlayerPopup.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/components/TrailerPlayerPopup.kt
+index 699d10f..b04116d 100644
+--- a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/components/TrailerPlayerPopup.kt
++++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/components/TrailerPlayerPopup.kt
+@@ -1,47 +1,29 @@
+ package com.nuvio.app.features.details.components
+ 
+-import androidx.compose.foundation.layout.Arrangement
+-import androidx.compose.foundation.layout.Column
+-import androidx.compose.foundation.layout.Row
+-import androidx.compose.foundation.layout.aspectRatio
+-import androidx.compose.foundation.layout.fillMaxSize
+-import androidx.compose.foundation.layout.fillMaxWidth
+-import androidx.compose.foundation.layout.padding
++import androidx.compose.foundation.background
++import androidx.compose.foundation.clickable
++import androidx.compose.foundation.interaction.MutableInteractionSource
++import androidx.compose.foundation.layout.*
+ import androidx.compose.foundation.shape.RoundedCornerShape
++import androidx.compose.material.icons.Icons
+ import androidx.compose.material.icons.rounded.Close
+ import androidx.compose.material.icons.rounded.Fullscreen
+-import androidx.compose.material.icons.Icons
+-import androidx.compose.material3.ExperimentalMaterial3Api
+-import androidx.compose.material3.Icon
+-import androidx.compose.material3.IconButton
+-import androidx.compose.material3.MaterialTheme
+-import androidx.compose.material3.Text
+-import androidx.compose.material3.rememberModalBottomSheetState
+-import androidx.compose.runtime.Composable
+-import androidx.compose.runtime.getValue
+-import androidx.compose.runtime.mutableStateOf
+-import androidx.compose.runtime.remember
+-import androidx.compose.runtime.rememberCoroutineScope
+-import androidx.compose.runtime.setValue
++import androidx.compose.material3.*
++import androidx.compose.runtime.*
+ import androidx.compose.ui.Alignment
+-import androidx.compose.ui.text.font.FontWeight
+-import androidx.compose.ui.text.style.TextOverflow
+-import androidx.compose.ui.unit.dp
+ import androidx.compose.ui.Modifier
+ import androidx.compose.ui.draw.clip
+-import com.nuvio.app.core.ui.NuvioModalBottomSheet
+-import com.nuvio.app.core.ui.dismissNuvioBottomSheet
+-import com.nuvio.app.core.ui.nuvioSafeBottomPadding
++import androidx.compose.ui.graphics.Color
++import androidx.compose.ui.text.style.TextOverflow
++import androidx.compose.ui.unit.dp
+ import com.nuvio.app.features.player.FullscreenPlayerDialog
+ import com.nuvio.app.features.player.LockPlayerToLandscape
++import com.nuvio.app.features.trailer.TrailerPlaybackSource
+ import com.nuvio.app.features.trailer.TrailerPlaybackState
+ import com.nuvio.app.features.trailer.TrailerPlayer
+-import com.nuvio.app.features.trailer.TrailerPlaybackSource
+ import com.nuvio.app.isIos
+-import kotlinx.coroutines.launch
+ import nuvio.composeapp.generated.resources.*
+ import org.jetbrains.compose.resources.stringResource
+ 
+-@OptIn(ExperimentalMaterial3Api::class)
+ @Composable
+ fun TrailerPlayerPopup(
+@@ -62,15 +44,5 @@ fun TrailerPlayerPopup(
+     val headerType = if (trailerType.isBlank() || trailerType.equals("Trailer", true))
+         stringResource(Res.string.detail_tab_trailer) else trailerType.trim()
+-    val headerSubtitle = buildList {
+-        if (trailerTitle.isNotBlank() && !trailerTitle.equals(headerType, ignoreCase = true)) {
+-            add(trailerTitle)
+-        }
+-        if (contentTitle.isNotBlank()) {
+-            add(contentTitle)
+-        }
+-    }.joinToString(separator = " • ")
+-
+-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+-    val coroutineScope = rememberCoroutineScope()
++    val title = contentTitle.ifBlank { trailerTitle }.ifBlank { headerType }
+     val playbackState = remember(playbackSource) { TrailerPlaybackState() }
+     androidx.compose.runtime.LaunchedEffect(playbackSource, playbackState.error) {
+@@ -81,111 +53,75 @@ fun TrailerPlayerPopup(
+         }
+     }
+-    var fullscreen by remember { mutableStateOf(false) }
+-    val toggleFullscreen = {
+-        playbackState.changePresentation()
+-        fullscreen = !fullscreen
+-    }
+-
+-    val exitFullscreen = {
+-        if (isIos) {
+-            playbackState.controller?.pause()
+-            onDismiss()
+-        } else {
+-            toggleFullscreen()
+-        }
+-    }
+-
+-    if (isIos || fullscreen) {
+-        LockPlayerToLandscape()
+-        FullscreenPlayerDialog(onDismiss = exitFullscreen) {
+-            TrailerPlayer(
+-                source = playbackSource,
+-                state = playbackState,
+-                isLoading = isLoading,
+-                errorMessage = errorMessage,
+-                onRetry = onRetry,
+-                modifier = Modifier.fillMaxSize(),
+-                title = headerSubtitle.ifBlank { headerType },
+-                onExitFullscreen = exitFullscreen,
+-            )
+-        }
+-        return
+-    }
+-
+-    val dismissSheet: () -> Unit = {
++    var expanded by remember { mutableStateOf(false) }
++    val fullscreen = isIos || expanded
++    val close: () -> Unit = {
+         playbackState.controller?.pause()
+-        coroutineScope.launch {
+-            dismissNuvioBottomSheet(sheetState = sheetState, onDismiss = onDismiss)
+-        }
++        onDismiss()
+     }
++    val back: () -> Unit = { if (expanded) expanded = false else close() }
+ 
+-    NuvioModalBottomSheet(
+-        onDismissRequest = dismissSheet,
+-        sheetState = sheetState,
+-    ) {
+-        Column(
+-            modifier = Modifier
+-                .fillMaxWidth()
+-                .padding(horizontal = 16.dp)
+-                .padding(bottom = nuvioSafeBottomPadding(14.dp)),
+-            verticalArrangement = Arrangement.spacedBy(12.dp),
+-        ) {
+-            Row(
+-                modifier = Modifier.fillMaxWidth(),
+-                horizontalArrangement = Arrangement.spacedBy(12.dp),
+-                verticalAlignment = Alignment.CenterVertically,
+-            ) {
+-                Column(
+-                    modifier = Modifier.weight(1f),
+-                    verticalArrangement = Arrangement.spacedBy(4.dp),
++    // A single AndroidView stays attached when entering and leaving fullscreen.
++    // A bottom sheet can intercept the seek gesture and clip a native SurfaceView.
++    if (fullscreen) LockPlayerToLandscape()
++    CompositionLocalProvider(com.nuvio.app.features.trailer.LocalTrailerWindow provides true) {
++        FullscreenPlayerDialog(onDismiss = back) {
++            Box(Modifier.fillMaxSize().background(if (fullscreen) Color.Black else Color.Black.copy(alpha = 0.70f))) {
++                if (!fullscreen) {
++                    Box(Modifier.matchParentSize().clickable(
++                        interactionSource = remember { MutableInteractionSource() },
++                        indication = null,
++                        onClick = close,
++                    ))
++                }
++                BoxWithConstraints(
++                    modifier = Modifier.fillMaxSize().then(
++                        if (fullscreen) Modifier else Modifier.windowInsetsPadding(WindowInsets.safeDrawing).padding(12.dp)
++                    ),
++                    contentAlignment = Alignment.Center,
+                 ) {
+-                    Text(
+-                        text = headerType,
+-                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
+-                        color = MaterialTheme.colorScheme.onSurface,
+-                        maxLines = 2,
+-                        overflow = TextOverflow.Ellipsis,
+-                    )
+-                    if (headerSubtitle.isNotBlank()) {
+-                        Text(
+-                            text = headerSubtitle,
+-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+-                            maxLines = 1,
+-                            overflow = TextOverflow.Ellipsis,
+-                        )
++                    val showLink = !fullscreen && onOpenOfficial != null && !isLoading &&
++                        (errorMessage != null || playbackState.error != null)
++                    val chrome = 56.dp + if (showLink) 48.dp else 0.dp
++                    val available = (maxHeight - chrome).coerceAtLeast(1.dp)
++                    val width = minOf(maxWidth, 720.dp, available * (16f / 9f))
++                    val frame = if (fullscreen) Modifier.fillMaxSize() else
++                        Modifier.width(width).clip(RoundedCornerShape(20.dp)).background(Color(0xFF18191D))
++                    Column(modifier = frame) {
++                        if (!fullscreen) {
++                            Row(
++                                Modifier.fillMaxWidth().height(56.dp).padding(start = 16.dp, end = 4.dp),
++                                verticalAlignment = Alignment.CenterVertically,
++                            ) {
++                                Text(title, modifier = Modifier.weight(1f), maxLines = 1,
++                                    overflow = TextOverflow.Ellipsis, color = Color.White,
++                                    style = MaterialTheme.typography.titleMedium)
++                                IconButton(onClick = { expanded = true }) {
++                                    Icon(Icons.Rounded.Fullscreen, stringResource(Res.string.trailer_enter_fullscreen), tint = Color.White)
++                                }
++                                IconButton(onClick = close) {
++                                    Icon(Icons.Rounded.Close, stringResource(Res.string.trailer_close), tint = Color.White)
++                                }
++                            }
++                        }
++                        key(playbackState) {
++                            TrailerPlayer(
++                                source = playbackSource,
++                                state = playbackState,
++                                isLoading = isLoading,
++                                errorMessage = errorMessage,
++                                onRetry = onRetry,
++                                modifier = if (fullscreen) Modifier.fillMaxSize() else
++                                    Modifier.fillMaxWidth().height((width * (9f / 16f)).coerceAtMost(available)),
++                                title = title,
++                                onExitFullscreen = if (fullscreen) back else null,
++                            )
++                        }
++                        if (showLink && onOpenOfficial != null) {
++                            TextButton(onClick = onOpenOfficial, modifier = Modifier.fillMaxWidth().height(48.dp)) {
++                                Text("Открыть на YouTube", maxLines = 1, color = Color.White)
++                            }
++                        }
+                     }
+                 }
+-
+-                IconButton(onClick = toggleFullscreen) {
+-                    Icon(
+-                        imageVector = Icons.Rounded.Fullscreen,
+-                        contentDescription = stringResource(Res.string.trailer_enter_fullscreen),
+-                        tint = MaterialTheme.colorScheme.onSurface,
+-                    )
+-                }
+-                IconButton(onClick = dismissSheet) {
+-                    Icon(
+-                        imageVector = Icons.Rounded.Close,
+-                        contentDescription = stringResource(Res.string.trailer_close),
+-                        tint = MaterialTheme.colorScheme.onSurface,
+-                    )
+-                }
+-            }
+-
+-            TrailerPlayer(
+-                source = playbackSource,
+-                state = playbackState,
+-                isLoading = isLoading,
+-                errorMessage = errorMessage,
+-                onRetry = onRetry,
+-                modifier = Modifier
+-                    .fillMaxWidth()
+-                    .clip(RoundedCornerShape(18.dp))
+-                    .aspectRatio(16f / 9f),
+-            )
+-            if (onOpenOfficial != null && !isLoading && (errorMessage != null || playbackState.error != null)) {
+-                androidx.compose.material3.TextButton(onClick = onOpenOfficial) {
+-                    Text("Открыть трейлер на YouTube")
+-                }
+             }
+         }
+diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/home/HomeScreen.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/home/HomeScreen.kt
+index 9f25b7a..efd482f 100644
+--- a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/home/HomeScreen.kt
++++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/home/HomeScreen.kt
+@@ -28,5 +28,4 @@ import androidx.compose.runtime.snapshotFlow
+ import androidx.compose.runtime.setValue
+ import androidx.compose.ui.Modifier
+-import androidx.compose.ui.input.nestedscroll.nestedScroll
+ import androidx.compose.ui.unit.Dp
+ import androidx.compose.ui.unit.dp
+@@ -44,5 +43,4 @@ import com.nuvio.app.core.ui.NuvioScreen
+ import com.nuvio.app.core.ui.NuvioNetworkOfflineCard
+ import com.nuvio.app.core.ui.nuvioSafeBottomPadding
+-import com.nuvio.app.core.ui.rememberHeroStretchState
+ import com.nuvio.app.core.ui.rememberPosterCardStyleUiState
+ import com.nuvio.app.core.ui.withDuplicateSafeLazyKeys
+@@ -1026,13 +1024,6 @@ fun HomeScreen(
+         }
+ 
+-        val heroStretchState = rememberHeroStretchState(homeListState)
+-        val heroStretchModifier = if (showHeroSlot) {
+-            Modifier.nestedScroll(heroStretchState.nestedScrollConnection)
+-        } else {
+-            Modifier
+-        }
+-
+         NuvioScreen(
+-            modifier = Modifier.fillMaxSize().then(heroStretchModifier),
++            modifier = Modifier.fillMaxSize(),
+             horizontalPadding = 0.dp,
+             topPadding = if (showHeroSlot) 0.dp else null,
+@@ -1061,5 +1052,5 @@ fun HomeScreen(
+                                 mobileBelowSectionHeightHint = mobileHeroBelowSectionHeightHint,
+                                 listState = homeListState,
+-                                stretchPx = { heroStretchState.stretchPx },
++                                stretchPx = { 0f },
+                                 showImdbRating = homeHeroState.showImdbRating,
+                                 showMdbListRatings = homeHeroState.showMdbListRatings,
+diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/home/components/HomeHeroSection.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/home/components/HomeHeroSection.kt
+index 55f0799..44943be 100644
+--- a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/home/components/HomeHeroSection.kt
++++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/home/components/HomeHeroSection.kt
+@@ -78,8 +78,4 @@ private const val HERO_BACKGROUND_PARALLAX = 0.055f
+ private const val HERO_BACKGROUND_SCALE = 1.14f
+ private const val HERO_CONTENT_PARALLAX = 0.18f
+-private const val HERO_SCROLL_PARALLAX = 0.3f
+-private const val HERO_SCROLL_DOWN_SCALE_MULTIPLIER = 0.0001f
+-private const val HERO_SCROLL_UP_SCALE_MULTIPLIER = 0.002f
+-private const val HERO_SCROLL_MAX_SCALE = 1.3f
+ private const val HERO_SWIPE_THRESHOLD_FRACTION = 0.16f
+ private const val HERO_SWIPE_VELOCITY_THRESHOLD = 300f
+@@ -169,14 +165,4 @@ fun HomeHeroSection(
+         )
+         val heroWidthPx = with(LocalDensity.current) { maxWidth.toPx() }
+-        val heroHeightPx = with(LocalDensity.current) { layout.heroHeight.toPx() }
+-        val scrollOffsetPx by remember(listState, heroHeightPx) {
+-            derivedStateOf {
+-                when {
+-                    listState == null -> 0f
+-                    listState.firstVisibleItemIndex > 0 -> heroHeightPx
+-                    else -> listState.firstVisibleItemScrollOffset.toFloat()
+-                }
+-            }
+-        }
+         val currentPage = pagerState.currentPage
+         val visiblePages = listOf(
+@@ -239,11 +225,8 @@ fun HomeHeroSection(
+                                     .fillMaxSize()
+                                     .graphicsLayer {
+-                                        val offset = scrollOffsetPx
+-                                        val scrollScale = heroBackgroundScrollScale(offset)
+                                         alpha = layer.visibility * backdropFocus.revealAlpha
+                                         translationX = -layer.offset * heroWidthPx * HERO_BACKGROUND_PARALLAX
+-                                        translationY = heroBackgroundScrollTranslationY(offset)
+-                                        scaleX = HERO_BACKGROUND_SCALE * scrollScale
+-                                        scaleY = HERO_BACKGROUND_SCALE * scrollScale
++                                        scaleX = HERO_BACKGROUND_SCALE
++                                        scaleY = HERO_BACKGROUND_SCALE
+                                     },
+                                 alignment = backdropFocus.focusedAlignment(
+@@ -576,16 +559,4 @@ private fun mobileHeroHeight(
+ }
+ 
+-private fun heroBackgroundScrollScale(scrollOffsetPx: Float): Float {
+-    val scaleIncrease = if (scrollOffsetPx < 0f) {
+-        abs(scrollOffsetPx) * HERO_SCROLL_UP_SCALE_MULTIPLIER
+-    } else {
+-        scrollOffsetPx * HERO_SCROLL_DOWN_SCALE_MULTIPLIER
+-    }
+-    return (1f + scaleIncrease).coerceAtMost(HERO_SCROLL_MAX_SCALE)
+-}
+-
+-private fun heroBackgroundScrollTranslationY(scrollOffsetPx: Float): Float {
+-    return scrollOffsetPx * HERO_SCROLL_PARALLAX
+-}
+ 
+ private fun Modifier.homeHeroPagerGesture(
+diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/trailer/TrailerPlayer.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/trailer/TrailerPlayer.kt
+index 07c4289..add8917 100644
+--- a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/trailer/TrailerPlayer.kt
++++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/trailer/TrailerPlayer.kt
+@@ -33,4 +33,6 @@ import nuvio.composeapp.generated.resources.trailer_unable_to_play
+ import org.jetbrains.compose.resources.stringResource
+ 
++internal val LocalTrailerWindow = androidx.compose.runtime.staticCompositionLocalOf { false }
++
+ @Composable
+ internal fun TrailerPlayer(
+@@ -59,5 +61,5 @@ internal fun TrailerPlayer(
+             }
+             error != null -> Column(
+-                modifier = Modifier.padding(24.dp),
++                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                 horizontalAlignment = Alignment.CenterHorizontally,
+                 verticalArrangement = Arrangement.spacedBy(8.dp),
+@@ -72,5 +74,5 @@ internal fun TrailerPlayer(
+                     style = MaterialTheme.typography.bodySmall,
+                     color = Color.White.copy(alpha = 0.7f),
+-                    maxLines = 3,
++                    maxLines = 1,
+                     overflow = TextOverflow.Ellipsis,
+                 )
+@@ -120,5 +122,5 @@ private fun TrailerPlaybackSurface(
+         streamType = source.mimeType,
+         useYoutubeChunkedPlayback = !source.publicTrailer,
+-        playbackEngine = if (source.publicTrailer) com.nuvio.app.features.player.AndroidPlaybackEngine.ExoPlayer else null,
++        playbackEngine = com.nuvio.app.features.player.AndroidPlaybackEngine.ExoPlayer,
+         modifier = Modifier.fillMaxSize(),
+         playWhenReady = state.playWhenReady && !restoringPosition && !state.snapshot.isEnded &&
+diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/trailer/TrailerPlayerControls.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/trailer/TrailerPlayerControls.kt
+index 408ee7f..dabf233 100644
+--- a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/trailer/TrailerPlayerControls.kt
++++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/trailer/TrailerPlayerControls.kt
+@@ -72,5 +72,5 @@ internal fun TrailerPlayerControls(
+         ),
+     ) {
+-        val metrics = PlayerLayoutMetrics.fromWidth(maxWidth)
++        val metrics = PlayerLayoutMetrics.fromWidth(if (fullscreen) maxWidth else minOf(maxWidth, 360.dp))
+         val horizontalPadding = if (fullscreen) {
+             playerHorizontalSafePadding() + metrics.horizontalPadding
+@@ -119,5 +119,5 @@ internal fun TrailerPlayerControls(
+                             modifier = Modifier
+                                 .align(Alignment.Center)
+-                                .padding(bottom = metrics.centerLift),
++                                .padding(bottom = if (fullscreen) metrics.centerLift else 18.dp),
+                         ) {
+                             PlayPauseControlButton(
+diff --git a/iosApp/Configuration/Version.xcconfig b/iosApp/Configuration/Version.xcconfig
+index 6a4fe52..4616bac 100644
+--- a/iosApp/Configuration/Version.xcconfig
++++ b/iosApp/Configuration/Version.xcconfig
+@@ -1,2 +1,2 @@
+-CURRENT_PROJECT_VERSION=200
+-MARKETING_VERSION=1.0.41
++CURRENT_PROJECT_VERSION=201
++MARKETING_VERSION=1.0.42
