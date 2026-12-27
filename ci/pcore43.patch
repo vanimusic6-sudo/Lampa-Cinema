@@ -1,0 +1,883 @@
+diff --git a/app/build.gradle.kts b/app/build.gradle.kts
+index 71001f2..6b65bca 100644
+--- a/app/build.gradle.kts
++++ b/app/build.gradle.kts
+@@ -136,6 +136,6 @@ android {
+         minSdk = 24
+         targetSdk = 36
+-        versionCode = 1122
+-        versionName = "1.1.42"
++        versionCode = 1123
++        versionName = "1.1.43"
+ 
+         buildConfigField("String", "PARENTAL_GUIDE_API_URL", "\"${localProperties.getProperty("PARENTAL_GUIDE_API_URL", "")}\"")
+diff --git a/app/src/main/java/com/nuvio/capsule/CapsuleSources.kt b/app/src/main/java/com/nuvio/capsule/CapsuleSources.kt
+index efd505f..d370599 100644
+--- a/app/src/main/java/com/nuvio/capsule/CapsuleSources.kt
++++ b/app/src/main/java/com/nuvio/capsule/CapsuleSources.kt
+@@ -430,4 +430,7 @@ internal class CapsuleSources private constructor(context: Context, private val
+                     if (key !in merged || previous.str(key).isBlank()) merged[key] = value
+                 }
++                for (field in listOf("name","character")) {
++                    preferRussianText(previous.str(field),row.str(field))?.let { merged[field] = JsonPrimitive(it) }
++                }
+                 result[index] = JsonObject(merged)
+             }
+@@ -445,4 +448,7 @@ internal class CapsuleSources private constructor(context: Context, private val
+             val imdb = requestedImdb ?: entity?.titleClaims("P345")?.singleOrNull()?.takeIf(IMDB_TITLE::matches)
+                 ?: return@supervisorScope null
++            val publicLabels = async {
++                if (type == "series") withTimeoutOrNull(1500L) { russianEpisodes(imdb, id) }.orEmpty() else emptyList()
++            }
+             val reserve = async { Cinemeta.shared.metadata(type, imdb) }
+             val series = if (type == "series") withTimeoutOrNull(3_200) { artwork.metadata(imdb) } else null
+@@ -471,5 +477,5 @@ internal class CapsuleSources private constructor(context: Context, private val
+             }
+             if (type == "series") combined["videos"] = JsonArray(
+-                mergeEpisodeRows(series?.rows("videos").orEmpty().mapNotNull { video(it, id) }, restored?.rows("videos").orEmpty())
++                supplementEpisodes(mergeEpisodeRows(series?.rows("videos").orEmpty().mapNotNull { video(it, id) }, restored?.rows("videos").orEmpty()), publicLabels.await(), imdb)
+             )
+             return@supervisorScope JsonObject(combined)
+@@ -499,4 +505,5 @@ internal class CapsuleSources private constructor(context: Context, private val
+         val seasons = async {
+             if (type != "series") return@async emptyList()
++            val publicLabels = async { withTimeoutOrNull(1650L) { russianEpisodes(imdb, id) }.orEmpty() }
+             val fromTvmaze = alternate.await()?.rows("videos").orEmpty()
+             val knownVideos = mergeEpisodeRows(fromTvmaze.mapNotNull { video(it, id) }, reserve.await()?.rows("videos").orEmpty())
+@@ -515,10 +522,10 @@ internal class CapsuleSources private constructor(context: Context, private val
+                 } else emptyMap()
+             }
+-            val localized = withTimeoutOrNull(1_500L) { localizedEpisodes(details.id, id, initialRows) }.orEmpty()
++            val localized = withTimeoutOrNull(1_950L) { localizedEpisodes(details.id, id, initialRows) }.orEmpty()
+             val rows = mergeEpisodeRows(localized, initialRows).take(4_000)
+             val frames = if (rows.any { it.str("thumbnail").isBlank() }) {
+                 stills.await()
+             } else { stills.cancel(); emptyMap() }
+-            rows.map { row ->
++            val filled = rows.map { row ->
+                 if (row.str("thumbnail").isNotBlank()) return@map row
+                 val season = row.str("season").toIntOrNull() ?: return@map row
+@@ -527,4 +534,5 @@ internal class CapsuleSources private constructor(context: Context, private val
+                 JsonObject(row + ("thumbnail" to JsonPrimitive(thumbnail)))
+             }.sortedWith(compareBy({ it.str("season").toIntOrNull() ?: Int.MAX_VALUE }, { it.str("episode").toIntOrNull() ?: Int.MAX_VALUE }))
++            supplementEpisodes(filled, publicLabels.await(), imdb)
+         }
+         val fallback = alternate.await() ?: JsonObject(emptyMap())
+@@ -726,5 +734,5 @@ internal class CapsuleSources private constructor(context: Context, private val
+             if (identity.type == "series" && imdb != null) withTimeoutOrNull(1_500) { artwork.poster(imdb) } else null
+         }
+-        (listOfNotNull(TmdbImages.url("w342", known?.posterPath), tmdbArtwork.await()) + additional.await() +
++        (listOfNotNull(tmdbArtwork.await(), TmdbImages.url("w342", known?.posterPath)) + additional.await() +
+             listOfNotNull(tvmaze.await())).distinct()
+     }
+@@ -1112,5 +1120,6 @@ internal class CapsuleSources private constructor(context: Context, private val
+         }
+         try {
+-            withTimeoutOrNull(2_900) { tasks.flatMap { it.await() } }.orEmpty()
++            withTimeoutOrNull(1750L) { tasks.forEach { it.await() } }
++            tasks.filter { it.isCompleted && !it.isCancelled }.flatMap { it.await() }
+         } finally {
+             tasks.forEach { if (!it.isCompleted) it.cancel() }
+@@ -1118,4 +1127,53 @@ internal class CapsuleSources private constructor(context: Context, private val
+     }
+ 
++    // P1545 on P4908 is episode-within-season. Never use the show's absolute ordinal.
++    private val episodeLabels = android.util.LruCache<String, List<JsonObject>>(12)
++    private suspend fun russianEpisodes(imdb: String?, parent: String): List<JsonObject> {
++        if (imdb == null || !IMDB_TITLE.matches(imdb)) return emptyList()
++        val key = "$parent|$imdb"
++        episodeLabels.get(key)?.let { return it }
++        val query = """
++            SELECT DISTINCT ?season ?episode ?title ?summary WHERE {
++              ?show wdt:P345 "$imdb" .
++              ?part p:P179 [ ps:P179 ?show ; pq:P1545 ?season ] .
++              ?item p:P4908 [ ps:P4908 ?part ; pq:P1545 ?episode ] .
++              ?item rdfs:label ?title . FILTER(LANG(?title) = "ru")
++              OPTIONAL { ?item schema:description ?summary . FILTER(LANG(?summary) = "ru") }
++            } LIMIT 450
++        """.trimIndent()
++        val url = "https://query.wikidata.org/sparql".toHttpUrl().newBuilder()
++            .addQueryParameter("query", query).addQueryParameter("format","json").build()
++        val data = optional {
++            json.parseToJsonElement(http.read(Request.Builder().url(url), limit = 450_000, sameHostRedirects = true)) as? JsonObject
++        } ?: return emptyList()
++        val result = data.obj("results")?.rows("bindings").orEmpty().mapNotNull { row ->
++            fun field(k: String) = row.obj(k)?.str("value").orEmpty().trim()
++            val s = field("season").toIntOrNull()?.takeIf { it in 1..100 } ?: return@mapNotNull null
++            val e = field("episode").toIntOrNull()?.takeIf { it in 1..500 } ?: return@mapNotNull null
++            val title = field("title").takeIf { it.length in 1..220 && it.hasRussianLetters() } ?: return@mapNotNull null
++            buildJsonObject {
++                put("id","$parent:$s:$e")
++                put("season",s)
++                put("episode",e)
++                put("name",title)
++                field("summary").takeIf { it.length in 100..1200 && it.hasRussianLetters() &&
++                    !it.contains("серия телесериала", true) }?.let { put("overview", it) }
++            }
++        }.groupBy { it.str("id") }.values.mapNotNull { it.singleOrNull() }
++        if (result.isNotEmpty()) episodeLabels.put(key,result)
++        return result
++    }
++
++    private fun supplementEpisodes(rows: List<JsonObject>, labels: List<JsonObject>, imdb: String?): List<JsonObject> {
++        val known = rows.mapTo(hashSetOf()) { it.str("id") }
++        return mergeEpisodeRows(rows, labels.filter { it.str("id") in known }).map { row ->
++            if (row.str("thumbnail").isNotBlank() || imdb == null || !IMDB_TITLE.matches(imdb)) return@map row
++            val s = row.str("season").toIntOrNull()?.takeIf { it in 1..100 } ?: return@map row
++            val e = row.str("episode").toIntOrNull()?.takeIf { it in 1..500 } ?: return@map row
++            val still = "https://episodes.metahub.space/$imdb/$s/$e/w500.jpg"
++            JsonObject(row + ("thumbnail" to JsonPrimitive(still)))
++        }
++    }
++
+     private fun mergeEpisodeRows(primary: List<JsonObject>, reserve: List<JsonObject>): List<JsonObject> {
+         val merged = reserve.associateByTo(LinkedHashMap()) { it.str("id") }
+@@ -1129,5 +1187,5 @@ internal class CapsuleSources private constructor(context: Context, private val
+                 if (title.isNotBlank()) values["name"] = JsonPrimitive(title)
+                 preferRussianText(row.str("overview"), old.str("overview"))?.let { values["overview"] = JsonPrimitive(it) }
+-                old.str("thumbnail").takeIf(String::isNotBlank)?.let { values["thumbnail"] = JsonPrimitive(it) }
++                row.str("thumbnail").ifBlank { old.str("thumbnail") }.takeIf(String::isNotBlank)?.let { values["thumbnail"] = JsonPrimitive(it) }
+                 JsonObject(values)
+             } ?: row
+diff --git a/app/src/main/java/com/nuvio/capsule/WikidataFilmography.kt b/app/src/main/java/com/nuvio/capsule/WikidataFilmography.kt
+index 1fa79ab..13ed8f9 100644
+--- a/app/src/main/java/com/nuvio/capsule/WikidataFilmography.kt
++++ b/app/src/main/java/com/nuvio/capsule/WikidataFilmography.kt
+@@ -108,4 +108,55 @@ internal object WikidataFilmography {
+     }
+ 
++    data class Extra(val bio: String?, val works: List<FilmCredit>)
++    private val profiles = LruCache<String, Extra>(48)
++
++    suspend fun extra(personId: Int, name: String, sourceId: String? = null): Extra? =
++        withContext(Dispatchers.IO) {
++            val id = sourceId?.takeIf(qid::matches) ?: identities.get(personId)
++                ?: safeCreditsIdentity { withTimeoutOrNull(2100) { resolvePerson(personId, name) } }
++                ?: return@withContext null
++            val key = "$personId:$id"
++            profiles.get(key)?.let { return@withContext it }
++            val entity = wiki.request("www.wikidata.org", mapOf(
++                "action" to "wbgetentities", "ids" to id, "props" to "claims|descriptions|sitelinks",
++                "languages" to "ru|en", "sitefilter" to "ruwiki|enwiki"
++            )).obj("entities")?.obj(id) ?: return@withContext null
++            if (personId > 0 && personId.toString() !in entity.claimedIds("P4985")) return@withContext null
++            if (personId <= 0 && sourceId != id) return@withContext null
++            if (personId > 0) identities.put(personId, id)
++            val maze = entity.claimedIds("P11449").singleOrNull()?.toIntOrNull()?.takeIf { it > 0 }
++            val works = async {
++                if (maze == null) emptyList() else safeCredits {
++                    withTimeoutOrNull(1800L) {
++                        val url = "https://api.tvmaze.com/people/$maze/castcredits?embed=show".toHttpUrl()
++                        val rows = Json.parseToJsonElement(http.read(Request.Builder().url(url), sameHostRedirects = true))
++                        (rows as? kotlinx.serialization.json.JsonArray).orEmpty().filterIsInstance<JsonObject>().mapNotNull { row ->
++                            val show = row.obj("_embedded")?.obj("show") ?: return@mapNotNull null
++                            val imdb = show.obj("externals")?.str("imdb")?.takeIf(IMDB_TITLE::matches) ?: return@mapNotNull null
++                            val title = show.str("name").safeText(170).takeIf(String::isNotBlank) ?: return@mapNotNull null
++                            FilmCredit(imdb, "series", title, show.str("premiered").take(4).takeIf { it.toIntOrNull() != null })
++                        }.distinctBy { it.imdbId }
++                    }.orEmpty()
++                }
++            }
++            val links = entity.obj("sitelinks")
++            val lang = if (links?.obj("ruwiki") != null) "ru" else "en"
++            val article = links?.obj(lang + "wiki")?.str("title")?.takeIf { it.length in 1..240 && '|' !in it }
++            val bio = article?.let {
++                withTimeoutOrNull(1650L) {
++                    val intro = wiki.request("$lang.wikipedia.org", mapOf(
++                        "action" to "query", "titles" to article, "prop" to "extracts",
++                        "exintro" to "1", "explaintext" to "1", "exchars" to "1800"
++                    )).obj("query")?.rows("pages")?.singleOrNull()?.str("extract")?.trim()
++                    intro?.takeIf { it.length >= 70 }?.let { text ->
++                        val link = "https://$lang.wikipedia.org/wiki/".toHttpUrl().newBuilder()
++                            .addPathSegment(article.replace(' ', '_')).build()
++                        text.take(1900) + "\n\nВикипедия · CC BY-SA 4.0\n" + link
++                    }
++                }
++            } ?: entity.obj("descriptions")?.obj("ru")?.str("value")?.takeIf(String::isNotBlank)
++            Extra(bio, works.await()).also { if (it.bio != null || it.works.isNotEmpty()) profiles.put(key,it) }
++        }
++
+     private suspend fun resolvePerson(personId: Int, name: String): String? {
+         val text = name.safeText(100)
+diff --git a/app/src/main/java/com/nuvio/tv/core/tmdb/TmdbCollectionSourceResolver.kt b/app/src/main/java/com/nuvio/tv/core/tmdb/TmdbCollectionSourceResolver.kt
+index 7cf0721..3b3f67d 100644
+--- a/app/src/main/java/com/nuvio/tv/core/tmdb/TmdbCollectionSourceResolver.kt
++++ b/app/src/main/java/com/nuvio/tv/core/tmdb/TmdbCollectionSourceResolver.kt
+@@ -277,5 +277,5 @@ class TmdbCollectionSourceResolver @Inject constructor(
+                 else -> false
+             }) 8 else 0) + (if ((addon.id + catalog.id).contains("cub", true)) 2 else 0)
+-        }.distinctBy { (addon, catalog, genre) -> listOf(addon.baseUrl, catalog.id, genre.orEmpty()) }.take(if (offset > 0) 4 else if (query == null) 8 else 3)
++        }.distinctBy { (addon, catalog, genre) -> listOf(addon.baseUrl, catalog.id, genre.orEmpty()) }.take(if (relatedOnly || offset > 0) 4 else if (query == null) 8 else 3)
+         val limiter = kotlinx.coroutines.sync.Semaphore(4)
+         val channel = kotlinx.coroutines.channels.Channel<List<MetaPreview>>(targets.size.coerceAtLeast(1))
+@@ -305,10 +305,14 @@ class TmdbCollectionSourceResolver @Inject constructor(
+         val collected = mutableListOf<MetaPreview>()
+         try {
+-            kotlinx.coroutines.withTimeoutOrNull(if (relatedOnly) 2550L else if (query == null) 4500L else 3400L) {
+-                repeat(targets.size) { collected.addAll(channel.receive()) }
++            kotlinx.coroutines.withTimeoutOrNull(if (relatedOnly) 1250L else if (query == null) 4500L else 3400L) {
++                repeat(targets.size) {
++                    collected.addAll(channel.receive())
++                    if (relatedOnly && collected.size >= 36) return@withTimeoutOrNull
++                }
+             }
+         } finally { jobs.forEach { it.cancel() }; channel.close() }
+         collected.groupBy { it.id }.values.map { group ->
+-            group.first().copy(genres = group.flatMap { it.genres }.distinct())
++            (group.firstOrNull { item -> item.name.any { it in 'А'..'я' || it in "Ёё" } } ?: group.first())
++                .copy(genres = group.flatMap { it.genres }.distinct())
+         }.take(800)
+     }
+@@ -412,11 +416,11 @@ class TmdbCollectionSourceResolver @Inject constructor(
+             val expression = policy.genreExpression(genres,type)
+             val catalog = async {
+-                if (expression == null) emptyList() else try {
++                if (expression == null && genres.isEmpty()) emptyList() else try {
+                     discoveryCatalogs(type,genreExpression = expression, relatedOnly = true)
+                 } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+                 catch (_: Exception) { emptyList() }
+             }
+-            val remote = remotePreload.get(discoveryKey(type,id,null)) {
+-                try { if (key.isBlank()) emptyList() else kotlinx.coroutines.withTimeoutOrNull(2400) {
++            val lookup = async { remotePreload.get(discoveryKey(type,id,null)) {
++                try { if (key.isBlank()) emptyList() else kotlinx.coroutines.withTimeoutOrNull(1550) {
+                 try {
+                     val numeric = id.takeIf { it.startsWith("tmdb:") }?.substringAfter(':')?.toIntOrNull()
+@@ -427,5 +431,5 @@ class TmdbCollectionSourceResolver @Inject constructor(
+                         }
+                     if (numeric == null) emptyList() else {
+-                        val language = tmdbSettingsDataStore.settings.first().language
++                        val language = "ru-RU"
+                         kotlinx.coroutines.supervisorScope {
+                             val related = async {
+@@ -448,4 +452,16 @@ class TmdbCollectionSourceResolver @Inject constructor(
+             catch (_: Exception) { emptyList() }
+             }
++            }
++            // Don't lose a complete catalog when one of the TMDB requests stalls.
++            val firstRemote = kotlinx.coroutines.selects.select<Boolean> {
++                lookup.onAwait { true }
++                catalog.onAwait { false }
++            }
++            val remote = if (firstRemote) lookup.await() else {
++                val available = catalog.await()
++                if (available.size < 10) lookup.await()
++                else kotlinx.coroutines.withTimeoutOrNull(180L) { lookup.await() }.orEmpty()
++            }
++            if (!lookup.isCompleted) lookup.cancel()
+             val direct = remote.filter { policy.sameMediaFamily(type, genres, it.apiType, it.genres) }
+             if (direct.size >= 10) {
+@@ -453,5 +469,7 @@ class TmdbCollectionSourceResolver @Inject constructor(
+                 return@withContext direct
+             }
+-            val fallback = catalog.await()
++            val fallback = if (direct.isEmpty()) catalog.await()
++                else kotlinx.coroutines.withTimeoutOrNull(260L) { catalog.await() }.orEmpty()
++            if (!catalog.isCompleted) catalog.cancel()
+             val supplemental = fallbackPolicy.related(fallback, type, genres).filter {
+                 policy.sameMediaFamily(type, genres, it.apiType, it.genres)
+diff --git a/app/src/main/java/com/nuvio/tv/core/tmdb/TmdbMetadataService.kt b/app/src/main/java/com/nuvio/tv/core/tmdb/TmdbMetadataService.kt
+index 74ed65c..89831ae 100644
+--- a/app/src/main/java/com/nuvio/tv/core/tmdb/TmdbMetadataService.kt
++++ b/app/src/main/java/com/nuvio/tv/core/tmdb/TmdbMetadataService.kt
+@@ -78,5 +78,5 @@ class TmdbMetadataService(
+         tmdbId: String,
+         contentType: ContentType,
+-        language: String = "en"
++        language: String = "ru-RU"
+     ): TmdbEnrichment? =
+         withContext(ioDispatcher) {
+@@ -603,5 +603,5 @@ class TmdbMetadataService(
+         tmdbId: String,
+         seasonNumbers: List<Int>,
+-        language: String = "en"
++        language: String = "ru-RU"
+     ): Map<Pair<Int, Int>, TmdbEpisodeEnrichment> = withContext(ioDispatcher) {
+         val normalizedLanguage = normalizeTmdbLanguage(language)
+@@ -665,5 +665,5 @@ class TmdbMetadataService(
+         tmdbId: String,
+         contentType: ContentType,
+-        language: String = "en",
++        language: String = "ru-RU",
+         maxItems: Int = 12
+     ): List<MetaPreview> = withContext(ioDispatcher) {
+@@ -791,5 +791,5 @@ class TmdbMetadataService(
+     suspend fun fetchMovieCollection(
+         collectionId: Int,
+-        language: String = "en"
++        language: String = "ru-RU"
+     ): TmdbMovieCollection = withContext(ioDispatcher) {
+         val normalizedLanguage = normalizeTmdbLanguage(language)
+@@ -893,5 +893,5 @@ class TmdbMetadataService(
+         sourceType: String,
+         fallbackName: String? = null,
+-        language: String = "en"
++        language: String = "ru-RU"
+     ): TmdbEntityBrowseData? = withContext(ioDispatcher) {
+         val normalizedLanguage = normalizeTmdbLanguage(language)
+diff --git a/app/src/main/java/com/nuvio/tv/data/local/TmdbSettingsDataStore.kt b/app/src/main/java/com/nuvio/tv/data/local/TmdbSettingsDataStore.kt
+index fc78886..3085860 100644
+--- a/app/src/main/java/com/nuvio/tv/data/local/TmdbSettingsDataStore.kt
++++ b/app/src/main/java/com/nuvio/tv/data/local/TmdbSettingsDataStore.kt
+@@ -54,5 +54,5 @@ class TmdbSettingsDataStore @Inject constructor(
+                 modernHomeEnabled = prefs[modernHomeEnabledKey] ?: false,
+                 enrichContinueWatching = prefs[enrichContinueWatchingKey] ?: true,
+-                language = prefs[languageKey] ?: "en",
++                language = prefs[languageKey] ?: "ru",
+                 useArtwork = prefs[useArtworkKey] ?: true,
+                 useBasicInfo = prefs[useBasicInfoKey] ?: true,
+@@ -82,5 +82,5 @@ class TmdbSettingsDataStore @Inject constructor(
+ 
+     suspend fun setLanguage(language: String) {
+-        store().edit { it[languageKey] = language.ifBlank { "en" } }
++        store().edit { it[languageKey] = language.ifBlank { "ru" } }
+     }
+ 
+diff --git a/app/src/main/java/com/nuvio/tv/data/local/TrailerSettingsDataStore.kt b/app/src/main/java/com/nuvio/tv/data/local/TrailerSettingsDataStore.kt
+index c02a63f..67f9a14 100644
+--- a/app/src/main/java/com/nuvio/tv/data/local/TrailerSettingsDataStore.kt
++++ b/app/src/main/java/com/nuvio/tv/data/local/TrailerSettingsDataStore.kt
+@@ -41,5 +41,5 @@ class TrailerSettingsDataStore @Inject constructor(
+                 delaySeconds = prefs[delaySecondsKey] ?: 7,
+                 playInBackground = prefs[playInBackgroundKey] ?: false,
+-                pauseOnScroll = prefs[pauseOnScrollKey] ?: true,
++                pauseOnScroll = prefs[pauseOnScrollKey] ?: false,
+                 allow4k = prefs[allow4kKey] ?: default4kTrailers
+             )
+@@ -72,5 +72,5 @@ data class TrailerSettings(
+     val delaySeconds: Int = 7,
+     val playInBackground: Boolean = false,
+-    val pauseOnScroll: Boolean = true,
++    val pauseOnScroll: Boolean = false,
+     val allow4k: Boolean = true
+ )
+diff --git a/app/src/main/java/com/nuvio/tv/domain/model/PersonDetail.kt b/app/src/main/java/com/nuvio/tv/domain/model/PersonDetail.kt
+index b28fecc..ceeccba 100644
+--- a/app/src/main/java/com/nuvio/tv/domain/model/PersonDetail.kt
++++ b/app/src/main/java/com/nuvio/tv/domain/model/PersonDetail.kt
+@@ -49,5 +49,9 @@ internal fun PersonDetail.mergeCredits(other: PersonDetail, preferOtherProfile:
+         name = profile.name.ifBlank { fallback.name },
+         profilePhoto = profile.profilePhoto ?: fallback.profilePhoto,
+-        biography = profile.biography?.takeIf(String::isNotBlank) ?: fallback.biography,
++        biography = listOfNotNull(profile.biography, fallback.biography)
++            .filter(String::isNotBlank).maxByOrNull { text ->
++                (if (text.take(180).count { it in 'А'..'я' || it in "Ёё" } >= 5) 10000 else 0) +
++                    text.length.coerceAtMost(1400)
++            },
+         birthday = profile.birthday ?: fallback.birthday,
+         deathday = profile.deathday ?: fallback.deathday,
+diff --git a/app/src/main/java/com/nuvio/tv/domain/model/TmdbSettings.kt b/app/src/main/java/com/nuvio/tv/domain/model/TmdbSettings.kt
+index 5b8c153..6701328 100644
+--- a/app/src/main/java/com/nuvio/tv/domain/model/TmdbSettings.kt
++++ b/app/src/main/java/com/nuvio/tv/domain/model/TmdbSettings.kt
+@@ -5,6 +5,6 @@ data class TmdbSettings(
+     val modernHomeEnabled: Boolean = false,
+     val enrichContinueWatching: Boolean = true,
+-    // TMDB language preference (ISO-639-1, default English)
+-    val language: String = "en",
++    // TMDB language preference (ISO-639-1, default Russian)
++    val language: String = "ru",
+     // Group: Artwork (logo, backdrop)
+     val useArtwork: Boolean = true,
+diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/cast/CastDetailViewModel.kt b/app/src/main/java/com/nuvio/tv/ui/screens/cast/CastDetailViewModel.kt
+index b376971..2ab3b12 100644
+--- a/app/src/main/java/com/nuvio/tv/ui/screens/cast/CastDetailViewModel.kt
++++ b/app/src/main/java/com/nuvio/tv/ui/screens/cast/CastDetailViewModel.kt
+@@ -116,4 +116,5 @@ internal fun publicFilmography(
+     photo: String?,
+     works: List<com.nuvio.capsule.FilmCredit>,
++    bio: String? = null,
+ ): PersonDetail? {
+     val credits = works.groupBy(
+@@ -126,7 +127,7 @@ internal fun publicFilmography(
+         ) },
+     )
+-    if (credits.isEmpty()) return null
++    if (credits.isEmpty() && bio.isNullOrBlank()) return null
+     return PersonDetail(
+-        tmdbId = personId, name = personName, biography = null, birthday = null, deathday = null,
++        tmdbId = personId, name = personName, biography = bio, birthday = null, deathday = null,
+         placeOfBirth = null, profilePhoto = photo, knownFor = null,
+         movieCredits = credits[WikidataCreditRole.ACTING].orEmpty().filter { it.type == ContentType.MOVIE },
+diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/cast/PersonSnapshotRepository.kt b/app/src/main/java/com/nuvio/tv/ui/screens/cast/PersonSnapshotRepository.kt
+index 0e04c5e..7dfe7cf 100644
+--- a/app/src/main/java/com/nuvio/tv/ui/screens/cast/PersonSnapshotRepository.kt
++++ b/app/src/main/java/com/nuvio/tv/ui/screens/cast/PersonSnapshotRepository.kt
+@@ -62,11 +62,15 @@ internal object PersonSnapshotRepository {
+     private suspend fun fetch(service: TmdbMetadataService, id: Int, name: String, photo: String?): PersonDetail? = supervisorScope {
+         val tmdb = async {
+-            service.cachedPersonDetail(id) ?: withTimeoutOrNull(26_000) { service.fetchPersonDetail(id) }
++            service.cachedPersonDetail(id) ?: withTimeoutOrNull(8_000) { service.fetchPersonDetail(id) }
+         }
+         val wiki = async {
+             val cached = WikidataFilmography.cached(id)
+-            val entries = if (cached.isNotEmpty()) cached else withTimeoutOrNull(26_000) { WikidataFilmography.load(id, name) }.orEmpty()
++            val entries = if (cached.isNotEmpty()) cached else withTimeoutOrNull(8_000) { WikidataFilmography.load(id, name) }.orEmpty()
+             publicFilmography(id, name, photo, entries)
+         }
++        val extra = async {
++            withTimeoutOrNull(4900L) { WikidataFilmography.extra(id, name) }
++                ?.let { publicFilmography(id, name, photo, it.works, it.bio) }
++        }
+         val reserveJob = async { withTimeoutOrNull(2_500) { Cinemeta.shared.person(id, name, photo) } }
+         val primary = safeAwait(tmdb)
+@@ -82,5 +86,7 @@ internal object PersonSnapshotRepository {
+             ready
+         } else safeAwait(reserveJob)
+-        val combined = listOfNotNull(primary, alternative, reserve).reduceOrNull { a, b -> a.mergeCredits(b) }
++        val profile = withTimeoutOrNull(if (primary?.biography.isNullOrBlank()) 2400L else 1150L) { safeAwait(extra) }
++        if (!extra.isCompleted) extra.cancel()
++        val combined = listOfNotNull(primary, alternative, profile, reserve).reduceOrNull { a, b -> a.mergeCredits(b) }
+             ?: return@supervisorScope null
+         combined.filmography().values.flatten().forEach {
+diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/collection/CollectionManagementViewModel.kt b/app/src/main/java/com/nuvio/tv/ui/screens/collection/CollectionManagementViewModel.kt
+index f821e5d..e36ea17 100644
+--- a/app/src/main/java/com/nuvio/tv/ui/screens/collection/CollectionManagementViewModel.kt
++++ b/app/src/main/java/com/nuvio/tv/ui/screens/collection/CollectionManagementViewModel.kt
+@@ -43,8 +43,19 @@ class CollectionManagementViewModel @Inject constructor(
+     private val collectionsDataStore: CollectionsDataStore,
+     private val collectionSyncService: CollectionSyncService,
++    private val watched: com.nuvio.tv.domain.repository.WatchProgressRepository,
++    private val shows: com.nuvio.tv.data.local.WatchedSeriesStateHolder,
+     private val smartResolver: com.nuvio.tv.core.tmdb.TmdbCollectionSourceResolver,
+     @ApplicationContext private val context: Context
+ ) : ViewModel() {
+ 
++    internal val completedTitles = kotlinx.coroutines.flow.combine(
++        watched.observeWatchedMovieIds(), shows.fullyWatchedSeriesIds
++    ) { movies, series ->
++        buildSet<String> {
++            movies.forEach { addAll(DiscoveryPolicy.aliases("movie", it, null)) }
++            series.forEach { addAll(DiscoveryPolicy.aliases("series", it, null)) }
++        }
++    }
++
+     private val _uiState = MutableStateFlow(CollectionManagementUiState())
+     val uiState: StateFlow<CollectionManagementUiState> = _uiState.asStateFlow()
+diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/collection/DetailDiscoveryPreparation.kt b/app/src/main/java/com/nuvio/tv/ui/screens/collection/DetailDiscoveryPreparation.kt
+index a60e44a..7bdf367 100644
+--- a/app/src/main/java/com/nuvio/tv/ui/screens/collection/DetailDiscoveryPreparation.kt
++++ b/app/src/main/java/com/nuvio/tv/ui/screens/collection/DetailDiscoveryPreparation.kt
+@@ -14,6 +14,6 @@ internal object DetailDiscoveryPreparation {
+         tags: suspend () -> List<String>, onPartial: (Sources<T>) -> Unit = {}
+     ): Sources<T> = supervisorScope {
+-        val first = async { bounded(1750L,emptyList<T>(),franchise) }
+-        val second = async { bounded(1750L,emptyList<T>(),candidates) }
++        val first = async { bounded(1500L,emptyList<T>(),franchise) }
++        val second = async { bounded(2500L,emptyList<T>(),candidates) }
+         val third = async { bounded(420L,emptyList<String>(),tags) }
+         val matches = second.await()
+diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/collection/SmartCollectionsScreen.kt b/app/src/main/java/com/nuvio/tv/ui/screens/collection/SmartCollectionsScreen.kt
+index da6b39a..badbe77 100644
+--- a/app/src/main/java/com/nuvio/tv/ui/screens/collection/SmartCollectionsScreen.kt
++++ b/app/src/main/java/com/nuvio/tv/ui/screens/collection/SmartCollectionsScreen.kt
+@@ -19,4 +19,5 @@ import androidx.compose.runtime.*
+ import androidx.compose.runtime.saveable.rememberSaveable
+ import androidx.compose.ui.Modifier
++import com.nuvio.tv.ui.screens.detail.requestFocusAfterFrames
+ import androidx.compose.ui.unit.dp
+ import kotlinx.coroutines.CancellationException
+@@ -35,4 +36,15 @@ import com.nuvio.tv.domain.model.MetaPreview
+ import com.nuvio.tv.ui.components.GridContentCard
+ 
++
++// Keep large pages out of saved instance state. Only a per-navigation token is saved.
++// Accessed from the UI thread, never shared between two navigation entries.
++private data class ShelfReturn(
++    val shelf: String?, val items: List<MetaPreview>, val cursor: Int?,
++    val titleKey: String, val position: Int, val row: Int, val offset: Int,
++    val watched: Set<String>
++)
++private val shelfReturns = linkedMapOf<Long,ShelfReturn>()
++private fun MetaPreview.returnKey() = type.toString() + ":" + id
++
+ @OptIn(ExperimentalTvMaterial3Api::class)
+ @Composable
+@@ -82,6 +94,9 @@ internal fun SmartCollectionsScreen(
+     }
+ 
+-    var hits by remember(selected) { mutableStateOf(emptyList<MetaPreview>()) }
+-    var next by remember(selected) { mutableStateOf<Int?>(0) }
++    val token = rememberSaveable { kotlin.random.Random.nextLong() }
++    val restored = remember(selected) { shelfReturns.remove(token)?.takeIf { it.shelf == selected } }
++    var recap by rememberSaveable(selected) { mutableStateOf(false) }
++    var hits by remember(selected) { mutableStateOf(restored?.items.orEmpty()) }
++    var next by remember(selected) { mutableStateOf<Int?>(if (restored == null) 0 else restored.cursor) }
+     var loading by remember(selected) { mutableStateOf(false) }
+     var failed by remember(selected) { mutableStateOf(false) }
+@@ -90,5 +105,37 @@ internal fun SmartCollectionsScreen(
+     val overviewListState = rememberLazyListState()
+     val columns = 3
+-    val resultsListState = key(selected) { rememberLazyListState() }
++    val marked = hiltViewModel<com.nuvio.tv.ui.screens.personal.PersonalViewModel>()
++    val marks by marked.marks.collectAsState()
++    val savedKeys by viewModel.completedTitles.collectAsState(initial = null)
++    val seen = remember(savedKeys,marks,restored) {
++        (savedKeys ?: restored?.watched.orEmpty()) + marks.filter {
++            com.nuvio.tv.ui.screens.personal.Shelf.SEEN in it.tags
++        }.flatMap { DiscoveryPolicy.aliases(it.type,it.id,null) }
++    }
++    val resultColumns = 6
++    val returnFocus = remember(selected) { androidx.compose.ui.focus.FocusRequester() }
++    val split = remember(hits,seen) { hits.partition { item ->
++        DiscoveryPolicy.aliases(item.apiType,item.id,item.imdbId).any(seen::contains)
++    } }
++    val visible = if (recap) split.first else split.second
++    val mainState = key(selected) { rememberLazyListState() }
++    val recapState = key(selected) { rememberLazyListState() }
++    val resultsListState = if (recap) recapState else mainState
++    val openCard: (MetaPreview) -> Unit = { hit ->
++        shelfReturns[token] = ShelfReturn(selected, hits, next, hit.returnKey(), visible.indexOf(hit),
++            resultsListState.firstVisibleItemIndex, resultsListState.firstVisibleItemScrollOffset, seen)
++        while (shelfReturns.size > 3) shelfReturns.remove(shelfReturns.keys.first())
++        onOpenMeta(hit)
++    }
++    var pendingReturn by remember(selected) { mutableStateOf(restored != null) }
++    val target = if (!pendingReturn || restored == null || visible.isEmpty()) null else
++        visible.firstOrNull { it.returnKey() == restored.titleKey } ?: visible[restored.position.coerceIn(0,visible.lastIndex)]
++    LaunchedEffect(active?.key, target?.returnKey(), pendingReturn) {
++        if (active == null || restored == null || target == null || !pendingReturn) return@LaunchedEffect
++        val row = visible.indexOf(target) / resultColumns
++        val start = (restored.row + row - restored.position / resultColumns).coerceAtLeast(0)
++        resultsListState.scrollToItem(start, restored.offset)
++        if (returnFocus.requestFocusAfterFrames()) pendingReturn = false
++    }
+     val listState = if (active == null) overviewListState else resultsListState
+     val lastVisible by remember(resultsListState) { derivedStateOf {
+@@ -98,6 +145,6 @@ internal fun SmartCollectionsScreen(
+         resultsListState.layoutInfo.totalItemsCount
+     } }
+-    LaunchedEffect(active?.key, next, loading, failed, lastVisible, totalRows) {
+-        if (active != null && providerShouldPrefetch(next,hits.size,lastVisible,totalRows,loading,failed)) {
++    LaunchedEffect(active?.key, next, loading, failed, lastVisible, totalRows, recap) {
++        if (active != null && (!recap || (visible.isNotEmpty() && totalRows > 8)) && providerShouldPrefetch(next,hits.size,lastVisible,totalRows,loading,failed)) {
+             kotlinx.coroutines.delay(45)
+             if (!loading && !failed) request++
+@@ -107,4 +154,5 @@ internal fun SmartCollectionsScreen(
+         val shelf = active ?: return@LaunchedEffect
+         val offset = next ?: return@LaunchedEffect
++        if (restored != null && request == 0 && offset > 0) return@LaunchedEffect
+         if (offset == 0 && failed) previewPages.remove(shelf.key)
+         loading = true
+@@ -137,6 +185,9 @@ internal fun SmartCollectionsScreen(
+                 fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
+                 color = MaterialTheme.colorScheme.onBackground, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+-            if (active != null && hits.isNotEmpty()) Text(hits.size.toString() + if (next != null) "+" else "",
+-                color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.65f))
++            if (active != null) {
++                Button(onClick = { recap = !recap }) {
++                    Text(if (recap) "К подборке  ·  " + split.second.size else "Recap  ·  " + split.first.size)
++                }
++            }
+         }
+ 
+@@ -194,8 +245,10 @@ internal fun SmartCollectionsScreen(
+                 }
+             } else {
+-                items(hits.chunked(6), key = { "result:" + it.first().type + ":" + it.first().id }) { row ->
++                items(visible.chunked(6), key = { "result:" + it.first().type + ":" + it.first().id }) { row ->
+                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                         row.forEach { hit ->
+-                            Box(Modifier.weight(1f)) { ProviderPoster(hit) { onOpenMeta(hit) } }
++                            Box(Modifier.weight(1f)) {
++                                ProviderPoster(hit, if (hit.returnKey() == target?.returnKey()) returnFocus else null) { openCard(hit) }
++                            }
+                         }
+                         repeat(6 - row.size) { Spacer(Modifier.weight(1f)) }
+@@ -205,5 +258,5 @@ internal fun SmartCollectionsScreen(
+                     loading -> item { Text(stringResource(R.string.pcore_curated_loading)) }
+                     failed -> item { Button(onClick = { request++ }) { Text(stringResource(R.string.pcore_curated_retry)) } }
+-                    hits.isEmpty() && next == null -> item { Text(stringResource(R.string.pcore_curated_empty)) }
++                    visible.isEmpty() && next == null -> item { Text(stringResource(R.string.pcore_curated_empty)) }
+                     next != null -> item { Button(onClick = { request++ }) { Text(stringResource(R.string.pcore_browse_more)) } }
+                 }
+@@ -214,9 +267,9 @@ internal fun SmartCollectionsScreen(
+ 
+ @Composable
+-private fun ProviderPoster(item: MetaPreview, onClick: () -> Unit) {
++private fun ProviderPoster(item: MetaPreview, focus: androidx.compose.ui.focus.FocusRequester?, onClick: () -> Unit) {
+     BoxWithConstraints(Modifier.fillMaxWidth()) {
+         val style = remember(maxWidth) { com.nuvio.tv.ui.components.PosterCardStyle(
+             width = maxWidth, height = maxWidth * 1.5f, cornerRadius = 10.dp, focusedScale = 1.035f) }
+-        GridContentCard(item = item, posterCardStyle = style, forcePortrait = true,
++        GridContentCard(item = item, focusRequester = focus, posterCardStyle = style, forcePortrait = true,
+             showReleaseInfo = true, imageCrossfade = false, onClick = onClick)
+     }
+diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/detail/HeroSection.kt b/app/src/main/java/com/nuvio/tv/ui/screens/detail/HeroSection.kt
+index 7932b90..84f1dd1 100644
+--- a/app/src/main/java/com/nuvio/tv/ui/screens/detail/HeroSection.kt
++++ b/app/src/main/java/com/nuvio/tv/ui/screens/detail/HeroSection.kt
+@@ -483,4 +483,7 @@ internal fun PlayButton(
+     ) {
+         Row(
++            modifier = Modifier.animateContentSize(
++                animationSpec = androidx.compose.animation.core.spring(dampingRatio = 1f, stiffness = 110f)
++            ),
+             verticalAlignment = Alignment.CenterVertically,
+             horizontalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.sm)
+diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/detail/MetaDetailsScreen.kt b/app/src/main/java/com/nuvio/tv/ui/screens/detail/MetaDetailsScreen.kt
+index 5add1b4..0a5100c 100644
+--- a/app/src/main/java/com/nuvio/tv/ui/screens/detail/MetaDetailsScreen.kt
++++ b/app/src/main/java/com/nuvio/tv/ui/screens/detail/MetaDetailsScreen.kt
+@@ -1062,10 +1062,10 @@ fun MetaDetailsScreen(
+                     onTrailerProgressChanged = onTrailerProgressChanged,
+                     onTrailerEnded = {
+-                        restorePlayFocusAfterTrailerBackToken += 1
++                        if (uiState.isTrailerPlaying) restorePlayFocusAfterTrailerBackToken += 1
+                         isTrailerPaused = false
+                         viewModel.onEvent(MetaDetailsEvent.OnTrailerEnded)
+                     },
+                     onTrailerError = { code ->
+-                        restorePlayFocusAfterTrailerBackToken += 1
++                        if (uiState.isTrailerPlaying) restorePlayFocusAfterTrailerBackToken += 1
+                         isTrailerPaused = false
+                         viewModel.onEvent(MetaDetailsEvent.OnTrailerError(code))
+@@ -1098,4 +1098,5 @@ fun MetaDetailsScreen(
+                     restorePlayFocusAfterTrailerBackToken = restorePlayFocusAfterTrailerBackToken,
+                     restoreSharedTrailerFocusToken = restoreSharedTrailerFocusToken,
++                    onHeroReturnConsumed = { restorePlayFocusAfterTrailerBackToken = 0 },
+                     onSharedTrailerFocusRestored = { restoreSharedTrailerFocusToken = 0 },
+                     onNavigateToCastDetail = onNavigateToCastDetail,
+@@ -1322,4 +1323,5 @@ private fun MetaDetailsContent(
+     commentOverlayDirection: Int,
+     restorePlayFocusAfterTrailerBackToken: Int,
++    onHeroReturnConsumed: () -> Unit,
+     restoreSharedTrailerFocusToken: Int,
+     onSharedTrailerFocusRestored: () -> Unit,
+@@ -1335,5 +1337,6 @@ private fun MetaDetailsContent(
+             franchise = { catalogFranchise(meta.apiType,meta.id,meta.imdbId) },
+             candidates = { catalogSimilar(meta.apiType,meta.id,meta.imdbId,meta.genres) },
+-            tags = { discoveryTags(meta.apiType,meta.id,meta.imdbId) }
++            tags = { discoveryTags(meta.apiType,meta.id,meta.imdbId) },
++            onPartial = { value = it }
+             )
+         }
+@@ -1343,5 +1346,7 @@ private fun MetaDetailsContent(
+         null, remoteDetails, meta.genres, meta.runtime, meta.cast, moreLikeThis, collection, relatedWatchedStatus, recommendationTasteGenres
+     ) {
+-        val prepared = remoteDetails ?: return@produceState
++        val prepared = remoteDetails ?: if (moreLikeThis.isNotEmpty() || collection.isNotEmpty()) {
++            com.nuvio.tv.ui.screens.collection.DetailDiscoveryPreparation.Sources<MetaPreview>(emptyList(),emptyList(),emptyList())
++        } else return@produceState
+         val providerSimilar = prepared.candidates
+         val titleHits = (collection+prepared.franchise).distinctBy { it.id }
+@@ -1383,5 +1388,5 @@ private fun MetaDetailsContent(
+     var revealed by remember(meta.id) { mutableStateOf(false) }
+     LaunchedEffect(meta.id, preparedRows != null) {
+-        if (preparedRows == null) kotlinx.coroutines.delay(420L)
++        if (preparedRows == null) kotlinx.coroutines.delay(150L)
+         revealed = true
+     }
+@@ -1524,5 +1529,5 @@ private fun MetaDetailsContent(
+         @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
+         object : BringIntoViewSpec {
+-            override val scrollAnimationSpec = defaultBringIntoViewSpec.scrollAnimationSpec
++            override val scrollAnimationSpec = androidx.compose.animation.core.spring<Float>(dampingRatio = 1f, stiffness = 230f)
+ 
+             override fun calculateScrollDistance(
+@@ -2474,5 +2479,5 @@ private fun MetaDetailsContent(
+                                     }
+                                     val bounded = minOf(step, with(localDensity) { 160.dp.toPx() })
+-                                    listState.animateScrollBy(bounded, tween(durationMillis = 205,
++                                    listState.animateScrollBy(bounded, tween(durationMillis = 290,
+                                         easing = androidx.compose.animation.core.FastOutSlowInEasing))
+                                 }
+@@ -2630,5 +2635,5 @@ private fun MetaDetailsContent(
+                             if (listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0) {
+                                 coroutineScope.launch {
+-                                    listState.animateScrollToItem(0)
++                                    animateDetailScrollTo(0, 0)
+                                 }
+                             }
+@@ -2641,4 +2646,5 @@ private fun MetaDetailsContent(
+                                 restorePlayFocusAfterTrailerBackToken,
+                         onPlayFocusRestored = {
++                            onHeroReturnConsumed()
+                             onPlayButtonFocused()
+                             initialHeroFocusRequested = true
+@@ -2814,4 +2820,11 @@ private fun MetaDetailsContent(
+                                 CastSection(
+                                     cast = normalCastMembers,
++                                    modifier = Modifier.onPreviewKeyEvent { event ->
++                                        val key = event.nativeKeyEvent
++                                        if (hasVisiblePeopleTabs && key.action == KeyEvent.ACTION_DOWN &&
++                                            key.keyCode == KeyEvent.KEYCODE_DPAD_UP && key.repeatCount == 0) {
++                                            runCatching { castTabFocusRequester.requestFocus() }.getOrDefault(false)
++                                        } else false
++                                    },
+                                     listState = castRowListState,
+                                     title = if (hasVisiblePeopleTabs) "" else strTabCast,
+diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/detail/MetaDetailsUiState.kt b/app/src/main/java/com/nuvio/tv/ui/screens/detail/MetaDetailsUiState.kt
+index b316f9d..e461e53 100644
+--- a/app/src/main/java/com/nuvio/tv/ui/screens/detail/MetaDetailsUiState.kt
++++ b/app/src/main/java/com/nuvio/tv/ui/screens/detail/MetaDetailsUiState.kt
+@@ -41,5 +41,5 @@ data class MetaDetailsUiState(
+     val isTrailerPlaying: Boolean = false,
+     val isBackgroundTrailerPlaying: Boolean = false,
+-    val pauseBackgroundTrailerOnScroll: Boolean = true,
++    val pauseBackgroundTrailerOnScroll: Boolean = false,
+     val isTrailerLoading: Boolean = false,
+     val showTrailerControls: Boolean = false,
+diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/detail/MetaDetailsViewModel.kt b/app/src/main/java/com/nuvio/tv/ui/screens/detail/MetaDetailsViewModel.kt
+index 2d4712b..2625314 100644
+--- a/app/src/main/java/com/nuvio/tv/ui/screens/detail/MetaDetailsViewModel.kt
++++ b/app/src/main/java/com/nuvio/tv/ui/screens/detail/MetaDetailsViewModel.kt
+@@ -1401,7 +1401,6 @@ class MetaDetailsViewModel @Inject constructor(
+ 
+     private suspend fun reserveRelated(meta: Meta): List<MetaPreview> =
+-        kotlinx.coroutines.withTimeoutOrNull(5_000) {
+-            com.nuvio.tv.ui.screens.collection.SmartFallbackPolicy.related(
+-                smartDiscoveryResolver.get().smartCatalogPool(meta.apiType, com.nuvio.tv.ui.screens.collection.DiscoveryPolicy.genreExpression(meta.genres, meta.apiType)), meta.apiType, meta.genres)
++        loadRelatedWithBudget(meta, "Catalog", 2700L) {
++            catalogSimilar(meta.apiType, meta.id, meta.imdbId, meta.genres)
+         }.orEmpty()
+ 
+@@ -1443,5 +1442,5 @@ class MetaDetailsViewModel @Inject constructor(
+             val rawRecommendations = when (source) {
+                 MoreLikeThisSource.TRAKT -> {
+-                    loadRelatedWithBudget(meta, "Trakt", 4_500L) {
++                    loadRelatedWithBudget(meta, "Trakt", 2_200L) {
+                         traktRelatedService.getRelated(
+                             meta = meta,
+@@ -1453,5 +1452,5 @@ class MetaDetailsViewModel @Inject constructor(
+ 
+                 MoreLikeThisSource.SIMKL -> {
+-                    loadRelatedWithBudget(meta, "Simkl", 4_500L) {
++                    loadRelatedWithBudget(meta, "Simkl", 2_200L) {
+                         simklRelatedService.getRelated(
+                             meta = meta,
+@@ -1466,7 +1465,7 @@ class MetaDetailsViewModel @Inject constructor(
+                     val tmdbContentType = resolveTmdbContentType(meta)
+                     val tmdbLookupType = tmdbContentType.toApiString()
+-                    val tmdbId = withTimeoutOrNull(2_500L) {
++                    val tmdbId = withTimeoutOrNull(950L) {
+                         tmdbService.ensureTmdbId(meta.id, tmdbLookupType, fallbackImdbId = meta.imdbId)
+-                    } ?: withTimeoutOrNull(1_800L) {
++                    } ?: withTimeoutOrNull(750L) {
+                         tmdbService.ensureTmdbId(itemId, itemType, fallbackImdbId = meta.imdbId)
+                     }
+@@ -1479,9 +1478,9 @@ class MetaDetailsViewModel @Inject constructor(
+                     }
+ 
+-                    loadRelatedWithBudget(meta, "TMDB", 4_500L) {
++                    loadRelatedWithBudget(meta, "TMDB", 2_200L) {
+                         tmdbMetadataService.fetchMoreLikeThis(
+                             tmdbId = tmdbId,
+                             contentType = tmdbContentType,
+-                            language = settings.language
++                            language = "ru-RU"
+                         )
+                     }.orEmpty()
+@@ -1493,9 +1492,9 @@ class MetaDetailsViewModel @Inject constructor(
+                 val settings = tmdbSettingsDataStore.settings.first()
+                 if (shouldLoadMoreLikeThis(settings)) {
+-                    val fallback = kotlinx.coroutines.withTimeoutOrNull(4_500) {
++                    val fallback = kotlinx.coroutines.withTimeoutOrNull(2_200) {
+                         val contentType = resolveTmdbContentType(meta)
+                         val id = tmdbService.ensureTmdbId(meta.id, contentType.toApiString(), fallbackImdbId = meta.imdbId)
+                             ?: tmdbService.ensureTmdbId(itemId, itemType, fallbackImdbId = meta.imdbId)
+-                        if (id.isNullOrBlank()) emptyList() else tmdbMetadataService.fetchMoreLikeThis(id, contentType, settings.language)
++                        if (id.isNullOrBlank()) emptyList() else tmdbMetadataService.fetchMoreLikeThis(id, contentType, "ru-RU")
+                     }.orEmpty()
+                     if (fallback.isNotEmpty()) usedSource = MoreLikeThisSource.TMDB
+@@ -2997,13 +2996,16 @@ class MetaDetailsViewModel @Inject constructor(
+         val clips = com.nuvio.capsule.PcoreCompletionRace.collect(listOf(0, 1), 350L) { branch ->
+             if (branch == 0) {
+-                val stream = sources.trailer(meta.apiType, tmdbId ?: meta.id, meta.name, year)
+-                listOfNotNull(stream?.takeUnless { it in failed }?.let {
+-                    com.nuvio.tv.data.trailer.TrailerPlaybackSource(videoUrl = it)
+-                })
++                // A button press must use the same provider chain even if autoplay is disabled.
++                val stream = trailerService.getTrailerPlaybackSource(
++                    title = meta.name, year = year, tmdbId = tmdbId ?: meta.id,
++                    type = meta.apiType, ignoreUseTrailersGate = true
++                )
++                listOfNotNull(stream?.takeUnless { it.videoUrl in failed })
+             } else {
+                 val linked = (meta.trailerYtIds + meta.trailers.mapNotNull { it.ytId })
+                     .filter { it.matches(Regex("[A-Za-z0-9_-]{11}")) }.distinct()
+-                val keys = if (linked.any { it !in failedTrailerKeys }) linked
+-                    else sources.trailerKeys(meta.apiType, tmdbId ?: meta.id, meta.imdbId)
++                val keys = (linked + withTimeoutOrNull(2600L) {
++                    sources.trailerKeys(meta.apiType, tmdbId ?: meta.id, meta.imdbId)
++                }.orEmpty()).distinct()
+                 var found: com.nuvio.tv.data.trailer.TrailerPlaybackSource? = null
+                 for (key in keys.filterNot { it in failedTrailerKeys }.take(2)) {
+@@ -3025,8 +3027,8 @@ class MetaDetailsViewModel @Inject constructor(
+ 
+     private fun fetchTrailerUrl(playWhenReady: Boolean = false) {
+-        if (!playWhenReady && (isServerItem || !trailerAutoplayEnabled)) return
++        if (!playWhenReady && (isServerItem || !trailerAutoplayEnabled || (trailerLookupManual && trailerFetchJob?.isActive == true))) return
+         val meta = _uiState.value.meta ?: return
+         val identity = meta.apiType to meta.id
+-        if (trailerFetchJob?.isActive == true && trailerLookupIdentity == identity &&
++        if (trailerFetchJob?.isActive == true && _uiState.value.isTrailerLoading && trailerLookupIdentity == identity &&
+             (!playWhenReady || trailerLookupManual)) return
+         trailerLookupIdentity = identity
+@@ -3184,5 +3186,5 @@ class MetaDetailsViewModel @Inject constructor(
+     private val keyByTrailerUrl = mutableMapOf<String, String>()
+     private fun handleTrailerButtonClick(resolved: Boolean = false) {
+-        if (!resolved && trailerFetchJob?.isActive == true && trailerLookupManual) return
++        if (!resolved && trailerFetchJob?.isActive == true && trailerLookupManual && _uiState.value.isTrailerLoading) return
+         if (!resolved) {
+             manualTrailerRetries = 0
+@@ -3195,5 +3197,5 @@ class MetaDetailsViewModel @Inject constructor(
+                 idleTimerJob?.cancel()
+                 isPlayButtonFocused = false
+-                if (trailerFetchJob?.isActive == true && trailerLookupManual) {
++                if (trailerFetchJob?.isActive == true && trailerLookupManual && state.isTrailerLoading) {
+                     showMessage(localizedContext.getString(R.string.pcore_trailer_pending))
+                 } else fetchTrailerUrl(playWhenReady = true)
+diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/home/ClassicHomeContent.kt b/app/src/main/java/com/nuvio/tv/ui/screens/home/ClassicHomeContent.kt
+index 7f6c3f0..c8a3bb0 100644
+--- a/app/src/main/java/com/nuvio/tv/ui/screens/home/ClassicHomeContent.kt
++++ b/app/src/main/java/com/nuvio/tv/ui/screens/home/ClassicHomeContent.kt
+@@ -168,5 +168,5 @@ fun ClassicHomeContent(
+         object : BringIntoViewSpec {
+             override val scrollAnimationSpec: AnimationSpec<Float> =
+-                defaultBringIntoViewSpec.scrollAnimationSpec
++                androidx.compose.animation.core.spring<Float>(dampingRatio = 1f, stiffness = 245f)
+ 
+             override fun calculateScrollDistance(
+diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/home/ModernHomeContent.kt b/app/src/main/java/com/nuvio/tv/ui/screens/home/ModernHomeContent.kt
+index 431dde0..683e872 100644
+--- a/app/src/main/java/com/nuvio/tv/ui/screens/home/ModernHomeContent.kt
++++ b/app/src/main/java/com/nuvio/tv/ui/screens/home/ModernHomeContent.kt
+@@ -1065,5 +1065,5 @@ fun ModernHomeContent(
+                 @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
+                 object : BringIntoViewSpec {
+-                    override val scrollAnimationSpec: AnimationSpec<Float> = defaultBringIntoViewSpec.scrollAnimationSpec
++                    override val scrollAnimationSpec: AnimationSpec<Float> = androidx.compose.animation.core.spring<Float>(dampingRatio = 1f, stiffness = 245f)
+                     override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float {
+                         val currentLeadingEdge = offset
+diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/home/ModernHomeRows.kt b/app/src/main/java/com/nuvio/tv/ui/screens/home/ModernHomeRows.kt
+index 70f7641..8aec5f5 100644
+--- a/app/src/main/java/com/nuvio/tv/ui/screens/home/ModernHomeRows.kt
++++ b/app/src/main/java/com/nuvio/tv/ui/screens/home/ModernHomeRows.kt
+@@ -789,5 +789,5 @@ internal fun ModernRowSection(
+             object : BringIntoViewSpec {
+                 override val scrollAnimationSpec: AnimationSpec<Float> =
+-                    defaultBringIntoViewSpec.scrollAnimationSpec
++                    androidx.compose.animation.core.spring<Float>(dampingRatio = 1f, stiffness = 245f)
+ 
+                 override fun calculateScrollDistance(
+diff --git a/app/src/main/java/com/nuvio/tv/ui/util/DpadFastScrollModifier.kt b/app/src/main/java/com/nuvio/tv/ui/util/DpadFastScrollModifier.kt
+index 4a22398..8816630 100644
+--- a/app/src/main/java/com/nuvio/tv/ui/util/DpadFastScrollModifier.kt
++++ b/app/src/main/java/com/nuvio/tv/ui/util/DpadFastScrollModifier.kt
+@@ -26,5 +26,5 @@ import kotlinx.coroutines.launch
+  * tearing on typical TV refresh rates.
+  */
+-private const val DEFAULT_VERTICAL_VELOCITY_DP_PER_SEC = 2050f
++private const val DEFAULT_VERTICAL_VELOCITY_DP_PER_SEC = 1650f
+ 
+ /**
+@@ -219,6 +219,6 @@ fun Modifier.dpadVerticalFastScroll(
+                                 if (sign > 0 && shouldHaltForward()) break
+ 
+-                                ramp = (ramp + dtSec / 0.22f).coerceAtMost(1f)
+-                                val delta = sign * velocityPxPerSec * dtSec * (0.36f + 0.64f * ramp)
++                                ramp = (ramp + dtSec / 0.36f).coerceAtMost(1f)
++                                val delta = sign * velocityPxPerSec * dtSec * (0.29f + 0.71f * ramp * ramp * (3f - 2f * ramp))
+                                 val consumed = scrollBy(delta)
+                                 if (consumed == 0f && delta != 0f) break
