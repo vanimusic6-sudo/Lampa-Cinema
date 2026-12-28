@@ -32,3 +32,15 @@ with zipfile.ZipFile(apk) as z:
     if any(n.endswith('/libquickjs.so') or n.startswith("assets/updater_dm/") for n in z.namelist()):
         raise SystemExit("Unexpected plugin runtime or updater payload")
 print("Verified release ID, transport policy, installer and plugin exclusions")
+
+# A manifest flag alone is insufficient on Android 7+ when XML config is present.
+resources = dump("resources")
+match = re.search(r'xml/network_security_config\s+\(\) \(file\) (res/\S+\.xml)', resources)
+if not match:
+    raise SystemExit("No compiled network policy")
+config = dump("xmltree","--file",match.group(1))
+if "cleartextTrafficPermitted=false" not in config or "cleartextTrafficPermitted=true" in config:
+    raise SystemExit("Unsafe compiled network policy")
+if re.search(r'(debuggable|allowBackup)[^=\n]*=true',manifest):
+    raise SystemExit("Unexpected release configuration")
+print("Verified compiled Android network security configuration")

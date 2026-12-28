@@ -92,3 +92,73 @@ for file in kt.rglob("*.kt"):
     clean = re.sub(r'Log\.[diwev]\([^\n]*', sanitize, text)
     if clean != text:
         file.write_text(clean)
+
+# Official Gradle release checksums https://gradle.org/release-checksums/
+# The archived wrapper is the official 9.0/9.1 bootstrap, configured for 8.13.
+expected_wrapper = '76805e32c009c0cf0dd5d206bddc9fb22ea42e84db904b764f3047de095493f3'
+gradle_version = '8.13'
+expected_zip = '20f1b1176237254a6fc204d8434196fa11a4cfb387567519c61556e8710aed78'
+
+# Validate the archived bootstrap JAR before Gradle runs. Use a new distribution
+# directory so a zip checked by an older workflow cannot satisfy this build.
+import hashlib
+wrapper = root / 'gradle/wrapper'
+jar = wrapper / 'gradle-wrapper.jar'
+properties = wrapper / 'gradle-wrapper.properties'
+if hashlib.sha256(jar.read_bytes()).hexdigest() != expected_wrapper:
+    raise SystemExit("Unexpected Gradle wrapper JAR")
+if 'distributionSha256Sum=' in properties.read_text():
+    raise SystemExit("Reconcile existing Gradle distribution checksums")
+change(properties, 'distributionPath=wrapper/dists', 'distributionPath=wrapper/pcore-verified')
+change(properties, 'zipStorePath=wrapper/dists', 'zipStorePath=wrapper/pcore-verified')
+change(properties, f'gradle-{gradle_version}-bin.zip', f'gradle-{gradle_version}-bin.zip\ndistributionSha256Sum={expected_zip}')
+with (root / 'settings.gradle.kts').open('a') as settings:
+    settings.write("""
+// Always compile release tasks in this workflow from the checked-out sources.
+buildCache {
+    local { isEnabled = false }
+}
+""")
+print("Verified wrapper and pinned Gradle " + gradle_version + " distribution. Task output cache disabled.")
+
+# These four implementation-specific test sources require the removed runtime.
+# Keep every unrelated test and run the replacement policy checks in the release suite.
+old_tests = app / "src/testFull/java/com/nuvio/tv"
+for retired in (
+    "core/plugin/FetchResponseHeadersTest.kt",
+    "core/plugin/cloudstream/CloudStreamCompatStubTest.kt",
+    "core/plugin/cloudstream/HomeViewModelCompatStubTest.kt",
+    "updater/UpdateDexMetadataTest.kt",
+):
+    (old_tests / retired).unlink()
+change(app / "src/test/java/com/nuvio/tv/ui/screens/settings/SettingsStructureTest.kt",
+       "class SettingsStructureTest {", """class SettingsStructureTest {
+    @Test fun releaseDoesNotExposeInstallerOrPlugins() {
+        assertFalse(com.nuvio.tv.core.build.AppFeaturePolicy.inAppUpdatesEnabled)
+        assertFalse(com.nuvio.tv.core.build.AppFeaturePolicy.pluginsEnabled)
+        assertTrue(com.nuvio.tv.core.build.AppFeaturePolicy.inAppTrailerPlaybackEnabled)
+    }
+
+    @Test fun cachedRepoCannotReactivatePlugins() {
+        val manager = com.nuvio.tv.core.plugin.PluginManager()
+        kotlinx.coroutines.runBlocking {
+            manager.setPluginsEnabled(true)
+            assertTrue(manager.addRepository("https://example.invalid/manifest.json").isFailure)
+            assertTrue(manager.executeScrapers("1", "movie").isEmpty())
+        }
+    }
+
+    @Test fun releaseLogsOmitRequestDetails() {
+        val secret = "https://example.invalid/?token=sensitive"
+        assertFalse(secret.urlForLog().contains("sensitive"))
+        assertFalse(secret.rawForLog().contains("sensitive"))
+        assertFalse(secret.bodySnippetForLog().contains("sensitive"))
+        assertFalse(IllegalStateException(secret).diagnosticSummary().contains("sensitive"))
+    }
+""")
+change(app / "src/test/java/com/nuvio/tv/ui/screens/settings/SettingsStructureTest.kt",
+       "import org.junit.Test", """import org.junit.Test
+import com.nuvio.tv.core.logging.urlForLog
+import com.nuvio.tv.core.logging.rawForLog
+import com.nuvio.tv.core.logging.bodySnippetForLog
+import com.nuvio.tv.core.logging.diagnosticSummary""")
