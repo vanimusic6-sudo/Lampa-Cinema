@@ -898,7 +898,7 @@ index 5287441..e0af9f8 100644
      val type = contentType ?: parentMetaType
      val shouldAutoSelectInManualMode = PcoreEpisodeLaunchPolicy.autoFromPlayer(
 diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/player/PlayerScreenRuntimeEffects.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/player/PlayerScreenRuntimeEffects.kt
-index 4551e79..b92e137 100644
+index 4551e79..fe3ee48 100644
 --- a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/player/PlayerScreenRuntimeEffects.kt
 +++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/player/PlayerScreenRuntimeEffects.kt
 @@ -46,6 +46,11 @@ import com.nuvio.app.features.watching.application.WatchingState
@@ -913,12 +913,21 @@ index 4551e79..b92e137 100644
  import kotlinx.coroutines.withTimeoutOrNull
  import nuvio.composeapp.generated.resources.*
  import org.jetbrains.compose.resources.getString
-@@ -87,13 +92,29 @@ internal fun PlayerScreenRuntime.BindPlayerRuntimeEffects() {
+@@ -77,6 +82,9 @@ private fun rememberNetworkCondition(): NetworkCondition {
+     return uiState.condition
+ }
+ 
++private val PlayerScreenRuntime.localPlayback: Boolean
++    get() = activeSourceUrl.startsWith("file:")
++
+ @Composable
+ internal fun PlayerScreenRuntime.BindPlayerRuntimeEffects() {
+     val networkCondition = rememberNetworkCondition()
+@@ -87,13 +95,28 @@ internal fun PlayerScreenRuntime.BindPlayerRuntimeEffects() {
          }
      }
  
 -    LaunchedEffect(parentMetaType, parentMetaId) {
-+    val localPlayback = activeSourceUrl.startsWith("file:")
 +    LaunchedEffect(parentMetaType, parentMetaId, localPlayback, networkCondition) {
          playerMeta = MetaDetailsRepository.peek(parentMetaType, parentMetaId)
          playerMetaVideos = playerMeta?.videos.orEmpty()
@@ -938,7 +947,7 @@ index 4551e79..b92e137 100644
 +                }
 +            }
 +        }
-+        if (playerMetaVideos.isEmpty() && !isNetworkOffline() && !localPlayback) {
++        if (playerMetaVideos.isEmpty() && !isNetworkOffline() && (!localPlayback || isSeries)) {
              MetaDetailsRepository.fetch(parentMetaType, parentMetaId)?.let { meta ->
                  playerMeta = meta
 -                playerMetaVideos = meta.videos
@@ -946,7 +955,7 @@ index 4551e79..b92e137 100644
              }
          }
      }
-@@ -102,7 +123,7 @@ internal fun PlayerScreenRuntime.BindPlayerRuntimeEffects() {
+@@ -102,7 +125,7 @@ internal fun PlayerScreenRuntime.BindPlayerRuntimeEffects() {
          val currentMeta = metaUiState.meta ?: return@LaunchedEffect
          if (currentMeta.type == parentMetaType && currentMeta.id == parentMetaId) {
              playerMeta = currentMeta
@@ -955,7 +964,7 @@ index 4551e79..b92e137 100644
          }
      }
  
-@@ -758,6 +779,8 @@ private fun PlayerScreenRuntime.BindPlayerMetadataAndSkipEffects() {
+@@ -758,6 +781,8 @@ private fun PlayerScreenRuntime.BindPlayerMetadataAndSkipEffects() {
  
      LaunchedEffect(
          playerMetaVideos,
@@ -964,7 +973,7 @@ index 4551e79..b92e137 100644
          shuffleSettings,
          profileId,
          parentMetaId,
-@@ -787,6 +810,13 @@ private fun PlayerScreenRuntime.BindPlayerMetadataAndSkipEffects() {
+@@ -787,6 +812,13 @@ private fun PlayerScreenRuntime.BindPlayerMetadataAndSkipEffects() {
                  currentEpisode = curEpisode,
              )
          }
