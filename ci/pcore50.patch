@@ -1,0 +1,856 @@
+diff --git a/app/build.gradle.kts b/app/build.gradle.kts
+index 7b1a0bf..d189309 100644
+--- a/app/build.gradle.kts
++++ b/app/build.gradle.kts
+@@ -108,8 +108,8 @@ android {
+         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+         minSdk = 24
+         targetSdk = 36
+-        versionCode = 1127
+-        versionName = "1.1.48"
++        versionCode = 1129
++        versionName = "1.1.50"
+ 
+         buildConfigField("String", "PARENTAL_GUIDE_API_URL", "\"${localProperties.getProperty("PARENTAL_GUIDE_API_URL", "")}\"")
+         buildConfigField("String", "INTRODB_API_URL", "\"${localProperties.getProperty("INTRODB_API_URL", "https://api.introdb.app").ifBlank { "https://api.introdb.app" }}\"")
+diff --git a/app/src/main/java/com/nuvio/capsule/CapsuleSources.kt b/app/src/main/java/com/nuvio/capsule/CapsuleSources.kt
+index 856c02d..db5eb72 100644
+--- a/app/src/main/java/com/nuvio/capsule/CapsuleSources.kt
++++ b/app/src/main/java/com/nuvio/capsule/CapsuleSources.kt
+@@ -132,6 +132,12 @@ internal class CapsuleSources private constructor(context: Context, private val
+         Shelf("movie", "cub-family", "Семейное кино", 10751),
+         Shelf("movie", "cub-adventure", "Приключения", 12),
+         Shelf("series", "cub-scifi", "Фантастика и фэнтези", 10765),
++        Shelf("series", "cub-studio-apple", "Apple TV+"),
++        Shelf("series", "cub-studio-ivi", "Иви"),
++        Shelf("series", "cub-studio-netflix", "Netflix"),
++        Shelf("series", "cub-studio-hbo", "HBO"),
++        Shelf("series", "cub-studio-disney", "Disney+"),
++        Shelf("series", "cub-studio-prime", "Prime Video"),
+         Shelf("movie", "cub-search", "Поиск CUB"),
+         Shelf("series", "cub-search", "Поиск CUB"),
+     )
+@@ -151,7 +157,7 @@ internal class CapsuleSources private constructor(context: Context, private val
+                     put("id", shelf.id)
+                     put("name", shelf.name)
+                     put("type", shelf.type)
+-                    put("showInHome", shelf.id !in setOf("cub-search","cub-anime","cub-detective","cub-documentary","cub-family","cub-adventure") &&
++                    put("showInHome", !shelf.id.startsWith("cub-studio-") && shelf.id !in setOf("cub-search","cub-anime","cub-detective","cub-documentary","cub-family","cub-adventure") &&
+                         !(shelf.type=="movie" && shelf.id in setOf("cub-comedy","cub-drama")) &&
+                         !(shelf.type=="series" && shelf.id in setOf("cub-animation","cub-scifi")))
+                     val extras = when {
+@@ -184,6 +190,51 @@ internal class CapsuleSources private constructor(context: Context, private val
+         }
+     }
+ 
++    // Network originals, independent of the user's region or streaming subscription.
++    private suspend fun studioTitles(id: String, page: Int): List<AnimeDto> {
++        val network = when (id) {
++            "apple" -> 2552
++            "netflix" -> 213
++            "hbo" -> 49
++            "disney" -> 2739
++            "prime" -> 1024
++            else -> null
++        }
++        if (network != null) {
++            val rows = withTimeoutOrNull(2800L) {
++                tmdb("discover/tv", mapOf("with_networks" to network.toString(), "page" to page.toString(),
++                    "include_adult" to "false", "sort_by" to "popularity.desc"))?.rows("results")
++            }.orEmpty()
++            val titles = titleHits("tv", rows)
++            if (titles.isNotEmpty()) return titles.also(cub::remember)
++        }
++        if (page != 1) return emptyList()
++        // The built-in catalogue also works on installations without a TMDB key.
++        val seeds = when (id) {
++            "ivi" -> listOf("Лада Голд" to 2023, "Нежность" to 2020, "Тайна пропавшей деревни" to 2023,
++                "Гостья" to 2025, "Мёртвые души" to 2020, "И снова здравствуйте" to 2022)
++            "apple" -> listOf("Разделение" to 2022, "Укрытие" to 2023, "Тед Лассо" to 2020,
++                "Основание" to 2021, "Утреннее шоу" to 2019, "Медленные лошади" to 2022)
++            "netflix" -> listOf("Очень странные дела" to 2016, "Уэнсдей" to 2022, "Игра в кальмара" to 2021,
++                "Тьма" to 2017, "Ход королевы" to 2020, "Ведьмак" to 2019)
++            "hbo" -> listOf("Игра престолов" to 2011, "Чернобыль" to 2019, "Дом Дракона" to 2022,
++                "Настоящий детектив" to 2014, "Белый лотос" to 2021, "Одни из нас" to 2023)
++            "disney" -> listOf("Мандалорец" to 2019, "Локи" to 2021, "ВандаВижн" to 2021,
++                "Асока" to 2023, "Андор" to 2022, "Лунный рыцарь" to 2022)
++            "prime" -> listOf("Пацаны" to 2019, "Фоллаут" to 2024, "Ричер" to 2022,
++                "Неуязвимый" to 2021, "Загрузка" to 2020, "Поколение Ви" to 2023)
++            else -> emptyList()
++        }
++        return PcoreCompletionRace.collectUntilDeadline(seeds, 4900L, 2) { (title, year) ->
++            withTimeoutOrNull(1800L) {
++                cub.search("tv", title, 1).filter {
++                    it.adult != true && it.id > 0 && searchWords(it.name) == searchWords(title) &&
++                        it.date.take(4) == year.toString()
++                }.take(1)
++            }.orEmpty()
++        }.distinctBy { it.id }
++    }
++
+     private suspend fun catalog(type: String, id: String, args: String): JsonObject {
+         val shelf = shelves.firstOrNull { it.type == type && it.id == id } ?: return jsonList("metas", emptyList())
+         val sourceType = tmdbType(type)
+@@ -207,6 +258,7 @@ internal class CapsuleSources private constructor(context: Context, private val
+         }
+         val items = if (id == "cub-search" && query.isNotBlank()) unifiedTitleSearch(sourceType, query) else optional {
+             when {
++                id.startsWith("cub-studio-") -> studioTitles(id.removePrefix("cub-studio-"), page)
+                 id == "cub-anime" -> cub.anime(sourceType,page)
+                 shelf.genre != null -> cub.genre(sourceType, shelf.genre, page)
+                 id == "cub-new" -> cub.latest(sourceType, page)
+@@ -250,6 +302,10 @@ internal class CapsuleSources private constructor(context: Context, private val
+             if (strongTitleMatch || SearchQueryPlanner.freeGuy(query)) {
+                 actor.cancel()
+                 emptyList()
++            } else if (items.isNotEmpty()) {
++                val credits = withTimeoutOrNull(450L) { actor.await() }.orEmpty()
++                actor.cancel()
++                credits
+             } else actor.await()
+         } catch (cancelled: CancellationException) {
+             if (!kotlinx.coroutines.currentCoroutineContext().isActive) throw cancelled
+@@ -948,7 +1004,7 @@ internal class CapsuleSources private constructor(context: Context, private val
+         val directRequests = async {
+             PcoreCompletionRace.collectUntilDeadline(
+                 listOf(0, 1), 3_300L, 2,
+-                grace = { hits: List<AnimeDto> -> if (hits.any(::exact)) 320L else null }
++                grace = { hits: List<AnimeDto> -> if (hits.any(::exact)) 145L else null }
+             ) { provider -> lookup(if (freeGuy && provider == 1) "Free Guy" else clean, provider) }
+         }
+         val publicTitles=async {
+@@ -1016,7 +1072,7 @@ internal class CapsuleSources private constructor(context: Context, private val
+             val inputs = variants.flatMap { listOf(it to 0, it to 1) }
+             PcoreCompletionRace.collectUntilDeadline(
+                 inputs, 2_400L, 4,
+-                grace = { _: List<AnimeDto> -> null }
++                grace = { hits: List<AnimeDto> -> if (hits.any(::exact)) 160L else null }
+             ) { (term, provider) -> withTimeoutOrNull(1_100L) { lookup(term, provider) }.orEmpty() }
+                 .filter { hit ->
+                     val names = searchWords(listOfNotNull(hit.name,hit.originalName,hit.originalTitle).joinToString(" "))
+@@ -1029,9 +1085,9 @@ internal class CapsuleSources private constructor(context: Context, private val
+                 searchLimiter.withPermit { optional { characterKeywordHits(type, keywords) } }
+             }.orEmpty()
+         } else emptyList()
+-        val publicMatches = if (fullMatch && !publicTitles.isCompleted) {
++        val publicMatches = if ((fullMatch || direct.isNotEmpty() || extended.isNotEmpty()) && !publicTitles.isCompleted) {
+             // Do not hold an exact localised hit behind the optional title mirror.
+-            val extra = withTimeoutOrNull(250L) { optional { publicTitles.await() } }
++            val extra = withTimeoutOrNull(if (fullMatch) 90L else 420L) { optional { publicTitles.await() } }
+             publicTitles.cancel()
+             extra.orEmpty()
+         } else optional { publicTitles.await() }.orEmpty()
+diff --git a/app/src/main/java/com/nuvio/capsule/SkazHttp.kt b/app/src/main/java/com/nuvio/capsule/SkazHttp.kt
+index befdeb1..9d8c3f0 100644
+--- a/app/src/main/java/com/nuvio/capsule/SkazHttp.kt
++++ b/app/src/main/java/com/nuvio/capsule/SkazHttp.kt
+@@ -14,7 +14,21 @@ import kotlin.coroutines.resumeWithException
+ 
+ internal class SkazHttpError(val status: Int) : IOException("HTTP $status")
+ 
++internal fun hasAdCue(playlist: String): Boolean = playlist.lineSequence().any { raw ->
++    val line = raw.trimStart()
++    line.startsWith("#EXT-X-CUE-OUT") || line.startsWith("#EXT-OATCLS-SCTE35:") ||
++        (line.startsWith("#EXT-X-DATERANGE:") &&
++            (line.contains("SCTE35-OUT=") ||
++                line.substringAfter("CLASS=", "").substringBefore(',').trim('"', ' ').lowercase() in
++                    setOf("ad", "ads", "ad-break", "advertisement", "preroll", "midroll") ||
++                 line.contains("com.apple.hls.interstitial"))) ||
++        line.startsWith("#EXT-X-VMAP-AD-BREAK:")
++}
++
+ internal interface SkazMediaTransport {
++    suspend fun inspect(url: HttpUrl, headers: Map<String, String>, onAd: () -> Unit): String? =
++        probe(url, headers)
++
+     suspend fun menu(url: HttpUrl, limit: Long = 512 * 1024): String
+     suspend fun relay(url: HttpUrl): String = throw IOException("Video relay is unavailable")
+     suspend fun probe(url: HttpUrl, headers: Map<String, String> = emptyMap()): String?
+@@ -46,6 +60,9 @@ internal class SkazHttp constructor(private val video: PublicVideoClient) : Skaz
+         }
+ 
+     override suspend fun probe(url: HttpUrl, headers: Map<String, String>): String? =
++        inspect(url, headers) {}
++
++    override suspend fun inspect(url: HttpUrl, headers: Map<String, String>, onAd: () -> Unit): String? =
+         when (val response = requestOnce(video.http, url, "*/*", headers) { response ->
+             val data = response.body?.source() ?: return@requestOnce null
+             data.request(24)
+@@ -54,7 +71,12 @@ internal class SkazHttp constructor(private val video: PublicVideoClient) : Skaz
+             val start = bytes.toString(Charsets.UTF_8).trimStart('\uFEFF', ' ', '\r', '\n', '\t')
+             val type = response.header("Content-Type")?.substringBefore(';')?.trim()?.lowercase().orEmpty()
+             when {
+-                start.startsWith("#EXTM3U") -> "application/x-mpegURL"
++                start.startsWith("#EXTM3U") -> {
++                    // Reuse the bounded probe. Do not request renditions or video segments.
++                    data.request(16384)
++                    if (hasAdCue(start + data.readUtf8(minOf(16384L, data.buffer.size)))) onAd()
++                    "application/x-mpegURL"
++                }
+                 start.startsWith("<MPD") || (start.startsWith("<?xml") && type == "application/dash+xml") -> "application/dash+xml"
+                 start.startsWith('<') || start.startsWith('{') || start.startsWith('[') -> null
+                 bytes.size < 8 -> null
+diff --git a/app/src/main/java/com/nuvio/capsule/SkazPlayback.kt b/app/src/main/java/com/nuvio/capsule/SkazPlayback.kt
+index e6ed10a..d6dd13a 100644
+--- a/app/src/main/java/com/nuvio/capsule/SkazPlayback.kt
++++ b/app/src/main/java/com/nuvio/capsule/SkazPlayback.kt
+@@ -129,7 +129,7 @@ internal class SkazPlayback constructor(
+                 if (tasks.isEmpty()) continue
+                 val videos = sourceVideos(index.origin,index.source,5_200L,tasks)
+                 if (denied.get()) return null
+-                if (videos.any { it.voiceOrder() <= saved.voice && it.quality.selectionRank() >= saved.quality }) {
++                if (videos.any { it.url !in adUrls && it.voiceOrder() <= saved.voice && it.quality.selectionRank() >= saved.quality }) {
+                     val reordered = listOf(index) + saved.indexes.filterNot { it === index }
+                     Playlists.save(key, Playlist(reordered, saved.voice, saved.quality, seasonNow()))
+                     return videos
+@@ -163,11 +163,24 @@ internal class SkazPlayback constructor(
+         // Local, transient attribution for the returned result only.
+         private val seasonCandidateProviders = java.util.concurrent.ConcurrentHashMap<String,String>()
+         private val pcoreVoiceRanks = java.util.concurrent.ConcurrentHashMap<String,Int>()
++        private val adUrls = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
++        private val kinoUrls = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
++        private val advertisedAds = AtomicBoolean()
++        private fun JsonObject.adSignal(): Boolean =
++            listOf("ads", "vast", "preroll", "midroll", "ad_url", "vast_url").any { key ->
++                flag(key) || text(key).trim().startsWith("https://") || text(key).trim().startsWith("http://")
++            } || text("voice_name", "translate", "title", "name").contains("с рекламой", true)
+         private fun VideoServer.voiceOrder(): Int = pcoreVoiceRanks[id] ?: 50
+-        private fun orderAutomatic(videos: List<VideoServer>): List<VideoServer> =
+-            videos.sortedWith(
+-                compareBy<VideoServer> { it.voiceOrder() }.thenByDescending { it.quality.selectionRank() }
++        private fun orderAutomatic(videos: List<VideoServer>): List<VideoServer> {
++            val avoidAds = advertisedAds.get() || adUrls.isNotEmpty()
++            return videos.sortedWith(
++                compareBy<VideoServer> { it.voiceOrder() >= 90 }
++                    .thenBy { it.url in adUrls }
++                    .thenBy { avoidAds && it.url !in kinoUrls && it.voiceOrder() <= 50 }
++                    .thenBy { it.voiceOrder() }.thenByDescending { it.quality.selectionRank() }
++                    .thenBy { it.url !in kinoUrls }
+             ).distinctBy { it.url }
++        }
+ 
+         private fun seasonNow() = System.nanoTime() / 1_000_000L
+ 
+@@ -217,7 +230,7 @@ internal class SkazPlayback constructor(
+                         if (!path.encodedPath.startsWith("/lite/")) continue
+                         val name = SkazRules.label(row.text("name", "balanser"))
+                         val family = SkazRules.family(row.text("balanser").ifBlank { name })
+-                        if (SkazRules.allowed(family) && name.isNotEmpty()) sources[family] = Source(name, path, family)
++                        if (SkazRules.allowed(family) && name.isNotEmpty()) sources[family] = Source(name, path, family, row.adSignal())
+                     }
+                 }
+                 if (first is JsonArray) add(first.filterIsInstance<JsonObject>())
+@@ -237,7 +250,7 @@ internal class SkazPlayback constructor(
+                                 add(catalogEntries(update))
+                                 pending = !update.flag("ready")
+                             }
+-                            if (pending && !enough()) delay(750)
++                            if (pending && !enough()) delay(420)
+                         } while (pending && !enough())
+                     }
+                 }
+@@ -263,9 +276,9 @@ internal class SkazPlayback constructor(
+                     SkazRules.isPrimary(it.family) == primary && it !in tried
+                 }.sortedBy { SkazRules.priority(it.family, series) }
+ 
+-                if (available(true).isEmpty() && pending) {
++                if (available(true).isEmpty() && "kinopub" !in sources && pending) {
+                     poll(if (sources.isEmpty()) 4_500L else 1_400L) {
+-                        available(true).isNotEmpty()
++                        available(true).isNotEmpty() || "kinopub" in sources
+                     }
+                 }
+                 var pollsLeft = 2
+@@ -294,7 +307,7 @@ internal class SkazPlayback constructor(
+             val replies = Channel<Pair<HttpUrl, JsonElement>?>(mirrors.size)
+             val calls = mirrors.mapIndexed { index, origin ->
+                 launch {
+-                    if (index > 0) delay(450)
++                    if (index > 0) delay(220)
+                     val payload = request(origin, "/lite/events", fields + ("life" to "true"), 6500)
+                     val usable = when (payload) {
+                         is JsonArray -> true
+@@ -343,18 +356,24 @@ internal class SkazPlayback constructor(
+ 
+         private suspend fun highestQuality(origin: HttpUrl, offeredSources: List<Source>): List<VideoServer> {
+             val preferred = PcoreSeasonAffinity.get(seasonKey,seasonNow())
+-            val sources = if (preferred == null) offeredSources else
+-                offeredSources.sortedBy { if (it.name.equals(preferred,ignoreCase = true)) 0 else 1 }
++            val sources = offeredSources.sortedBy {
++                when {
++                    it.family == "kinopub" -> 0
++                    it.name.equals(preferred,ignoreCase = true) -> 1
++                    else -> 2
++                }
++            }
+             val found = PcoreCompletionRace.collectUntilDeadline(sources,12_000L,4,
+                 grace = { entries: List<VideoServer> ->
+                     when {
+                         denied.get() -> 0L
+-                        entries.any { it.voiceOrder() == 0 && it.rank() >= targetRank } -> 250L
++                        entries.isEmpty() || entries.all { it.url in adUrls } -> null
++                        entries.any { it.url !in adUrls && it.voiceOrder() == 0 && it.rank() >= targetRank } -> 190L
+                         // Unlabelled full-quality streams are common in single-language
+                         // catalogues. Give named alternatives time to arrive first.
+-                        entries.any { it.voiceOrder() <= 6 && it.rank() >= targetRank } -> 650L
+-                        entries.any { it.voiceOrder() <= 7 } -> 1_450L
+-                        entries.any { it.voiceOrder() == 50 && it.rank() >= targetRank } -> 1_750L
++                        entries.any { it.voiceOrder() <= 6 && it.rank() >= targetRank } -> 450L
++                        entries.any { it.voiceOrder() <= 7 } -> 980L
++                        entries.any { it.voiceOrder() == 50 && it.rank() >= targetRank } -> 1_250L
+                         else -> null
+                     }
+                 }) { source ->
+@@ -385,20 +404,27 @@ internal class SkazPlayback constructor(
+                     if (!allSources && manualResults.isNotEmpty()) {
+                         val best = orderAutomatic(manualResults).first()
+                         val next = batch.first()
+-                        if (next.voiceRank > best.voiceOrder() ||
+-                            (next.voiceRank == best.voiceOrder() && next.quality.selectionRank() <= best.rank())) break
++                        if (best.url !in adUrls && (next.voiceRank > best.voiceOrder() ||
++                            (next.voiceRank == best.voiceOrder() && next.quality.selectionRank() <= best.rank()))) break
+                     }
+                     val playable = coroutineScope {
+                         batch.map { candidate -> async {
+-                            val mimeType = withTimeoutOrNull(2400) { io { http.probe(candidate.url, candidate.headers) } }
++                            val mimeType = withTimeoutOrNull(2400) { io { http.inspect(candidate.url, candidate.headers) { adUrls.add(candidate.url.toString()) } } }
+                             mimeType?.takeIf { !downloadOnly || isDownloadableMime(it) }?.let { candidate to it }
+                         } }.mapNotNull { it.await() }
+                     }
+-                    val voice = playable.minByOrNull { it.first.voiceRank }?.first?.voice ?: continue
++                    for ((candidate, _) in playable) {
++                        val link = candidate.url.toString()
++                        if (source.ad) adUrls.add(link)
++                        if (source.family == "kinopub") kinoUrls.add(link)
++                    }
++                    val voice = playable.minWithOrNull(compareBy<Pair<Candidate,String>> {
++                        it.first.voiceRank >= 90
++                    }.thenBy { it.first.url.toString() in adUrls }.thenBy { it.first.voiceRank })?.first?.voice ?: continue
+                     val selected = if (allSources) playable else playable
+                         .sortedWith(compareBy<Pair<Candidate,String>> {
+-                            it.first.voiceRank
+-                        }.thenByDescending { it.first.quality.selectionRank() })
++                            it.first.url.toString() in adUrls
++                        }.thenBy { it.first.voiceRank }.thenByDescending { it.first.quality.selectionRank() })
+                         .filter { it.first.voice.equals(voice, ignoreCase = true) }
+                     selected.forEach { (video, _) ->
+                         pcoreVoiceRanks[serverId(source,video)] = video.voiceRank
+@@ -414,7 +440,7 @@ internal class SkazPlayback constructor(
+                             )
+                         }
+                     manualResults.addAll(entries)
+-                    if (!allSources && entries.any { it.voiceOrder() == 0 && it.rank() >= targetRank }) return@withTimeoutOrNull orderAutomatic(manualResults)
++                    if (!allSources && entries.any { it.url !in adUrls && it.voiceOrder() == 0 && it.rank() >= targetRank }) return@withTimeoutOrNull orderAutomatic(manualResults)
+                 }
+                 if (allSources) manualResults.toList() else orderAutomatic(manualResults)
+             }
+@@ -541,7 +567,11 @@ internal class SkazPlayback constructor(
+         }
+ 
+         private fun addMedia(origin: HttpUrl, row: JsonObject, voice: String, out: MutableList<Candidate>) {
+-            if (row.flag("ads") || row.flag("vast")) return
++            if (row.flag("ads") || row.flag("vast")) {
++                advertisedAds.set(true)
++                return
++            }
++            val ad = row.adSignal() || voice.contains("с рекламой", true)
+             val headers = SkazRules.streamHeaders(row)
+             fun add(raw: String, label: String, hdr: String) {
+                 val quality = SkazRules.quality(label)
+@@ -549,6 +579,7 @@ internal class SkazPlayback constructor(
+                 for (value in raw.split(" or ").take(3)) {
+                     val url = SkazRules.media(value.trim(), origin, account) ?: continue
+                     foundLink.set(true)
++                    if (ad) adUrls.add(url.toString())
+                     out += Candidate(url, voice, quality, hdr.contains("hdr", ignoreCase = true) || hdr.contains("dolby vision", ignoreCase = true), headers)
+                 }
+             }
+@@ -602,7 +633,7 @@ internal class SkazPlayback constructor(
+         private fun JsonObject.blocked() = flag("accsdb") || flag("blocked") || text("code") in setOf("301", "401", "403")
+     }
+ 
+-    private data class Source(val name: String, val path: HttpUrl, val family: String = SkazRules.family(name))
++    private data class Source(val name: String, val path: HttpUrl, val family: String = SkazRules.family(name), val ad: Boolean = false)
+     private data class Candidate(
+         val url: HttpUrl, val voice: String, val quality: StreamQuality, val hdr: Boolean, val headers: Map<String, String>
+     ) {
+diff --git a/app/src/main/java/com/nuvio/capsule/SkazRules.kt b/app/src/main/java/com/nuvio/capsule/SkazRules.kt
+index 455d84e..1420dce 100644
+--- a/app/src/main/java/com/nuvio/capsule/SkazRules.kt
++++ b/app/src/main/java/com/nuvio/capsule/SkazRules.kt
+@@ -38,7 +38,7 @@ internal object SkazRules {
+         "vk", "vkvideo", "вк", "вквидео" -> "vkvideo"
+         "skaz", "skaztv", "сказ", "сказтв" -> "skaztv"
+         "вибикс" -> "vibix"
+-        "кинопаб" -> "kinopub"
++        "кинопаб", "kinopab", "кинопуб" -> "kinopub"
+         "миркиноз" -> "mirkinoz"
+         else -> name
+     }
+diff --git a/app/src/main/java/com/nuvio/tv/MainActivity.kt b/app/src/main/java/com/nuvio/tv/MainActivity.kt
+index ed43fdf..a4dd5fd 100644
+--- a/app/src/main/java/com/nuvio/tv/MainActivity.kt
++++ b/app/src/main/java/com/nuvio/tv/MainActivity.kt
+@@ -1353,11 +1353,13 @@ internal class SidebarReturn {
+         if (current === item) current = null
+         if (saved === item) saved = null
+     }
+-    fun restore(content: FocusRequester): Boolean {
++    fun restore(content: FocusRequester, finalAttempt: Boolean): Boolean {
+         val leaf = saved
+         if (leaf != null && runCatching { leaf.requestFocus() }.getOrDefault(false)) return true
++        if (!finalAttempt && leaf != null) return false
+         if (runCatching { content.restoreFocusedChild() }.getOrDefault(false)) return true
+         if (runCatching { group.restoreFocusedChild() }.getOrDefault(false)) return true
++        if (!finalAttempt) return false
+         return runCatching { content.requestFocus() }.getOrDefault(false) ||
+             runCatching { group.requestFocus() }.getOrDefault(false)
+     }
+@@ -1476,8 +1478,8 @@ private fun LegacySidebarScaffold(
+         }
+         // The panel has released its focus targets. Never wait for a
+         // visual threshold and never request a second time after success.
+-        repeat(4) {
+-            if (returnTarget.restore(contentFocusRequester)) {
++        repeat(5) { frame ->
++            if (returnTarget.restore(contentFocusRequester, finalAttempt = frame == 4)) {
+                 pendingContentFocusTransfer = false
+                 return@LaunchedEffect
+             }
+@@ -1950,8 +1952,8 @@ private fun ModernSidebarScaffold(
+         }
+         // The panel has released its focus targets. Never wait for a
+         // visual threshold and never request a second time after success.
+-        repeat(4) {
+-            if (returnTarget.restore(contentFocusRequester)) {
++        repeat(5) { frame ->
++            if (returnTarget.restore(contentFocusRequester, finalAttempt = frame == 4)) {
+                 pendingContentFocusTransfer = false
+                 return@LaunchedEffect
+             }
+@@ -2282,20 +2284,8 @@ private fun navigateToDrawerRoute(
+     currentRoute: String?,
+     targetRoute: String
+ ) {
+-    if (currentRoute == targetRoute) {
+-        if (targetRoute == Screen.Home.route) {
+-            // Scroll Home to top by clearing saved focus/scroll state on the ViewModel.
+-            val homeEntry = try {
+-                navController.getBackStackEntry(Screen.Home.route)
+-            } catch (_: IllegalArgumentException) {
+-                // "home" not yet on the back stack (e.g. nav graph not fully initialized).
+-                return
+-            }
+-            val homeViewModel = androidx.lifecycle.ViewModelProvider(homeEntry)[com.nuvio.tv.ui.screens.home.HomeViewModel::class.java]
+-            homeViewModel.requestScrollToTop()
+-        }
+-        return
+-    }
++    // Confirming the current destination dismisses the drawer, preserving the user's row.
++    if (currentRoute == targetRoute) return
+     try {
+         navController.navigate(targetRoute) {
+             popUpTo(navController.graph.startDestinationId) {
+diff --git a/app/src/main/java/com/nuvio/tv/core/tmdb/TmdbCollectionSourceResolver.kt b/app/src/main/java/com/nuvio/tv/core/tmdb/TmdbCollectionSourceResolver.kt
+index 3b3f67d..9189cb3 100644
+--- a/app/src/main/java/com/nuvio/tv/core/tmdb/TmdbCollectionSourceResolver.kt
++++ b/app/src/main/java/com/nuvio/tv/core/tmdb/TmdbCollectionSourceResolver.kt
+@@ -546,7 +546,7 @@ class TmdbCollectionSourceResolver @Inject constructor(
+                 com.nuvio.tv.ui.screens.collection.providerGenres(genre?.isRequired == true,genre?.options.orEmpty()).map { option ->
+                     com.nuvio.tv.ui.screens.collection.ProviderShelf(
+                         key = listOf(addon.baseUrl,catalog.apiType,catalog.id,option.orEmpty()).joinToString("|"),
+-                        provider = addon.name.orEmpty().ifBlank { addon.id },
++                        provider = if (builtin && catalog.id.startsWith("cub-studio-")) "Онлайн-кинотеатры" else addon.name.orEmpty().ifBlank { addon.id },
+                         title = catalog.name.orEmpty().ifBlank { catalog.id },
+                         type = catalog.apiType, genre = option, catalogKey = catalog.id
+                     ) { offset ->
+@@ -564,7 +564,7 @@ class TmdbCollectionSourceResolver @Inject constructor(
+                     }
+                 }
+             }
+-        }.distinctBy { it.key }
++        }.distinctBy { it.key }.sortedByDescending { it.catalogKey.startsWith("cub-studio-") }
+     }
+ 
+     private suspend fun resolveSmartWords(source: TmdbCollectionSource, language: String, page: Int): CatalogRow {
+diff --git a/app/src/main/java/com/nuvio/tv/ui/components/ContentCard.kt b/app/src/main/java/com/nuvio/tv/ui/components/ContentCard.kt
+index e4534ae..324f885 100644
+--- a/app/src/main/java/com/nuvio/tv/ui/components/ContentCard.kt
++++ b/app/src/main/java/com/nuvio/tv/ui/components/ContentCard.kt
+@@ -359,7 +359,10 @@ fun ContentCard(
+                     } else Modifier
+                 )
+                 .then(
+-                    if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier
++                    run {
++                        val leaf = focusRequester ?: androidx.compose.runtime.remember { FocusRequester() }
++                        com.nuvio.tv.sidebarItem(leaf, false).focusRequester(leaf)
++                    }
+                 ),
+             shape = CardDefaults.shape(shape = cardShape),
+             colors = CardDefaults.colors(
+diff --git a/app/src/main/java/com/nuvio/tv/ui/components/GridContentCard.kt b/app/src/main/java/com/nuvio/tv/ui/components/GridContentCard.kt
+index 78bd9af..212e771 100644
+--- a/app/src/main/java/com/nuvio/tv/ui/components/GridContentCard.kt
++++ b/app/src/main/java/com/nuvio/tv/ui/components/GridContentCard.kt
+@@ -139,8 +139,10 @@ fun GridContentCard(
+                     else Modifier.width(posterCardStyle.width).height(cardHeight)
+                 )
+                 .then(
+-                    if (focusRequester != null) Modifier.focusRequester(focusRequester)
+-                    else Modifier
++                    run {
++                        val leaf = focusRequester ?: androidx.compose.runtime.remember { FocusRequester() }
++                        com.nuvio.tv.sidebarItem(leaf, false).focusRequester(leaf)
++                    }
+                 )
+                 .then(
+                     if (upFocusRequester != null || downFocusRequester != null) {
+diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/collection/SmartCollectionsScreen.kt b/app/src/main/java/com/nuvio/tv/ui/screens/collection/SmartCollectionsScreen.kt
+index 33e6c2e..3ca80ad 100644
+--- a/app/src/main/java/com/nuvio/tv/ui/screens/collection/SmartCollectionsScreen.kt
++++ b/app/src/main/java/com/nuvio/tv/ui/screens/collection/SmartCollectionsScreen.kt
+@@ -1,8 +1,11 @@
+ package com.nuvio.tv.ui.screens.collection
+ 
++import kotlinx.coroutines.launch
++import androidx.compose.runtime.rememberCoroutineScope
+ import androidx.compose.foundation.layout.*
+ import androidx.compose.foundation.border
+ import androidx.compose.foundation.clickable
++import androidx.compose.ui.focus.focusRequester
+ import androidx.compose.ui.focus.onFocusChanged
+ import androidx.compose.ui.graphics.graphicsLayer
+ import androidx.compose.ui.unit.sp
+@@ -43,6 +46,8 @@ private data class ShelfReturn(
+     val titleKey: String, val position: Int, val row: Int, val offset: Int,
+     val watched: Set<String>
+ )
++private val shelfPages = SmartPreviewCache<Pair<Int,String>,ProviderPage>()
++private val shelfCovers = SmartPreviewCache<Pair<Int,String>,List<String>>()
+ private val shelfReturns = linkedMapOf<Long,ShelfReturn>()
+ private fun MetaPreview.returnKey() = type.toString() + ":" + id
+ 
+@@ -71,14 +76,15 @@ internal fun SmartCollectionsScreen(
+         if (androidx.compose.ui.platform.LocalConfiguration.current.locales[0].language == "ru") it.ru else it.en
+     }
+     val collectionBackground = MaterialTheme.colorScheme.background
+-    val previewPages = remember { linkedMapOf<String,ProviderPage>() }
++    val previewPages = remember(profile) { linkedMapOf<String,ProviderPage>() }
++    val painted = remember(profile) { linkedMapOf<String,androidx.compose.ui.graphics.painter.Painter>() }
+     // Artwork outlives the bounded cache of heavy first pages.
+-    val covers = remember { mutableStateMapOf<String,List<String>>() }
++    val covers = remember(profile) { mutableStateMapOf<String,List<String>>() }
+     val previewGate = remember { kotlinx.coroutines.sync.Semaphore(2) }
+ 
+     val goBack: () -> Unit = { if (selected != null) selected = null else onBack() }
+ 
+-    LaunchedEffect(registryRevision) {
++    LaunchedEffect(registryRevision, profile) {
+         registryLoading = true
+         registryFailed = false
+         try {
+@@ -163,8 +169,15 @@ internal fun SmartCollectionsScreen(
+         loading = true
+         failed = false
+         try {
+-            val page = (if (offset == 0) previewPages[shelf.key] else null)
++            val page = (if (offset == 0 && request == 0) previewPages[shelf.key] ?: shelfPages.get(profile to shelf.key) else null)
+                 ?: withTimeoutOrNull(15_000) { shelf.load(offset) } ?: error("CATALOG_TIMEOUT")
++            if (offset == 0 && page.items.isNotEmpty()) {
++                shelfPages.put(profile to shelf.key, page)
++                if (covers[shelf.key].isNullOrEmpty()) {
++                    covers[shelf.key] = coverUrls(shelf,page)
++                    shelfCovers.put(profile to shelf.key, covers[shelf.key].orEmpty())
++                }
++            }
+             val existing = hits.map { it.type to it.id }.toSet()
+             val fresh = page.items.distinctBy { it.type to it.id }.filterNot { (it.type to it.id) in existing }
+             hits = hits + fresh
+@@ -222,7 +235,10 @@ internal fun SmartCollectionsScreen(
+                         items(entries.chunked(columns), key = { "shelf:"+it.first().key }) { row ->
+                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                 row.forEach { entry ->
+-                                    LaunchedEffect(entry.key) {
++                                    LaunchedEffect(profile, entry.key) {
++                                        if (covers[entry.key].isNullOrEmpty()) {
++                                            shelfCovers.get(profile to entry.key)?.let { covers[entry.key] = it }
++                                        }
+                                         if (covers[entry.key].isNullOrEmpty()) {
+                                             kotlinx.coroutines.delay(75)
+                                             previewGate.withPermit {
+@@ -233,13 +249,15 @@ internal fun SmartCollectionsScreen(
+                                                     if (page != null && page.items.isNotEmpty()) {
+                                                         if (previewPages.size >= 16) previewPages.keys.firstOrNull()?.let { previewPages.remove(it) }
+                                                         previewPages[entry.key] = page
++                                                        shelfPages.put(profile to entry.key, page)
++                                                        shelfCovers.put(profile to entry.key, coverUrls(entry,page))
+                                                         covers[entry.key] = coverUrls(entry,page)
+                                                     }
+                                                 }
+                                             }
+                                         }
+                                     }
+-                                    ShelfArt(entry,covers[entry.key].orEmpty(),Modifier.weight(1f)) {
++                                    ShelfArt(entry,covers[entry.key].orEmpty(),Modifier.weight(1f),painted,profile) {
+                                         selected = entry.key
+                                     }
+                                 }
+@@ -295,8 +313,12 @@ private fun coverUrls(entry: ProviderShelf, page: ProviderPage): List<String> {
+ }
+ 
+ @Composable
+-private fun ShelfArt(entry: ProviderShelf, urls: List<String>, modifier: Modifier, onClick: () -> Unit) {
+-    var cover by remember(entry.key, urls) { mutableIntStateOf(0) }
++private fun ShelfArt(entry: ProviderShelf, urls: List<String>, modifier: Modifier,
++    painted: MutableMap<String,androidx.compose.ui.graphics.painter.Painter>, profile: Int, onClick: () -> Unit) {
++    var cover by remember(entry.key, urls) {
++        mutableIntStateOf(urls.indexOfFirst { it in painted }.coerceAtLeast(0))
++    }
++    val cacheScope = rememberCoroutineScope()
+     var retried by remember(entry.key, urls) { mutableStateOf(false) }
+     LaunchedEffect(cover, urls) {
+         if (urls.isNotEmpty() && cover >= urls.size && !retried) {
+@@ -310,6 +332,7 @@ private fun ShelfArt(entry: ProviderShelf, urls: List<String>, modifier: Modifie
+     val imageModel = remember(context, url) { coil3.request.ImageRequest.Builder(context).data(url).size(540,300).build() }
+     val shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp)
+     val shelfBackground = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.10f)
++    val leaf = remember(entry.key) { androidx.compose.ui.focus.FocusRequester() }
+     var focused by remember(entry.key) { mutableStateOf(false) }
+     val lift = androidx.compose.animation.core.animateFloatAsState(
+         targetValue = if (focused) 1.034f else 1f,
+@@ -333,17 +356,29 @@ private fun ShelfArt(entry: ProviderShelf, urls: List<String>, modifier: Modifie
+                 if (focused) MaterialTheme.colorScheme.onBackground else Color.Transparent,
+                 shape
+             )
++            .then(com.nuvio.tv.sidebarItem(leaf, false))
++            .focusRequester(leaf)
+             .onFocusChanged { focused = it.isFocused }
+             .clickable(onClick = onClick)
+     ) {
+         if (url != null) {
+             key(url) {
+-                coil3.compose.AsyncImage(
++                val cached = painted[url]
++                if (cached != null) {
++                    androidx.compose.foundation.Image(cached, null, modifier = Modifier.matchParentSize(), contentScale = ContentScale.Crop)
++                } else coil3.compose.AsyncImage(
+                     model = imageModel,
+                     contentDescription = null,
+                     modifier = Modifier.matchParentSize(),
+                     alignment = androidx.compose.ui.Alignment.Center,
+                     contentScale = ContentScale.Crop,
++                    onSuccess = { success ->
++                        painted[url] = success.painter
++                        while (painted.size > 10) painted.remove(painted.keys.first())
++                        if (cover > 0) cacheScope.launch {
++                            shelfCovers.put(profile to entry.key, listOf(url) + urls.filterNot { it == url })
++                        }
++                    },
+                     onError = { if (urls.getOrNull(cover) == url) cover++ }
+                 )
+             }
+diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/collection/SmartPreviewCache.kt b/app/src/main/java/com/nuvio/tv/ui/screens/collection/SmartPreviewCache.kt
+index 39b005f..7099949 100644
+--- a/app/src/main/java/com/nuvio/tv/ui/screens/collection/SmartPreviewCache.kt
++++ b/app/src/main/java/com/nuvio/tv/ui/screens/collection/SmartPreviewCache.kt
+@@ -10,7 +10,7 @@ internal class SmartPreviewCache<K,V> {
+     private val entries = linkedMapOf<K,Entry<V>>()
+     suspend fun get(key: K): V? = lock.withLock {
+         val entry = entries[key] ?: return@withLock null
+-        if (entry.at.elapsedNow().inWholeMilliseconds > 90_000) {
++        if (entry.at.elapsedNow().inWholeMilliseconds > 900_000) {
+             entries.remove(key)
+             null
+         } else entry.value
+@@ -18,6 +18,6 @@ internal class SmartPreviewCache<K,V> {
+     suspend fun put(key: K, value: V) = lock.withLock {
+         entries.remove(key)
+         entries[key] = Entry(value, TimeSource.Monotonic.markNow())
+-        while (entries.size > 12) entries.remove(entries.keys.first())
++        while (entries.size > 48) entries.remove(entries.keys.first())
+     }
+ }
+diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/detail/MetaDetailsScreen.kt b/app/src/main/java/com/nuvio/tv/ui/screens/detail/MetaDetailsScreen.kt
+index b00c110..dfa2d84 100644
+--- a/app/src/main/java/com/nuvio/tv/ui/screens/detail/MetaDetailsScreen.kt
++++ b/app/src/main/java/com/nuvio/tv/ui/screens/detail/MetaDetailsScreen.kt
+@@ -1424,15 +1424,19 @@ private fun MetaDetailsContent(
+     val canPlayEpisode = remember(playbackAvailability, meta.apiType, meta.id) {
+         { video: Video -> playbackAvailability.canStream(meta.apiType, video.id, meta.id, video) }
+     }
+-    val nestedPrefetchStrategy = remember { LazyListPrefetchStrategy(nestedPrefetchItemCount = 2) }
+-    val listState = rememberLazyListState(prefetchStrategy = nestedPrefetchStrategy)
+-    val castRowListState = rememberLazyListState(prefetchStrategy = nestedPrefetchStrategy)
+-    val moreLikeThisListState = rememberLazyListState(prefetchStrategy = nestedPrefetchStrategy)
+-    val trailerListState = rememberLazyListState(prefetchStrategy = nestedPrefetchStrategy)
+-    val collectionListState = rememberLazyListState(prefetchStrategy = nestedPrefetchStrategy)
+-    val commentsListState = rememberLazyListState(prefetchStrategy = nestedPrefetchStrategy)
+-    val networkLogosListState = rememberLazyListState(prefetchStrategy = nestedPrefetchStrategy)
+-    val productionLogosListState = rememberLazyListState(prefetchStrategy = nestedPrefetchStrategy)
++    // Prime the first row under the hero before the first DOWN event. Each horizontal
++    // list owns its prefetch state and cancellation handles.
++    val detailWindow = remember {
++        androidx.compose.foundation.lazy.layout.LazyLayoutCacheWindow(ahead = 210.dp, behind = 100.dp)
++    }
++    val listState = rememberLazyListState(cacheWindow = detailWindow)
++    val castRowListState = rememberLazyListState(prefetchStrategy = remember { LazyListPrefetchStrategy(nestedPrefetchItemCount = 2) })
++    val moreLikeThisListState = rememberLazyListState(prefetchStrategy = remember { LazyListPrefetchStrategy(nestedPrefetchItemCount = 2) })
++    val trailerListState = rememberLazyListState(prefetchStrategy = remember { LazyListPrefetchStrategy(nestedPrefetchItemCount = 2) })
++    val collectionListState = rememberLazyListState(prefetchStrategy = remember { LazyListPrefetchStrategy(nestedPrefetchItemCount = 2) })
++    val commentsListState = rememberLazyListState(prefetchStrategy = remember { LazyListPrefetchStrategy(nestedPrefetchItemCount = 2) })
++    val networkLogosListState = rememberLazyListState(prefetchStrategy = remember { LazyListPrefetchStrategy(nestedPrefetchItemCount = 2) })
++    val productionLogosListState = rememberLazyListState(prefetchStrategy = remember { LazyListPrefetchStrategy(nestedPrefetchItemCount = 2) })
+     var lastFocusedCastKey by rememberSaveable(meta.id) { mutableStateOf<String?>(null) }
+     var lastFocusedMoreLikeItemId by rememberSaveable(meta.id) { mutableStateOf<String?>(null) }
+     var lastFocusedTrailerId by rememberSaveable(meta.id) { mutableStateOf<String?>(null) }
+@@ -1969,7 +1973,7 @@ private fun MetaDetailsContent(
+             meta.apiType in listOf("series", "tv")
+     }
+     val hasCastSection = directorWriterMembers.isNotEmpty() || normalCastMembers.isNotEmpty()
+-    val recommendedListState = rememberLazyListState(prefetchStrategy = nestedPrefetchStrategy)
++    val recommendedListState = rememberLazyListState(prefetchStrategy = remember { LazyListPrefetchStrategy(nestedPrefetchItemCount = 2) })
+     val recommendedSectionFocusRequester = remember { FocusRequester() }
+     val hasMoreLikeThisSection = discoveryRows.first.isNotEmpty()
+     val capsuleAction = com.nuvio.tv.core.build.AppFeaturePolicy.inAppTrailerPlaybackEnabled
+@@ -3478,7 +3482,7 @@ private fun BackdropLayer(
+             contentScale = ContentScale.Crop,
+             alignment = Alignment.TopEnd
+         )
+-        TrailerPlayer(
++        if (isAnyTrailerPlaying && !trailerUrl.isNullOrBlank()) TrailerPlayer(
+             trailerUrl = trailerUrl,
+             trailerAudioUrl = trailerAudioUrl,
+             isPlaying = isTrailerPlaying || isBackgroundTrailerPlaying,
+diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/detail/MetaDetailsViewModel.kt b/app/src/main/java/com/nuvio/tv/ui/screens/detail/MetaDetailsViewModel.kt
+index a25b295..298380a 100644
+--- a/app/src/main/java/com/nuvio/tv/ui/screens/detail/MetaDetailsViewModel.kt
++++ b/app/src/main/java/com/nuvio/tv/ui/screens/detail/MetaDetailsViewModel.kt
+@@ -1040,14 +1040,32 @@ class MetaDetailsViewModel @Inject constructor(
+             )
+         }
+ 
+-        prefetchActorCredits(meta.castMembers)
++        viewModelScope.launch {
++            delay(950L)
++            if (_uiState.value.meta?.id == meta.id) prefetchActorCredits(meta.castMembers.take(1))
++        }
+         if (!isServerItem) supplementPublicCast(meta)
+ 
+         // Calculate next to watch after meta is loaded
+         reevaluateSeriesWatchedBadge()
+ 
+-        // Start fetching trailer after meta is loaded
+-        fetchTrailerUrl()
++        // Prepare only a short-lived source. The player stays unmounted until a click.
++        if (!trailerAutoplayEnabled && !isServerItem && _uiState.value.trailerButtonEnabled &&
++            AppFeaturePolicy.inAppTrailerPlaybackEnabled) {
++            viewModelScope.launch {
++                delay(1100L)
++                if (trailerAutoplayEnabled || trailerFetchJob?.isActive == true ||
++                    _uiState.value.meta?.id != meta.id || _uiState.value.trailerUrl != null) return@launch
++                try {
++                    val year = meta.releaseInfo?.let { Regex("""(19|20)[0-9]{2}""").find(it)?.value }
++                    withTimeoutOrNull(18000L) {
++                        CapsuleSources.get(context, com.nuvio.tv.BuildConfig.TMDB_API_KEY)
++                            .trailer(meta.apiType, meta.id, meta.name, year)
++                    }
++                } catch (cancelled: CancellationException) { throw cancelled }
++                catch (_: Exception) { /* A click can retry through all providers. */ }
++            }
++        } else fetchTrailerUrl()
+ 
+         if (traktCommentsEnabled && traktAuthenticated && supportsComments(meta)) {
+             loadComments(meta)
+@@ -2996,7 +3014,7 @@ class MetaDetailsViewModel @Inject constructor(
+     private suspend fun resolveManualTrailer(meta: Meta, year: String?, tmdbId: String?): com.nuvio.tv.data.trailer.TrailerPlaybackSource? {
+         val sources = com.nuvio.capsule.CapsuleSources.get(context, com.nuvio.tv.BuildConfig.TMDB_API_KEY)
+         val failed = failedTrailerUrls.toSet()
+-        val clips = com.nuvio.capsule.PcoreCompletionRace.collect(listOf(0, 1), 350L) { branch ->
++        val clips = com.nuvio.capsule.PcoreCompletionRace.collect(listOf(0, 1, 2), 180L) { branch ->
+             if (branch == 0) {
+                 // A button press must use the same provider chain even if autoplay is disabled.
+                 val stream = trailerService.getTrailerPlaybackSource(
+@@ -3007,9 +3025,9 @@ class MetaDetailsViewModel @Inject constructor(
+             } else {
+                 val linked = (meta.trailerYtIds + meta.trailers.mapNotNull { it.ytId })
+                     .filter { it.matches(Regex("[A-Za-z0-9_-]{11}")) }.distinct()
+-                val keys = (linked + withTimeoutOrNull(3250L) {
++                val keys = if (branch == 1) linked else withTimeoutOrNull(3250L) {
+                     sources.trailerKeys(meta.apiType, tmdbId ?: meta.id, meta.imdbId)
+-                }.orEmpty()).distinct()
++                }.orEmpty().filterNot { it in linked }
+                 var found: com.nuvio.tv.data.trailer.TrailerPlaybackSource? = null
+                 for (key in keys.filterNot { it in failedTrailerKeys }.take(2)) {
+                     found = withTimeoutOrNull(5500L) {
+@@ -3225,7 +3243,7 @@ class MetaDetailsViewModel @Inject constructor(
+         handleTrailerEnded()
+         _uiState.update { it.copy(trailerUrl = null, trailerAudioUrl = null, isTrailerLoading = false) }
+         if (state.showTrailerControls && manualTrailerRetries < 2 && state.trailerUrl != null &&
+-            (code in setOf("HTTP_400","HTTP_404","HTTP_410") ||
++            (code.startsWith("HTTP_4") || code.startsWith("HTTP_5") || code.contains("NETWORK") || code.contains("BAD_HTTP") ||
+                 code.contains("DECOD") || code.contains("PARSING") || code.contains("TIMEOUT"))) {
+             failedTrailerUrls.add(state.trailerUrl)
+             com.nuvio.capsule.CapsuleSources.existing()?.markInvalidTrailer(state.trailerUrl)
+diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/home/ModernHomeContent.kt b/app/src/main/java/com/nuvio/tv/ui/screens/home/ModernHomeContent.kt
+index 683e872..b9a1c5e 100644
+--- a/app/src/main/java/com/nuvio/tv/ui/screens/home/ModernHomeContent.kt
++++ b/app/src/main/java/com/nuvio/tv/ui/screens/home/ModernHomeContent.kt
+@@ -210,11 +210,15 @@ fun ModernHomeContent(
+     val activeRowKeys = carouselLookups.activeRowKeys
+     val activeCatalogItemIds = carouselLookups.activeCatalogItemIds
+ 
++    val homeWindow = remember {
++        androidx.compose.foundation.lazy.layout.LazyLayoutCacheWindow(ahead = 130.dp, behind = 80.dp)
++    }
+     val verticalRowListState = rememberLazyListState(
++        cacheWindow = homeWindow,
+         initialFirstVisibleItemIndex = focusState.verticalScrollIndex,
+         initialFirstVisibleItemScrollOffset = focusState.verticalScrollOffset
+     )
+-    HomeCollectionPrefetch(verticalRowListState, distance = 7)
++    HomeCollectionPrefetch(verticalRowListState, distance = 4)
+     val isVerticalRowsScrollingState = remember(verticalRowListState) {
+         derivedStateOf { verticalRowListState.isScrollInProgress }
+     }
+diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/search/SearchViewModel.kt b/app/src/main/java/com/nuvio/tv/ui/screens/search/SearchViewModel.kt
+index 65f9011..9c8f995 100644
+--- a/app/src/main/java/com/nuvio/tv/ui/screens/search/SearchViewModel.kt
++++ b/app/src/main/java/com/nuvio/tv/ui/screens/search/SearchViewModel.kt
+@@ -103,7 +103,7 @@ class SearchViewModel @Inject constructor(
+     private companion object {
+         const val DISCOVER_INITIAL_LIMIT = 100
+         const val DISCOVER_SHOW_MORE_BATCH = 50
+-        const val LIVE_SEARCH_DEBOUNCE_MS = 180L
++        const val LIVE_SEARCH_DEBOUNCE_MS = 115L
+ 
+         const val MAX_SUGGESTIONS = 8
+         /** Splits titles and queries into words. */
+diff --git a/app/src/test/java/com/nuvio/capsule/SkazPlaybackTest.kt b/app/src/test/java/com/nuvio/capsule/SkazPlaybackTest.kt
+index 206ce3c..decf053 100644
+--- a/app/src/test/java/com/nuvio/capsule/SkazPlaybackTest.kt
++++ b/app/src/test/java/com/nuvio/capsule/SkazPlaybackTest.kt
+@@ -10,6 +10,23 @@ import org.junit.Test
+ import java.util.concurrent.ConcurrentLinkedQueue
+ 
+ class SkazPlaybackTest {
++    @Test fun adSignalsIgnoreSceneChanges() {
++        check(!hasAdCue("#EXTM3U\n#EXT-X-DISCONTINUITY\n#EXT-X-DATERANGE:ID=1,CLASS=scene"))
++        check(hasAdCue("#EXTM3U\n#EXT-X-CUE-OUT:15"))
++        check(hasAdCue("#EXT-X-DATERANGE:ID=12,CLASS=\"ad-break\""))
++    }
++
++    @Test fun preferKinoPubWhenPrimaryHasPreroll() = runBlocking {
++        val fixture = Fixture(mapOf(
++            "/lite/events" to """[{"name":"Alloha","url":"/lite/alloha"},{"name":"KinoPab","url":"/lite/kpu"}]""",
++            "/lite/alloha" to """{"method":"play","preroll":true,"voice_name":"Дубляж","quality":{"2160p":"/ad.m3u8"}}""",
++            "/lite/kpu" to """{"method":"play","voice_name":"Дубляж","quality":{"1080p":"/clean.m3u8"}}"""
++        ))
++        val result = SkazPlayback.Resolver(fixture, account, MediaIdentity(123, "movie", title = "Film"),
++            kids = false, heightCap = 0, preferResolution = true).find()
++        assertEquals("https://online3.skaz.tv/clean.m3u8", result.first().url)
++    }
++
+     @org.junit.Test fun splitAndAdjacentAdsOnly() {
+         val tags = listOf("#EXT-X-DATERANGE:ID=a,CLASS=ad,START-DATE=3000",
+             "#EXT-X-DATERANGE:ID=a,END-DATE=8000",
