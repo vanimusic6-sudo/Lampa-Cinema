@@ -1,0 +1,319 @@
+diff --git a/app/build.gradle.kts b/app/build.gradle.kts
+index ef45308..73f3098 100644
+--- a/app/build.gradle.kts
++++ b/app/build.gradle.kts
+@@ -108,8 +108,8 @@ android {
+         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+         minSdk = 24
+         targetSdk = 36
+-        versionCode = 1125
+-        versionName = "1.1.45"
++        versionCode = 1126
++        versionName = "1.1.47"
+ 
+         buildConfigField("String", "PARENTAL_GUIDE_API_URL", "\"${localProperties.getProperty("PARENTAL_GUIDE_API_URL", "")}\"")
+         buildConfigField("String", "INTRODB_API_URL", "\"${localProperties.getProperty("INTRODB_API_URL", "https://api.introdb.app").ifBlank { "https://api.introdb.app" }}\"")
+diff --git a/app/src/main/java/com/nuvio/capsule/WikidataFilmography.kt b/app/src/main/java/com/nuvio/capsule/WikidataFilmography.kt
+index 13ed8f9..8924ebc 100644
+--- a/app/src/main/java/com/nuvio/capsule/WikidataFilmography.kt
++++ b/app/src/main/java/com/nuvio/capsule/WikidataFilmography.kt
+@@ -57,7 +57,7 @@ internal object WikidataFilmography {
+ 
+     fun cached(personId: Int, wikidataId: String? = null): List<FilmCredit> =
+         (wikidataId?.takeIf(qid::matches) ?: identities.get(personId))
+-            ?.let(cache::get).orEmpty()
++            ?.let(cache::get) ?: (if (personId > 0) cache.get("tmdb:$personId") else null).orEmpty()
+ 
+     suspend fun load(personId: Int, name: String, wikidataId: String? = null): List<FilmCredit> =
+         withContext(Dispatchers.IO) {
+@@ -65,6 +65,15 @@ internal object WikidataFilmography {
+             loads[Math.floorMod(key, loads.size)].withLock {
+                 val existing = cached(personId, wikidataId)
+                 if (existing.isNotEmpty()) return@withLock existing
++                // The cast already supplies the numeric person ID. Query the exact P4985 relation
++                // in one round trip, even if the localized display name has multiple matches.
++                if (personId > 0 && wikidataId?.takeIf(qid::matches) == null && identities.get(personId) == null) {
++                    val direct = safeCredits { withTimeoutOrNull(6_500) { sparqlCredits(null, personId) }.orEmpty() }
++                    if (direct.map { it.imdbId }.distinct().size > 1) {
++                        cache.put("tmdb:$personId", direct)
++                        return@withLock direct
++                    }
++                }
+                 val id = wikidataId?.takeIf(qid::matches) ?: identities.get(personId)
+                     ?: withTimeoutOrNull(8_500) { resolvePerson(personId, name) }
+                     ?: return@withLock emptyList()
+@@ -161,6 +170,13 @@ internal object WikidataFilmography {
+     private suspend fun resolvePerson(personId: Int, name: String): String? {
+         val text = name.safeText(100)
+         if (text.isBlank()) return null
++        if (personId > 0) {
++            val byId = wiki.request("www.wikidata.org", mapOf(
++                "action" to "query", "list" to "search", "srnamespace" to "0", "srprop" to "",
++                "srlimit" to "2", "srsearch" to "haswbstatement:P4985=$personId haswbstatement:P31=Q5"
++            )).obj("query")?.rows("search").orEmpty().singleOrNull()?.str("title")?.takeIf(qid::matches)
++            if (byId != null) return byId
++        }
+         val language = if (text.any { it in 'А'..'я' || it in "Ёё" }) "ru" else "en"
+         val matched = wiki.request("www.wikidata.org", mapOf(
+             "action" to "wbsearchentities", "search" to text, "language" to language,
+@@ -193,10 +209,22 @@ internal object WikidataFilmography {
+     private suspend fun loadCredits(id: String): List<FilmCredit> = kotlinx.coroutines.supervisorScope {
+         val query = async { safeCredits { withTimeoutOrNull(12_000) { sparqlCredits(id) }.orEmpty() } }
+         val fallback = async {
+-            delay(1_200)
++            delay(2_400)
+             safeCredits { withTimeoutOrNull(14_000) { searchCredits(id) }.orEmpty() }
+         }
+-        (query.await() + fallback.await()).distinctBy { Triple(it.imdbId, it.type, it.role) }
++        val first = kotlinx.coroutines.selects.select<List<FilmCredit>> {
++            query.onAwait { it }
++            fallback.onAwait { it }
++        }
++        if (first.distinctBy { it.imdbId }.size > 1 && query.isCompleted && !fallback.isCompleted) {
++            fallback.cancel()
++            first
++        } else if (first.distinctBy { it.imdbId }.size > 1 && !query.isCompleted) {
++            // Give the broader query a small grace period, never discard a ready fallback.
++            val broader = withTimeoutOrNull(1_300) { query.await() }.orEmpty()
++            query.cancel()
++            (broader + first).distinctBy { Triple(it.imdbId, it.type, it.role) }
++        } else (query.await() + fallback.await()).distinctBy { Triple(it.imdbId, it.type, it.role) }
+     }
+ 
+     private suspend fun safeCredits(block: suspend () -> List<FilmCredit>): List<FilmCredit> = try {
+@@ -218,7 +246,10 @@ internal object WikidataFilmography {
+         }.awaitAll().let { results ->
+             (0 until 24).flatMap { index -> results.mapNotNull { it.getOrNull(index) } }.distinct().take(56)
+         }
+-        people.chunked(3).chunked(4).flatMap { batch ->
++        val found = mutableListOf<FilmCredit>()
++        withTimeoutOrNull(10_000) {
++            for (batch in people.chunked(3).chunked(4)) {
++                found += coroutineScope {
+             batch.map { ids ->
+                 async {
+                     wiki.request("www.wikidata.org", mapOf(
+@@ -228,7 +259,10 @@ internal object WikidataFilmography {
+                         .flatMap { item -> item.toCredits(id) }
+                 }
+             }.awaitAll().flatten()
+-        }.distinctBy { Triple(it.imdbId, it.type, it.role) }.sortedByDescending { it.year.orEmpty() }
++                }
++            }
++        }
++        found.distinctBy { Triple(it.imdbId, it.type, it.role) }.sortedByDescending { it.year.orEmpty() }
+     }
+ 
+     private fun JsonObject.toCredits(personId: String): List<FilmCredit> {
+@@ -256,11 +290,18 @@ internal object WikidataFilmography {
+         return roles.map { FilmCredit(imdb, if (series != null) "series" else "movie", name, year, it, series ?: movie) }
+     }
+ 
+-    private suspend fun sparqlCredits(id: String): List<FilmCredit> {
++    private suspend fun sparqlCredits(id: String?, tmdb: Int = 0): List<FilmCredit> {
++        val actor = when {
++            id != null && id.matches(qid) -> "wd:$id"
++            tmdb > 0 -> "?actor"
++            else -> return emptyList()
++        }
++        val lookup = if (actor == "?actor") """?actor wdt:P4985 "$tmdb" .""" else ""
+         val query = """
+             SELECT ?work ?workLabel ?movie ?series ?imdb ?role (MIN(?date) AS ?year) WHERE {
+               VALUES ?role { ${CREDIT_PROPERTIES.keys.joinToString(" ") { "wdt:$it" }} }
+-              ?work ?role wd:$id .
++              $lookup
++              ?work ?role $actor .
+               ?work wdt:P345 ?imdb .
+               { ?work wdt:P4947 ?movie } UNION { ?work wdt:P4983 ?series }
+               OPTIONAL { ?work wdt:P577 ?date }
+diff --git a/app/src/main/java/com/nuvio/tv/domain/model/PersonDetail.kt b/app/src/main/java/com/nuvio/tv/domain/model/PersonDetail.kt
+index 2023e93..34aec6d 100644
+--- a/app/src/main/java/com/nuvio/tv/domain/model/PersonDetail.kt
++++ b/app/src/main/java/com/nuvio/tv/domain/model/PersonDetail.kt
+@@ -16,6 +16,7 @@ data class PersonDetail(
+     val tvCredits: List<MetaPreview>,
+     val crewCredits: Map<PersonCreditCategory, List<MetaPreview>> = emptyMap(),
+     val filmographyPartial: Boolean = false,
++    val loadingCredits: Boolean = false,
+ ) {
+     val hasFilmography: Boolean
+         get() = movieCredits.isNotEmpty() || tvCredits.isNotEmpty() || crewCredits.values.any { it.isNotEmpty() }
+diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/cast/CastDetailScreen.kt b/app/src/main/java/com/nuvio/tv/ui/screens/cast/CastDetailScreen.kt
+index 553bfdb..0a2669e 100644
+--- a/app/src/main/java/com/nuvio/tv/ui/screens/cast/CastDetailScreen.kt
++++ b/app/src/main/java/com/nuvio/tv/ui/screens/cast/CastDetailScreen.kt
+@@ -240,7 +240,10 @@ private fun CastDetailContent(
+                     modifier = if (isBiographyExpanded) Modifier.weight(1f) else Modifier
+                 )
+ 
+-                if (person.filmographyPartial && !isBiographyExpanded) {
++                if (person.loadingCredits && !isBiographyExpanded) {
++                    Text(text = "Загружаем фильмографию…", modifier = Modifier.padding(horizontal = NuvioTheme.spacing.xxxl),
++                        color = Color.White.copy(alpha = 0.75f), style = MaterialTheme.typography.bodyMedium)
++                } else if (person.filmographyPartial && !isBiographyExpanded) {
+                     Row(Modifier.fillMaxWidth().padding(horizontal = NuvioTheme.spacing.xxxl),
+                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                         Button(onClick = onRetry) { Text(stringResource(R.string.pcore_retry_filmography)) }
+diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/cast/CastDetailViewModel.kt b/app/src/main/java/com/nuvio/tv/ui/screens/cast/CastDetailViewModel.kt
+index 2ab3b12..8f4731a 100644
+--- a/app/src/main/java/com/nuvio/tv/ui/screens/cast/CastDetailViewModel.kt
++++ b/app/src/main/java/com/nuvio/tv/ui/screens/cast/CastDetailViewModel.kt
+@@ -73,7 +73,6 @@ class CastDetailViewModel @Inject constructor(
+     }
+ 
+     fun retry() {
+-        _uiState.value = CastDetailUiState.Loading
+         loadPersonDetail(reloadRequested = true)
+     }
+ 
+@@ -86,10 +85,8 @@ class CastDetailViewModel @Inject constructor(
+                 val effectivePattern = com.nuvio.tv.core.poster.patternForScreen(
+                     pattern, com.nuvio.tv.core.poster.CustomPosterScreen.DETAILS, screens,
+                 )
+-                val person = PersonSnapshotRepository.load(tmdbMetadataService, personId, personName, initialPhoto, refresh = reloadRequested)
+-                if (person == null) {
+-                    _uiState.value = CastDetailUiState.Error(context.getString(R.string.cast_error_load_details_for, personName))
+-                } else {
++                val previous = (_uiState.value as? CastDetailUiState.Success)?.personDetail
++                fun display(person: PersonDetail) {
+                     val displayed = person.copy(profilePhoto = person.profilePhoto ?: initialPhoto)
+                     val withPosters = if (effectivePattern.isBlank()) displayed else displayed.copy(
+                         movieCredits = displayed.movieCredits.withCustomPosterUrls(effectivePattern),
+@@ -98,6 +95,17 @@ class CastDetailViewModel @Inject constructor(
+                     )
+                     _uiState.value = CastDetailUiState.Success(withPosters)
+                 }
++                if (previous != null) display(previous.copy(loadingCredits = true))
++                val person = PersonSnapshotRepository.load(
++                    tmdbMetadataService, personId, personName, initialPhoto, refresh = reloadRequested
++                ) { partial ->
++                    display((previous?.mergeCredits(partial) ?: partial).copy(loadingCredits = true))
++                }
++                val final = if (person == null) {
++                    (_uiState.value as? CastDetailUiState.Success)?.personDetail?.copy(filmographyPartial = true)
++                } else previous?.mergeCredits(person, preferOtherProfile = true) ?: person
++                if (final != null) display(final.copy(loadingCredits = false))
++                else _uiState.value = CastDetailUiState.Error(context.getString(R.string.cast_error_load_details_for, personName))
+             } catch (cancelled: CancellationException) {
+                 throw cancelled
+             } catch (e: Exception) {
+diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/cast/PersonSnapshotRepository.kt b/app/src/main/java/com/nuvio/tv/ui/screens/cast/PersonSnapshotRepository.kt
+index 7dfe7cf..1677925 100644
+--- a/app/src/main/java/com/nuvio/tv/ui/screens/cast/PersonSnapshotRepository.kt
++++ b/app/src/main/java/com/nuvio/tv/ui/screens/cast/PersonSnapshotRepository.kt
+@@ -9,6 +9,9 @@ import com.nuvio.capsule.CapsuleSources
+ import com.nuvio.capsule.Cinemeta
+ import com.nuvio.capsule.WikidataFilmography
+ import kotlinx.coroutines.*
++import kotlinx.coroutines.flow.MutableStateFlow
++import kotlinx.coroutines.flow.filterNotNull
++import kotlinx.coroutines.flow.collect
+ import kotlinx.coroutines.sync.Mutex
+ import kotlinx.coroutines.sync.Semaphore
+ import kotlinx.coroutines.sync.withLock
+@@ -21,7 +24,10 @@ internal object PersonSnapshotRepository {
+     private val warmupSlots = Semaphore(2)
+     private data class Entry(val value: PersonDetail, val saved: Long)
+     private val cache = linkedMapOf<String, Entry>()
+-    private val pending = mutableMapOf<String, Deferred<PersonDetail?>>()
++    private data class Flight(val result: Deferred<PersonDetail?>, val preview: MutableStateFlow<PersonDetail?>)
++    private val pending = mutableMapOf<String, Flight>()
++    private fun PersonDetail.multipleTitles() =
++        filmography().values.flatten().distinctBy { it.type to (it.imdbId ?: it.id) }.size > 1
+ 
+     fun warm(service: TmdbMetadataService, id: Int, name: String, photo: String?) {
+         scope.launch {
+@@ -31,50 +37,72 @@ internal object PersonSnapshotRepository {
+         }
+     }
+ 
+-    suspend fun load(service: TmdbMetadataService, id: Int, name: String, photo: String?, refresh: Boolean = false): PersonDetail? {
++    suspend fun load(service: TmdbMetadataService, id: Int, name: String, photo: String?, refresh: Boolean = false, preview: ((PersonDetail) -> Unit)? = null): PersonDetail? {
+         val key = if (id > 0) "tmdb:$id" else "name:" + name.trim().lowercase()
+         val deferred = guard.withLock {
+             if (refresh) cache.remove(key)
+             cache[key]?.takeIf { android.os.SystemClock.elapsedRealtime() - it.saved < 900_000L }?.let { return it.value }
+-            pending[key] ?: scope.async(start = CoroutineStart.LAZY) {
+-                try {
+-                    val result = try { slots.withPermit { fetch(service, id, name, photo) } }
+-                    catch (cancelled: CancellationException) { throw cancelled }
+-                    catch (_: Exception) { null }
+-                    if (result != null && result.hasFilmography && !result.filmographyPartial) guard.withLock {
+-                        cache.remove(key)
+-                        cache[key] = Entry(result, android.os.SystemClock.elapsedRealtime())
+-                        while (cache.size > 24) cache.remove(cache.keys.first())
++            pending[key] ?: run {
++                val updates = MutableStateFlow<PersonDetail?>(null)
++                val resultTask = scope.async(start = CoroutineStart.LAZY) {
++                    try {
++                        val result = try { slots.withPermit { fetch(service, id, name, photo, updates) } }
++                        catch (cancelled: CancellationException) { throw cancelled }
++                        catch (_: Exception) { null }
++                        if (result != null && result.multipleTitles() && !result.filmographyPartial) guard.withLock {
++                            cache.remove(key)
++                            cache[key] = Entry(result, android.os.SystemClock.elapsedRealtime())
++                            while (cache.size > 24) cache.remove(cache.keys.first())
++                        }
++                        result
++                    } finally {
++                        guard.withLock { pending.remove(key) }
+                     }
+-                    result
+-                } finally {
+-                    guard.withLock { pending.remove(key) }
+                 }
+-            }.also { pending[key] = it; it.start() }
++                Flight(resultTask, updates).also { pending[key] = it; resultTask.start() }
++            }
++        }
++        if (preview == null) return deferred.result.await()
++        return coroutineScope {
++            val observer = launch(start = CoroutineStart.UNDISPATCHED) {
++                deferred.preview.filterNotNull().collect { preview(it.copy(loadingCredits = true)) }
++            }
++            try { deferred.result.await() } finally { observer.cancelAndJoin() }
+         }
+-        return deferred.await()
+     }
+ 
+     private suspend fun <T> safeAwait(task: Deferred<T>): T? = try { task.await() }
+         catch (cancelled: CancellationException) { if (!currentCoroutineContext().isActive) throw cancelled; null }
+         catch (_: Exception) { null }
+ 
+-    private suspend fun fetch(service: TmdbMetadataService, id: Int, name: String, photo: String?): PersonDetail? = supervisorScope {
++    private suspend fun fetch(service: TmdbMetadataService, id: Int, name: String, photo: String?,
++                              updates: MutableStateFlow<PersonDetail?>): PersonDetail? = supervisorScope {
++        val lock = Mutex()
++        suspend fun preview(person: PersonDetail?, primary: Boolean = false) {
++            if (person == null) return
++            lock.withLock { updates.value = updates.value?.mergeCredits(person, preferOtherProfile = primary) ?: person }
++        }
+         val tmdb = async {
+-            service.cachedPersonDetail(id) ?: withTimeoutOrNull(8_000) { service.fetchPersonDetail(id) }
++            val result = service.cachedPersonDetail(id) ?: withTimeoutOrNull(8_000) { service.fetchPersonDetail(id) }
++            preview(result, true)
++            result
+         }
+         val wiki = async {
+             val cached = WikidataFilmography.cached(id)
+-            val entries = if (cached.isNotEmpty()) cached else withTimeoutOrNull(8_000) { WikidataFilmography.load(id, name) }.orEmpty()
+-            publicFilmography(id, name, photo, entries)
++            val entries = if (cached.isNotEmpty()) cached else withTimeoutOrNull(25_000) { WikidataFilmography.load(id, name) }.orEmpty()
++            publicFilmography(id, name, photo, entries).also { preview(it) }
+         }
+         val extra = async {
+             withTimeoutOrNull(4900L) { WikidataFilmography.extra(id, name) }
+                 ?.let { publicFilmography(id, name, photo, it.works, it.bio) }
+         }
+-        val reserveJob = async { withTimeoutOrNull(2_500) { Cinemeta.shared.person(id, name, photo) } }
++        val reserveJob = async {
++            val seed = withTimeoutOrNull(2_500) { Cinemeta.shared.person(id, name, photo) }
++            preview(seed)
++            seed
++        }
+         val primary = safeAwait(tmdb)
+-        val primaryComplete = primary?.hasFilmography == true && service.cachedPersonDetail(id) != null
++        val primaryComplete = primary?.multipleTitles() == true
+         val alternative = if (primaryComplete) {
+             val ready = withTimeoutOrNull(1_200) { safeAwait(wiki) }
+             if (!wiki.isCompleted) wiki.cancel()
