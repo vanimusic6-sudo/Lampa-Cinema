@@ -102,3 +102,10 @@ for part in range(2):
 subprocess.run([sys.executable, str(Path(__file__).with_name("security45.py")), str(root)], check=True)
 changes = Path(__file__).with_name("pcore47.patch").resolve()
 subprocess.run(["patch", "--batch", "--fuzz=0", "--forward", "-p1", "-i", str(changes)], cwd=root, check=True)
+
+# Keep the approved master art outside the old resource archive.
+import shutil
+changes = Path(__file__).with_name("pcore48.patch").resolve()
+subprocess.run(["patch", "--batch", "--fuzz=0", "--forward", "-p1", "-i", str(changes)], cwd=root, check=True)
+for name in ("pcore_banner.webp", "pcore_mark.webp"):
+    shutil.copyfile(changes.with_name(name), Path(root) / "app/src/main/res/drawable-nodpi" / name)

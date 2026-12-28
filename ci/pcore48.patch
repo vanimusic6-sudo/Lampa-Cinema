@@ -1,0 +1,158 @@
+diff --git a/app/build.gradle.kts b/app/build.gradle.kts
+index 73f3098..7b1a0bf 100644
+--- a/app/build.gradle.kts
++++ b/app/build.gradle.kts
+@@ -108,8 +108,8 @@ android {
+         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+         minSdk = 24
+         targetSdk = 36
+-        versionCode = 1126
+-        versionName = "1.1.47"
++        versionCode = 1127
++        versionName = "1.1.48"
+ 
+         buildConfigField("String", "PARENTAL_GUIDE_API_URL", "\"${localProperties.getProperty("PARENTAL_GUIDE_API_URL", "")}\"")
+         buildConfigField("String", "INTRODB_API_URL", "\"${localProperties.getProperty("INTRODB_API_URL", "https://api.introdb.app").ifBlank { "https://api.introdb.app" }}\"")
+diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/player/LoadingOverlay.kt b/app/src/main/java/com/nuvio/tv/ui/screens/player/LoadingOverlay.kt
+index d473f6e..6063d30 100644
+--- a/app/src/main/java/com/nuvio/tv/ui/screens/player/LoadingOverlay.kt
++++ b/app/src/main/java/com/nuvio/tv/ui/screens/player/LoadingOverlay.kt
+@@ -6,7 +6,15 @@ import com.nuvio.tv.ui.theme.NuvioTheme
+ 
+ import androidx.compose.animation.AnimatedVisibility
+ import androidx.compose.animation.Crossfade
+-import androidx.compose.animation.core.animateFloatAsState
++import androidx.compose.animation.core.LinearEasing
++import androidx.compose.animation.core.animateFloat
++import androidx.compose.animation.core.infiniteRepeatable
++import androidx.compose.animation.core.rememberInfiniteTransition
++import androidx.compose.ui.draw.drawWithCache
++import androidx.compose.ui.graphics.BlendMode
++import androidx.compose.ui.graphics.CompositingStrategy
++import androidx.compose.ui.graphics.TileMode
++import androidx.compose.ui.graphics.drawscope.translate
+ import androidx.compose.animation.core.tween
+ import androidx.compose.animation.fadeIn
+ import androidx.compose.animation.fadeOut
+@@ -29,10 +37,8 @@ import androidx.compose.runtime.remember
+ import androidx.compose.runtime.setValue
+ import androidx.compose.ui.Alignment
+ import androidx.compose.ui.Modifier
+-import androidx.compose.ui.draw.drawWithContent
+ import androidx.compose.ui.graphics.Brush
+ import androidx.compose.ui.graphics.Color
+-import androidx.compose.ui.graphics.drawscope.clipRect
+ import androidx.compose.ui.graphics.graphicsLayer
+ import androidx.compose.ui.layout.ContentScale
+ import androidx.compose.ui.text.style.TextAlign
+@@ -67,17 +73,12 @@ fun LoadingOverlay(
+         modifier = modifier
+     ) {
+         val context = LocalContext.current
+-        // Reserve the first third for discovery, where no byte count exists.
+-        var searching by remember { mutableStateOf(false) }
+-        androidx.compose.runtime.LaunchedEffect(Unit) { searching = true }
+-        val targetFill = progress?.let { 0.36f + 0.64f * it.coerceIn(0f, 1f) }
+-            ?: if (searching) 0.36f else 0.04f
+-        val animatedProgress by animateFloatAsState(
+-            targetValue = targetFill,
+-            animationSpec = tween(
+-                durationMillis = if (progress == null) 6500 else if (targetFill >= 0.999f) 160 else 320,
+-                easing = androidx.compose.animation.core.LinearOutSlowInEasing
+-            ), label = "streamOpeningFill"
++        // Discovery, provider switches and buffering have no shared percentage.
++        // Keep a single phase across all of them until the player hides this overlay.
++        val sweep = rememberInfiniteTransition(label = "opening").animateFloat(
++            initialValue = 0f, targetValue = 1f,
++            animationSpec = infiniteRepeatable(tween(1550, easing = LinearEasing)),
++            label = "openingSweep"
+         )
+         val backdropRequest = remember(context, backdropUrl) {
+             backdropUrl?.takeIf { it.isNotBlank() }?.let { url ->
+@@ -140,35 +141,11 @@ fun LoadingOverlay(
+                                 .width(320.dp)
+                                 .height(180.dp)
+                         ) {
+-                            // Base layer: semi-transparent logo (always visible).
+                             AsyncImage(
+                                 model = logoRequest,
+-                                colorFilter = androidx.compose.ui.graphics.ColorFilter.colorMatrix(
+-                                    remember { androidx.compose.ui.graphics.ColorMatrix().apply { setToSaturation(0f) } }
+-                                ),
+                                 contentDescription = stringResource(R.string.cd_loading_logo),
+                                 onError = { logoLoadFailed = true },
+-                                modifier = Modifier
+-                                    .fillMaxSize()
+-                                    .graphicsLayer { this.alpha = 0.6f },
+-                                contentScale = ContentScale.Fit
+-                            )
+-                            // Foreground layer: full-alpha logo clipped from left
+-                            // to right by progress, giving the illusion that the
+-                            // base logo is filling up as buffering proceeds.
+-                            AsyncImage(
+-                                model = logoRequest,
+-                                contentDescription = null,
+-                                modifier = Modifier
+-                                    .fillMaxSize()
+-                                    .drawWithContent {
+-                                        val clipWidth = size.width * animatedProgress
+-                                        if (clipWidth > 0f) {
+-                                            clipRect(right = clipWidth) {
+-                                                this@drawWithContent.drawContent()
+-                                            }
+-                                        }
+-                                    },
++                                modifier = Modifier.fillMaxSize().openingSweep(sweep, 0.48f),
+                                 contentScale = ContentScale.Fit
+                             )
+                         }
+@@ -193,8 +170,8 @@ fun LoadingOverlay(
+ 
+                 }
+ 
+-                // The horizontal progress bar is suppressed when the show logo
+-                // is acting as the fill indicator. The text message stays visible.
++                // The horizontal bar is suppressed when the show logo
++                // is animated. The text message stays visible.
+                 val showHorizontalBar = !showLogo
+                 if (!message.isNullOrBlank() || showHorizontalBar) {
+                     val messageOffset = if (showLogo || !title.isNullOrBlank()) 120.dp else 86.dp
+@@ -243,11 +220,7 @@ fun LoadingOverlay(
+                                 Box(
+                                     modifier = Modifier
+                                         .fillMaxWidth()
+-                                    .drawWithContent {
+-                                        clipRect(right = size.width * animatedProgress) {
+-                                            this@drawWithContent.drawContent()
+-                                        }
+-                                    }
++                                        .openingSweep(sweep, 0f)
+                                         .height(NuvioTheme.spacing.xs)
+                                         .background(
+                                             color = Color.White.copy(alpha = 0.85f),
+@@ -262,3 +235,25 @@ fun LoadingOverlay(
+         }
+     }
+ }
++
++// Move the mask only. One repeated period makes the last frame match the first,
++// including when the highlight wraps across both edges of the fallback bar.
++private fun Modifier.openingSweep(phase: androidx.compose.runtime.State<Float>, floor: Float) =
++    graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
++        .drawWithCache {
++            val low = Color.White.copy(alpha = floor)
++            val width = size.width.coerceAtLeast(1f)
++            val mask = Brush.horizontalGradient(
++                0f to low, 0.18f to low, 0.40f to Color.White.copy(alpha = 0.86f),
++                0.53f to Color.White, 0.60f to Color.White,
++                0.82f to low, 1f to low,
++                endX = width, tileMode = TileMode.Repeated
++            )
++            val span = androidx.compose.ui.geometry.Size(width * 2f, size.height)
++            onDrawWithContent {
++                drawContent()
++                translate(left = width * (phase.value - 1f)) {
++                    drawRect(brush = mask, size = span, blendMode = BlendMode.DstIn)
++                }
++            }
++        }
