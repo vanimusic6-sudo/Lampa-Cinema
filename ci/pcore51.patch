@@ -1,0 +1,857 @@
+diff --git a/androidApp/src/main/AndroidManifest.xml b/androidApp/src/main/AndroidManifest.xml
+index 5f5cf6c..0a89716 100644
+--- a/androidApp/src/main/AndroidManifest.xml
++++ b/androidApp/src/main/AndroidManifest.xml
+@@ -96,6 +96,7 @@
+             android:enabled="true"
+             android:exported="true"
+             android:icon="@mipmap/ic_launcher"
++            android:roundIcon="@mipmap/ic_launcher"
+             android:label="@string/app_name"
+             android:supportsPictureInPicture="true"
+             android:theme="@style/Theme.Nuvio.Splash">
+@@ -111,6 +112,7 @@
+             android:enabled="false"
+             android:exported="true"
+             android:icon="@mipmap/ic_launcher_arctic_blue"
++            android:roundIcon="@mipmap/ic_launcher_arctic_blue"
+             android:label="@string/app_name"
+             android:supportsPictureInPicture="true"
+             android:theme="@style/Theme.Nuvio.Splash.ArcticBlue">
+@@ -126,6 +128,7 @@
+             android:enabled="false"
+             android:exported="true"
+             android:icon="@mipmap/ic_launcher_emerald"
++            android:roundIcon="@mipmap/ic_launcher_emerald"
+             android:label="@string/app_name"
+             android:supportsPictureInPicture="true"
+             android:theme="@style/Theme.Nuvio.Splash.Emerald">
+@@ -141,6 +144,7 @@
+             android:enabled="false"
+             android:exported="true"
+             android:icon="@mipmap/ic_launcher_rose_gold"
++            android:roundIcon="@mipmap/ic_launcher_rose_gold"
+             android:label="@string/app_name"
+             android:supportsPictureInPicture="true"
+             android:theme="@style/Theme.Nuvio.Splash.RoseGold">
+@@ -156,6 +160,7 @@
+             android:enabled="false"
+             android:exported="true"
+             android:icon="@mipmap/ic_launcher_copper"
++            android:roundIcon="@mipmap/ic_launcher_copper"
+             android:label="@string/app_name"
+             android:supportsPictureInPicture="true"
+             android:theme="@style/Theme.Nuvio.Splash.Copper">
+@@ -171,6 +176,7 @@
+             android:enabled="false"
+             android:exported="true"
+             android:icon="@mipmap/ic_launcher_graphite"
++            android:roundIcon="@mipmap/ic_launcher_graphite"
+             android:label="@string/app_name"
+             android:supportsPictureInPicture="true"
+             android:theme="@style/Theme.Nuvio.Splash.Graphite">
+diff --git a/composeApp/src/androidMain/kotlin/com/nuvio/capsule/CapsuleSources.kt b/composeApp/src/androidMain/kotlin/com/nuvio/capsule/CapsuleSources.kt
+index 05a4df2..79ba42b 100644
+--- a/composeApp/src/androidMain/kotlin/com/nuvio/capsule/CapsuleSources.kt
++++ b/composeApp/src/androidMain/kotlin/com/nuvio/capsule/CapsuleSources.kt
+@@ -93,12 +93,17 @@ internal class CapsuleSources private constructor(context: Context, private val
+         Shelf("movie", "cub-family", "Семейное кино", 10751),
+         Shelf("movie", "cub-adventure", "Приключения", 12),
+         Shelf("series", "cub-scifi", "Фантастика и фэнтези", 10765),
+-        Shelf("series", "cub-studio-apple", "Apple TV+"),
+-        Shelf("series", "cub-studio-ivi", "Иви"),
+-        Shelf("series", "cub-studio-netflix", "Netflix"),
+-        Shelf("series", "cub-studio-hbo", "HBO"),
+-        Shelf("series", "cub-studio-disney", "Disney+"),
+-        Shelf("series", "cub-studio-prime", "Prime Video"),
++        Shelf("series", "cub-studio-apple", "Apple TV+ · Сериалы"),
++        Shelf("movie", "cub-studio-apple", "Apple TV+ · Фильмы"),
++        Shelf("series", "cub-studio-ivi", "Иви · Сериалы"),
++        Shelf("series", "cub-studio-netflix", "Netflix · Сериалы"),
++        Shelf("movie", "cub-studio-netflix", "Netflix · Фильмы"),
++        Shelf("series", "cub-studio-hbo", "HBO · Сериалы"),
++        Shelf("movie", "cub-studio-hbo", "HBO · Фильмы"),
++        Shelf("series", "cub-studio-disney", "Disney+ · Сериалы"),
++        Shelf("movie", "cub-studio-disney", "Disney+ · Фильмы"),
++        Shelf("series", "cub-studio-prime", "Prime Video · Сериалы"),
++        Shelf("movie", "cub-studio-prime", "Prime Video · Фильмы"),
+         Shelf("movie", "cub-search", "Поиск CUB"),
+         Shelf("series", "cub-search", "Поиск CUB"),
+     )
+@@ -162,8 +167,9 @@ internal class CapsuleSources private constructor(context: Context, private val
+         return shelfCache.read(cacheKey) ?: live ?: jsonList("metas", emptyList())
+     }
+ 
+-    // Network originals, independent of the user's region or streaming subscription.
+-    private suspend fun studioTitles(id: String, page: Int): List<AnimeDto> {
++    private val studioCache = context.getSharedPreferences("pcore_studios_51", Context.MODE_PRIVATE)
++
++    private suspend fun studioTitles(id: String, type: String, page: Int): List<AnimeDto> {
+         val network = when (id) {
+             "apple" -> 2552
+             "netflix" -> 213
+@@ -172,7 +178,7 @@ internal class CapsuleSources private constructor(context: Context, private val
+             "prime" -> 1024
+             else -> null
+         }
+-        if (network != null) {
++        if (network != null && type == "tv" && tmdbKey.isNotBlank()) {
+             val rows = withTimeoutOrNull(2800L) {
+                 tmdb("discover/tv", mapOf("with_networks" to network.toString(), "page" to page.toString(),
+                     "include_adult" to "false", "sort_by" to "popularity.desc"))?.rows("results")
+@@ -180,31 +186,23 @@ internal class CapsuleSources private constructor(context: Context, private val
+             val titles = titleHits("tv", rows)
+             if (titles.isNotEmpty()) return titles.also(cub::remember)
+         }
+-        if (page != 1) return emptyList()
+-        // The built-in catalogue also works on installations without a TMDB key.
+-        val seeds = when (id) {
+-            "ivi" -> listOf("Лада Голд" to 2023, "Нежность" to 2020, "Тайна пропавшей деревни" to 2023,
+-                "Гостья" to 2025, "Мёртвые души" to 2020, "И снова здравствуйте" to 2022)
+-            "apple" -> listOf("Разделение" to 2022, "Укрытие" to 2023, "Тед Лассо" to 2020,
+-                "Основание" to 2021, "Утреннее шоу" to 2019, "Медленные лошади" to 2022)
+-            "netflix" -> listOf("Очень странные дела" to 2016, "Уэнсдей" to 2022, "Игра в кальмара" to 2021,
+-                "Тьма" to 2017, "Ход королевы" to 2020, "Ведьмак" to 2019)
+-            "hbo" -> listOf("Игра престолов" to 2011, "Чернобыль" to 2019, "Дом Дракона" to 2022,
+-                "Настоящий детектив" to 2014, "Белый лотос" to 2021, "Одни из нас" to 2023)
+-            "disney" -> listOf("Мандалорец" to 2019, "Локи" to 2021, "ВандаВижн" to 2021,
+-                "Асока" to 2023, "Андор" to 2022, "Лунный рыцарь" to 2022)
+-            "prime" -> listOf("Пацаны" to 2019, "Фоллаут" to 2024, "Ричер" to 2022,
+-                "Неуязвимый" to 2021, "Загрузка" to 2020, "Поколение Ви" to 2023)
+-            else -> emptyList()
++        val seeds = PcoreStudioMap.page(id,type,page)
++        if (seeds.isEmpty()) return emptyList()
++        return withContext(Dispatchers.IO) {
++            val result: List<Pair<String,AnimeDto>> = PcoreCompletionRace.collectUntilDeadline(seeds, 7400L, 4) { (title, year) ->
++                val key = "$type:$year:$title"
++                val cached = studioCache.getString(key,null)?.let {
++                    runCatching { json.decodeFromString(AnimeDto.serializer(),it) }.getOrNull()
++                }
++                listOfNotNull((cached ?: withTimeoutOrNull(2300L) { cub.studioMatch(type,title,year) })?.let { key to it })
++            }
++            val edit = studioCache.edit()
++            for ((key,item) in result) {
++                if (!studioCache.contains(key)) edit.putString(key,json.encodeToString(AnimeDto.serializer(),item))
++            }
++            edit.apply()
++            result.map { it.second }.distinctBy { it.id }.also(cub::remember)
+         }
+-        return PcoreCompletionRace.collectUntilDeadline(seeds, 4900L, 2) { (title, year) ->
+-            withTimeoutOrNull(1800L) {
+-                cub.search("tv", title, 1).filter {
+-                    it.adult != true && it.id > 0 && searchWords(it.name) == searchWords(title) &&
+-                        it.date.take(4) == year.toString()
+-                }.take(1)
+-            }.orEmpty()
+-        }.distinctBy { it.id }
+     }
+ 
+     private suspend fun catalog(type: String, id: String, args: String): JsonObject {
+@@ -243,7 +241,7 @@ internal class CapsuleSources private constructor(context: Context, private val
+         }
+         val items = if (id == "cub-search" && query.isNotBlank()) unifiedTitleSearch(sourceType, query) else optional {
+             when {
+-                id.startsWith("cub-studio-") -> studioTitles(id.removePrefix("cub-studio-"), page)
++                id.startsWith("cub-studio-") -> studioTitles(id.removePrefix("cub-studio-"), sourceType, page)
+                 id == "cub-anime" -> cub.anime(sourceType,page)
+                 shelf.genre != null -> cub.genre(sourceType, shelf.genre, page)
+                 id == "cub-new" -> cub.latest(sourceType, page)
+@@ -629,9 +627,10 @@ internal class CapsuleSources private constructor(context: Context, private val
+ 
+         if (withContext(Dispatchers.IO) { secrets.account() } == null) return emptyList()
+         val coords = parseVideoId(type, id) ?: return emptyList()
+-        val knownTmdb = coords.parent.removePrefix("tmdb:").toIntOrNull()?.takeIf { it > 0 }
++        val knownTmdb = cachedTitleId(type, coords.parent) ?: coordinates?.parent?.let { cachedTitleId(type, it) }
+         // The resolver already accepts a canonical TMDB ID. Enrich its hints only while cheap.
+-        val details = withTimeoutOrNull(if (knownTmdb == null) 3_500 else 220) {
++        val details = knownTmdb?.let { fullTitleDetails.get(type to it) ?: cub.summary(tmdbType(type), it) }
++            ?: withTimeoutOrNull(if (knownTmdb == null) 3_500 else 130) {
+             details(type, coords.parent, preferCached = true)
+         }
+         val tmdb = details?.id ?: knownTmdb
+diff --git a/composeApp/src/androidMain/kotlin/com/nuvio/capsule/CubCatalog.kt b/composeApp/src/androidMain/kotlin/com/nuvio/capsule/CubCatalog.kt
+index 68282ba..401b22b 100644
+--- a/composeApp/src/androidMain/kotlin/com/nuvio/capsule/CubCatalog.kt
++++ b/composeApp/src/androidMain/kotlin/com/nuvio/capsule/CubCatalog.kt
+@@ -98,6 +98,17 @@ internal class CubCatalog constructor(private val http: PublicContentClient, pri
+     private suspend fun russianFeed(type: String, sort: String, page: Int) =
+         read(type, "", mapOf("cat" to type, "sort" to sort, "language" to "ru", "page" to page.toString()))
+ 
++    suspend fun studioMatch(type: String, title: String, year: String): AnimeDto? {
++        fun key(text: String) = text.lowercase().replace('ё','е').filter { it.isLetterOrDigit() }
++        val wanted = key(title)
++        fun matches(item: AnimeDto) = item.mediaType == type && item.id > 0 && item.adult != true &&
++            item.date.take(4) == year && listOfNotNull(item.name,item.originalName,item.originalTitle).any { key(it) == wanted }
++        synchronized(known) { known.values.firstOrNull(::matches) }?.let { return it }
++        val params = mapOf("query" to title, "page" to "1")
++        return read(type, "search/$type", params + ("language" to "ru")).firstOrNull(::matches)
++            ?: read(type, "search/$type", params).firstOrNull(::matches)
++    }
++
+     suspend fun search(type: String, query: String, page: Int): List<AnimeDto> {
+         val params = mapOf("query" to query.take(250), "page" to page.toString())
+         if (!CYRILLIC.containsMatchIn(query)) return read(type, "search/$type", params)
+diff --git a/composeApp/src/androidMain/kotlin/com/nuvio/capsule/PcoreStudioMap.kt b/composeApp/src/androidMain/kotlin/com/nuvio/capsule/PcoreStudioMap.kt
+new file mode 100644
+index 0000000..5162c57
+--- /dev/null
++++ b/composeApp/src/androidMain/kotlin/com/nuvio/capsule/PcoreStudioMap.kt
+@@ -0,0 +1,61 @@
++package com.nuvio.capsule
++
++/** Curated fallback when discovery by network is unavailable. Each row is one page. */
++internal object PcoreStudioMap {
++    private val pages = mapOf(
++        "apple:tv" to listOf(
++            "2022 Разделение|2023 Укрытие|2020 Тед Лассо|2021 Основание|2019 Утреннее шоу|2022 Медленные лошади|2019 Ради всего человечества|2024 Тёмная материя|2019 Видеть|2023 Терапия|2023 Монарх: Наследие монстров|2022 Чёрная птица",
++            "2024 Презумпция невиновности|2020 Защищая Джейкоба|2025 Студия|2022 Пять дней после катастрофы|2023 Угон|2023 Переполненная комната|2022 Сёстры Гарви|2019 Дом с прислугой|2022 Шантарам|2024 Созвездие|2024 Властелины воздуха|2021 Вторжение",
++            "2021 Побережье москитов|2020 Мистический квест|2022 Патинко|2023 Уроки химии|2024 Сахар|2019 Дикинсон|2021 Шмигадун!|2022 Эссекский змей|2024 Пальм-Рояль|2021 История Лизи|2023 Платонические отношения|2023 Экстраполяции",
++        ),
++        "apple:movie" to listOf(
++            "2021 Финч|2020 Грейхаунд|2023 Тетрис|2023 Убийцы цветочной луны|2023 Наполеон|2022 Удача|2020 Легенда о волках|2021 Палмер|2021 CODA: Ребёнок глухих родителей|2022 Raymond 2022 Районный герой Ray|2024 Одинокие волки|2023 Без ответа",
++            "2024 Аргайл: Супершпион|2022 Освобождение|2023 Семейный план|2024 Зачинщики|2022 В духе Рождества|2021 Лебединая песня|2021 Черри|2021 The Velvet Underground|2020 Последняя капля|2022 За пивом!|2025 Ущелье|2024 Покажи мне Луну",
++            "2022 Causeway|2023 Флора и сын|2020 Банкир|2024 Блиц|2025 Фонтан молодости|2021 Трагедия Макбета|2023 Всё ещё Майкл Дж. Фокс|2022 Ча-ча-ча настоящая гладкость|2023 The Beanie Bubble|2022 Небо повсюду|2019 Папы|2023 Ногти",
++        ),
++        "ivi:tv" to listOf(
++            "2023 Лада Голд|2020 Нежность|2023 Тайна пропавшей деревни|2025 Гостья|2020 Мёртвые души|2022 И снова здравствуйте!|2024 Золотое дно|2022 13 клиническая|2022 Химера|2023 Райцентр|2024 Точка ноль|2025 Чужие деньги",
++            "2020 Чума!|2021 По колено|2021 Пробуждение|2021 Везёт|2022 Пансион|2022 Замёрзшие|2023 Оливье и роботы|2023 Хочу не могу!|2023 Разрешите обратиться|2023 Теория больших денег|2023 Госпожа|2023 Блеск",
++            "2024 Страх над Невой|2024 Горький 53|2024 Первый класс|2024 Дайте шоу|2024 Враг у ворот|2024 13 клиническая. Начало|2025 Оперативная память|2025 Искусство соблазна|2025 Хирург|2025 Константинополь|2025 Жар|2025 Интересное положение",
++        ),
++        "netflix:tv" to listOf(
++            "2016 Очень странные дела|2022 Уэнсдей|2021 Игра в кальмара|2017 Тьма|2020 Ход королевы|2019 Ведьмак|2021 Аркейн|2017 Бумажный дом|2019 Академия Амбрелла|2018 Призраки дома на холме|2019 Любовь, смерть и роботы|2017 Охотник за разумом",
++            "2015 Нарко|2020 Бриджертоны|2016 Корона|2016 ОА|2024 Задача трёх тел|2023 Ван-Пис|2022 1899|2023 Ночной агент|2023 Дипломатка|2022 Песочный человек|2023 Дом Ашеров|2021 Люпен",
++            "2020 Алиса в Пограничье|2017 Озарк|2021 Полуночная месса|2015 Сорвиголова|2018 Маньяк|2024 Рипли|2022 Киберпанк: Бегущие по краю|2014 Конь БоДжек|2015 Джессика Джонс|2018 Видоизменённый углерод|2017 Каратель|2018 Затерянные в космосе",
++        ),
++        "netflix:movie" to listOf(
++            "2019 Клаус|2021 Не смотрите наверх|2022 Серый человек|2021 Красное уведомление|2020 Проект «Сила»|2022 Проект «Адам»|2019 Ирландец|2020 Тайлер Рейк: Операция по спасению|2023 Тайлер Рейк 2|2022 На Западном фронте без перемен|2018 Птичий короб|2022 Стеклянная луковица: Достать ножи",
++            "2020 Энола Холмс|2022 Энола Холмс 2|2023 Убийца|2021 Армия мертвецов|2020 Бессмертная гвардия|2019 Брачная история|2018 Рома|2021 Власть пса|2019 Тройная граница|2024 Дева и дракон|2019 Шестеро вне закона|2021 Виновный",
++            "2022 Морской монстр|2023 Нимона|2021 Митчеллы против машин|2022 Пиноккио Гильермо дель Торо|2020 Путешествие на Луну|2023 Лео|2021 Дракон желаний|2022 Человек из Торонто|2023 Бунтарская Луна, часть 1: Дитя огня|2023 Общество снега|2024 Ручная кладь|2021 Тик-так… БУМ!",
++        ),
++        "hbo:tv" to listOf(
++            "2011 Игра престолов|2019 Чернобыль|2022 Дом Дракона|2014 Настоящий детектив|2021 Белый лотос|2023 Одни из нас|1999 Клан Сопрано|2002 Прослушка|2016 Мир Дикого Запада|2018 Наследники|2001 Братья по оружию|2010 Тихий океан",
++            "2014 Кремниевая долина|2019 Хранители|2018 Барри|2017 Большая маленькая ложь|2010 Подпольная империя|2005 Рим|2021 Мейр из Исттауна|2018 Острые предметы|2014 Оставленные|2016 Однажды ночью|2004 Дедвуд|2001 Клиент всегда мёртв",
++            "2019 Тёмные начала|2019 Эйфория|2008 Настоящая кровь|2019 Праведные Джемстоуны|2012 Служба новостей|2020 Чужак|2020 Отыграть назад|2022 Позолоченный век|2012 Вице-президент|1997 Тюрьма «ОZ»|2018 Моя гениальная подруга|2004 Красавцы",
++        ),
++        "hbo:movie" to listOf(
++            "2019 Дедвуд|2013 За канделябрами|2010 Темпл Грандин|2010 Вы не знаете Джека|2011 Слишком крут для неудачи|2017 Лжец, Великий и Ужасный|2014 Обыкновенное сердце|2018 451 градус по Фаренгейту|2012 Игра изменилась|2018 Рассказ|2019 Безупречный|2019 Брекзит",
++            "1998 Джиа|2001 Заговор|2013 Фил Спектор|2018 Патерно|2009 Увозя Чэнса|2008 Пересчёт|2004 Творение Господне|2015 Бесси|2016 До самого конца|2007 Похороните моё сердце у Вундед-Ни|2021 Осло|2018 Мой ужин с Эрве",
++        ),
++        "disney:tv" to listOf(
++            "2019 Мандалорец|2021 Локи|2021 ВандаВижн|2023 Асока|2022 Андор|2022 Лунный рыцарь|2021 Соколиный глаз|2022 Оби-Ван Кеноби|2021 Книга Бобы Фетта|2021 Сокол и Зимний солдат|2021 Что, если…?|2024 Люди Икс ’97",
++            "2024 Звёздные войны: Опорная команда|2024 Аколит|2024 Это всё Агата|2022 Мисс Марвел|2023 Тайное вторжение|2023 Перси Джексон и Олимпийцы|2025 Сорвиголова: Рождённый заново|2024 Эхо|2022 Женщина-Халк: Адвокат|2021 Звёздные войны: Бракованная партия|2021 Звёздные войны: Видения|2022 Звёздные войны: Сказания о джедаях",
++            "2022 Я есть Грут|2022 Зверополис+|2022 Тачки на дороге|2021 Монстры за работой|2021 Дни Дага|2020 Мир Микки Мауса|2022 Бэймакс!|2023 Американец китайского происхождения|2021 Тайное общество мистера Бенедикта|2022 Уиллоу|2021 Турнер и Хуч|2022 Санта-Клаусы",
++        ),
++        "disney:movie" to listOf(
++            "2020 Душа|2021 Лука|2022 Я краснею|2020 Мулан|2021 Райя и последний дракон|2021 Круэлла|2022 Пиноккио|2022 Чип и Дейл спешат на помощь|2022 Фокус-покус 2|2023 Питер Пэн и Венди|2019 Леди и Бродяга|2020 Гамильтон",
++            "2020 Артемис Фаул|2020 Иван, единственный и неповторимый|2020 Облака|2019 Того|2019 Ноэль|2020 Фея-крёстная|2022 Зачарованная 2|2022 Ночь в музее: Новое воскрешение Камунра|2022 Ночной оборотень|2021 Один дома|2021 Флора и Улисс|2020 Звёздная девушка",
++        ),
++        "prime:tv" to listOf(
++            "2019 Пацаны|2024 Фоллаут|2022 Ричер|2021 Неуязвимый|2020 Загрузка|2023 Поколение Ви|2022 Властелин колец: Кольца власти|2018 Джек Райан|2021 Колесо времени|2019 Благие знамения|2015 Человек в высоком замке|2019 Карнивал Роу",
++            "2022 Список смертников|2022 Периферийные устройства|2024 Мистер и миссис Смит|2023 Цитадель|2024 Тайный уровень|2014 Босх|2017 Удивительная миссис Мейзел|2016 Голиаф|2022 Ночное небо|2023 Рой|2018 Возвращение домой|2016 Гранд тур",
++            "2020 Охотники|2020 Искатели правды|2021 Подземная железная дорога|2022 Легенда о Vox Machina|2022 Пацаны: Осатанелые|2020 Дикарки|2022 Внешние сферы|2023 Дэйзи Джонс и The Six|2023 Консультант|2020 Рассказы из Петли|2015 Патриот|2015 Красные дубы",
++        ),
++        "prime:movie" to listOf(
++            "2021 Война будущего|2024 Дом у дороги|2023 Air: Большой прыжок|2022 Самаритянин|2021 Без жалости|2024 Рики Стэники|2024 Идея тебя|2023 Солтберн|2019 Звук металла|2016 Манчестер у моря|2021 Золушка|2022 Тринадцать жизней",
++            "2020 Борат 2|2021 Поездка в Америку 2|2023 Моя вина|2024 Твоя вина|2023 Красный, белый и королевский синий|2022 Мой полицейский|2021 Быть Рикардо|2020 Одна ночь в Майами|2022 Все старые ножи|2021 Нежный бар|2022 Не заставляй меня уйти|2023 Кэссандро",
++        ),
++    )
++    fun page(id: String, type: String, page: Int): List<Pair<String,String>> =
++        pages["$id:$type"]?.getOrNull(page - 1)?.split('|')?.map { it.drop(5) to it.take(4) }.orEmpty()
++}
+diff --git a/composeApp/src/androidMain/kotlin/com/nuvio/capsule/SkazPlayback.kt b/composeApp/src/androidMain/kotlin/com/nuvio/capsule/SkazPlayback.kt
+index 7466f69..be9efdf 100644
+--- a/composeApp/src/androidMain/kotlin/com/nuvio/capsule/SkazPlayback.kt
++++ b/composeApp/src/androidMain/kotlin/com/nuvio/capsule/SkazPlayback.kt
+@@ -2,6 +2,12 @@ package com.nuvio.capsule
+ 
+ import kotlinx.coroutines.CancellationException
+ import kotlinx.coroutines.async
++import kotlinx.coroutines.sync.withPermit
++import kotlinx.coroutines.Job
++import kotlinx.coroutines.Dispatchers
++import kotlinx.coroutines.CoroutineScope
++import kotlinx.coroutines.CoroutineStart
++import kotlinx.coroutines.Deferred
+ import kotlinx.coroutines.coroutineScope
+ import kotlinx.coroutines.delay
+ import kotlinx.coroutines.channels.Channel
+@@ -22,6 +28,25 @@ internal class SkazPlayback constructor(
+     private val http: SkazHttp,
+     private val secrets: CapsuleSecrets
+ ) {
++    // Share only concurrent lookups. Do not cache signed URLs after the last caller.
++    private class Flight(val task: Deferred<List<VideoServer>>, var users: Int = 0)
++    private val flights = mutableMapOf<List<Any?>, Flight>()
++    private suspend fun share(key: List<Any?>, work: suspend () -> List<VideoServer>): List<VideoServer> {
++        val flight = synchronized(flights) {
++            flights.getOrPut(key) {
++                Flight(CoroutineScope(Dispatchers.IO).async(start = CoroutineStart.LAZY) { work() })
++            }.also { it.users++ }
++        }
++        return try { flight.task.await() } finally {
++            synchronized(flights) {
++                if (--flight.users == 0) {
++                    flights.remove(key)
++                    flight.task.cancel()
++                }
++            }
++        }
++    }
++
+     suspend fun resolve(identity: MediaIdentity, kids: Boolean, downloadOnly: Boolean = false, preferredHeight: Int = MediaNetworkSettings.preferredHeight, allSources: Boolean = false, seasonKey: String? = null): List<VideoServer> {
+         val account = secrets.account() ?: return emptyList()
+         val request = Resolver(
+@@ -33,7 +58,10 @@ internal class SkazPlayback constructor(
+             seasonKey = seasonKey?.takeUnless { downloadOnly }?.let { it + "|height=" + preferredHeight },
+             preferResolution = true,
+         )
+-        val servers = withTimeoutOrNull(38_000) { request.find() }.orEmpty()
++        val servers = share(listOf(account.uid, account.email, identity, kids, preferredHeight,
++            allSources, seasonKey, request.downloadOnly)) {
++            withTimeoutOrNull(38_000) { request.find() }.orEmpty()
++        }
+         return if (!isCurrentAccount(account)) emptyList() else servers
+     }
+ 
+@@ -124,17 +152,20 @@ internal class SkazPlayback constructor(
+             val key = playlistKey()
+             val saved = Playlists.get(key, seasonNow()) ?: return null
+             // Reopen authenticated episode calls, never reuse a previous episode's signed media URL.
+-            for (index in saved.indexes) {
+-                if (index.origin !in origins) continue
++            val found: List<Pair<MenuIndex,List<VideoServer>>> = PcoreCompletionRace.collect(saved.indexes, 90L) { index ->
++                if (index.origin !in origins) return@collect emptyList()
+                 val tasks = index.forEpisode(identity.episode,fields)
+-                if (tasks.isEmpty()) continue
+-                val videos = sourceVideos(index.origin,index.source,5_200L,tasks)
+-                if (denied.get()) return null
+-                if (videos.any { it.url !in adUrls && it.voiceOrder() <= saved.voice && it.quality.selectionRank() >= saved.quality }) {
+-                    val reordered = listOf(index) + saved.indexes.filterNot { it === index }
+-                    Playlists.save(key, Playlist(reordered, saved.voice, saved.quality, seasonNow()))
+-                    return videos
+-                }
++                if (tasks.isEmpty()) return@collect emptyList()
++                if (index !== saved.indexes.first()) delay(240L)
++                val videos = sourceVideos(index.origin,index.source,4_200L,tasks)
++                if (!denied.get() && videos.any { it.url !in adUrls && it.voiceOrder() <= saved.voice &&
++                    it.quality.selectionRank() >= saved.quality }) listOf(index to videos) else emptyList()
++            }
++            if (denied.get()) return null
++            found.firstOrNull()?.let { (index, videos) ->
++                val reordered = listOf(index) + saved.indexes.filterNot { it === index }
++                Playlists.save(key, Playlist(reordered, saved.voice, saved.quality, seasonNow()))
++                return videos
+             }
+             Playlists.discard(key,saved)
+             return null
+@@ -243,21 +274,28 @@ internal class SkazPlayback constructor(
+                 if (first is JsonArray) add(first.filterIsInstance<JsonObject>())
+                 if (payload != null) add(catalogEntries(payload))
+ 
+-                val key = payload?.text("memkey").orEmpty()
++                var key = payload?.text("memkey").orEmpty()
++                var seenRows = 0
+                 var pending = payload != null && !payload.flag("ready") && key.length in 1..512
+                 suspend fun poll(waitMs: Long, enough: () -> Boolean) {
+                     if (!pending) return
+                     withTimeoutOrNull(waitMs) {
+                         do {
+-                            val update = request(origin, "/lifeevents", fields + ("memkey" to key), 2400) as? JsonObject
++                            val before = seenRows
++                            val update = request(origin, "/lifeevents",
++                                fields + mapOf("memkey" to key, "seen" to seenRows.toString()), 3350) as? JsonObject
+                             if (update?.blocked() == true) {
+                                 denied.set(true)
+                                 pending = false
+                             } else if (update != null) {
+-                                add(catalogEntries(update))
++                                val incoming = catalogEntries(update)
++                                add(incoming)
++                                val nextKey = update.text("memkey").takeIf { it.length in 1..512 }
++                                if (nextKey != null && nextKey != key) { key = nextKey; seenRows = 0 }
++                                seenRows = maxOf(seenRows, incoming.size)
+                                 pending = !update.flag("ready")
+                             }
+-                            if (pending && !enough()) delay(420)
++                            if (pending && !enough() && seenRows == before) delay(160)
+                         } while (pending && !enough())
+                     }
+                 }
+@@ -276,6 +314,20 @@ internal class SkazPlayback constructor(
+                     continue
+                 }
+ 
++                if (preferResolution) {
++                    val matches = progressive(origin, sources.values.toList()) { publish ->
++                        if (pending) poll(6200L) {
++                            publish(sources.values.toList())
++                            denied.get() || listOf("alloha","hdrezka","filmix","kinopub").all { it in sources }
++                        }
++                        // A ready:true update can contain the last and only usable source.
++                        publish(sources.values.toList())
++                    }
++                    if (denied.get()) return emptyList()
++                    if (matches.isNotEmpty()) return matches
++                    continue
++                }
++
+                 // Resolve each advertised path once. A late primary may arrive
+                 // even while we are waiting for a reserve on a pending catalog.
+                 val tried = mutableSetOf<Source>()
+@@ -291,15 +343,14 @@ internal class SkazPlayback constructor(
+                 var pollsLeft = 2
+                 while (!denied.get()) {
+                     val primary = available(true)
+-                    val batch = if (preferResolution) primary + available(false) else primary.ifEmpty { available(false) }
++                    val batch = primary.ifEmpty { available(false) }
+                     if (batch.isEmpty()) {
+                         if (!pending || pollsLeft-- <= 0) break
+                         poll(1_800L) { sources.values.any { it !in tried } }
+                         continue
+                     }
+                     tried.addAll(batch)
+-                    val videos = if (preferResolution) highestQuality(origin, batch)
+-                        else trySources(origin, batch)
++                    val videos = trySources(origin, batch)
+                     if (denied.get()) return emptyList()
+                     if (videos.isNotEmpty()) return videos
+                     // A ready reserve should not wait through another polling window.
+@@ -360,32 +411,78 @@ internal class SkazPlayback constructor(
+             return orderAutomatic(found)
+         }
+ 
+-        private suspend fun highestQuality(origin: HttpUrl, offeredSources: List<Source>): List<VideoServer> {
++        private class Update(val source: Source? = null, val sources: List<Source>? = null, val result: List<VideoServer>? = null)
++
++        // One owner merges the initial catalogue, incremental lifeevents and validated streams.
++        // A late provider can win while an earlier one is still walking its voice menu.
++        private suspend fun progressive(origin: HttpUrl, initial: List<Source>,
++            updates: suspend ((List<Source>) -> Unit) -> Unit): List<VideoServer> = coroutineScope {
++            val messages = Channel<Update>(Channel.UNLIMITED)
++            val workers = mutableListOf<Job>()
++            val permits = kotlinx.coroutines.sync.Semaphore(4)
+             val preferred = PcoreSeasonAffinity.get(seasonKey,seasonNow())
+-            val sources = offeredSources.sortedBy {
+-                when {
+-                    it.family == "kinopub" -> 0
+-                    it.name.equals(preferred,ignoreCase = true) -> 1
+-                    else -> 2
++            val tried = mutableSetOf<Pair<String,HttpUrl>>()
++            val answers = linkedMapOf<Source,List<VideoServer>>()
++            var active = 0
++            var listening = true
++            var deadline = seasonNow() + 12_000L
++            fun start(sources: List<Source>) {
++                val ordered = sources.sortedBy {
++                    when {
++                        it.family == "kinopub" -> -2
++                        it.name == preferred -> -1
++                        else -> SkazRules.priority(it.family,series)
++                    }
++                }
++                for (source in ordered) {
++                    if (tried.size >= 16 || !tried.add(source.family to source.path)) continue
++                    active++
++                    answers[source] = emptyList()
++                    workers += launch {
++                        var found = emptyList<VideoServer>()
++                        try {
++                            if (source.family != "kinopub" && !SkazRules.isPrimary(source.family)) delay(260L)
++                            found = permits.withPermit {
++                                if (denied.get()) emptyList() else sourceVideos(origin,source,8200L)
++                            }
++                        } catch (cancelled: CancellationException) { throw cancelled }
++                        catch (_: Exception) { /* isolate a failed source */ }
++                        finally { messages.trySend(Update(source = source, result = found)) }
++                    }
+                 }
+             }
+-            val found = PcoreCompletionRace.collectUntilDeadline(sources,12_000L,4,
+-                grace = { entries: List<VideoServer> ->
+-                    when {
+-                        denied.get() -> 0L
+-                        entries.isEmpty() || entries.all { it.url in adUrls } -> null
+-                        entries.any { it.url !in adUrls && it.voiceOrder() == 0 && it.rank() >= targetRank } -> 190L
+-                        // Unlabelled full-quality streams are common in single-language
+-                        // catalogues. Give named alternatives time to arrive first.
+-                        entries.any { it.voiceOrder() <= 6 && it.rank() >= targetRank } -> 450L
+-                        entries.any { it.voiceOrder() <= 7 } -> 980L
+-                        entries.any { it.voiceOrder() == 50 && it.rank() >= targetRank } -> 1_250L
+-                        else -> null
++            try {
++                start(initial)
++                workers += launch {
++                    try { updates { messages.trySend(Update(sources = it)) } }
++                    finally { messages.trySend(Update()) }
++                }
++                while (!denied.get() && (active > 0 || listening)) {
++                    val left = deadline - seasonNow()
++                    if (left <= 0) break
++                    val msg = withTimeoutOrNull(left) { messages.receive() } ?: break
++                    if (msg.sources != null) { start(msg.sources); continue }
++                    val entries = msg.result
++                    if (entries == null) { listening = false; continue }
++                    active--
++                    msg.source?.let { answers[it] = entries }
++                    val usable = entries.filter { it.url !in adUrls }
++                    val grace = when {
++                        usable.any { it.voiceOrder() == 0 && it.rank() >= targetRank } -> 155L
++                        usable.any { it.voiceOrder() == 0 && it.rank() >= StreamQuality.Q1080.rank } -> 340L
++                        usable.any { it.voiceOrder() <= 6 && it.rank() >= targetRank } -> 390L
++                        usable.any { it.voiceOrder() <= 7 } -> 750L
++                        usable.any { it.voiceOrder() == 50 && it.rank() >= targetRank } -> 960L
++                        usable.any { it.voiceOrder() == 50 } -> 1550L
++                        else -> continue
+                     }
+-                }) { source ->
+-                if (denied.get()) emptyList() else sourceVideos(origin,source,8_200L)
++                    deadline = minOf(deadline, seasonNow() + grace)
++                }
++            } finally {
++                workers.forEach { it.cancel() }
++                messages.cancel()
+             }
+-            return if (denied.get()) emptyList() else orderAutomatic(found)
++            if (denied.get()) emptyList() else orderAutomatic(answers.values.flatten())
+         }
+ 
+         private fun VideoServer?.rank(): Int = this?.quality?.selectionRank() ?: -2
+@@ -396,7 +493,27 @@ internal class SkazPlayback constructor(
+             val candidates = mutableListOf<Candidate>()
+             val manualResults = mutableListOf<VideoServer>()
+             val resolved = withTimeoutOrNull(timeout) {
+-                withTimeoutOrNull(if (start == null) timeout - 2800 else 2700L) { readMenus(origin, source, candidates, start) }
++                val checked = mutableMapOf<HttpUrl, String?>()
++                suspend fun inspect(candidate: Candidate): String? {
++                    val mime = withTimeoutOrNull(2300L) {
++                        io { http.inspect(candidate.url, candidate.headers) { adUrls.add(candidate.url.toString()) } }
++                    }
++                    return mime?.takeIf { !downloadOnly || isDownloadableMime(it) }
++                }
++                withTimeoutOrNull(if (start == null) timeout - 2500 else 2450L) {
++                    readMenus(origin, source, candidates, start) {
++                        // A verified full-quality dub cannot be improved by secondary voice folders.
++                        val top = candidates.firstOrNull {
++                            !allSources && !source.ad && it.voiceRank == 0 &&
++                            it.quality.selectionRank() >= targetRank && it.url !in checked &&
++                            serverId(source,it) !in excludedServerIds && !PcoreVoicePriority.promoted(it.voice)
++                        }
++                        if (top == null) false else {
++                            checked[top.url] = inspect(top)
++                            checked[top.url] != null && top.url.toString() !in adUrls
++                        }
++                    }
++                }
+                 // Rank before both the probe budget and batch slicing.
+                 val order = compareBy<Candidate> { it.voiceRank }.thenByDescending { it.quality.selectionRank() }
+                 val ranked = candidates.asSequence()
+@@ -413,11 +530,18 @@ internal class SkazPlayback constructor(
+                         if (best.url !in adUrls && (next.voiceRank > best.voiceOrder() ||
+                             (next.voiceRank == best.voiceOrder() && next.quality.selectionRank() <= best.rank()))) break
+                     }
+-                    val playable = coroutineScope {
+-                        batch.map { candidate -> async {
+-                            val mimeType = withTimeoutOrNull(2400) { io { http.inspect(candidate.url, candidate.headers) { adUrls.add(candidate.url.toString()) } } }
+-                            mimeType?.takeIf { !downloadOnly || isDownloadableMime(it) }?.let { candidate to it }
+-                        } }.mapNotNull { it.await() }
++                    val playable = PcoreCompletionRace.collectUntilDeadline(batch, 2450L, 4,
++                        grace = { hits: List<Pair<Candidate,String>> ->
++                            val bestCandidate = hits.firstOrNull()?.first
++                            when {
++                                allSources || bestCandidate == null || bestCandidate.url.toString() in adUrls -> null
++                                bestCandidate == batch.first() -> 85L
++                                bestCandidate.voiceRank == batch.first().voiceRank -> 390L
++                                else -> null
++                            }
++                        }) { candidate ->
++                        val mime = if (candidate.url in checked) checked[candidate.url] else inspect(candidate)
++                        listOfNotNull(mime?.let { candidate to it })
+                     }
+                     for ((candidate, _) in playable) {
+                         val link = candidate.url.toString()
+@@ -472,11 +596,12 @@ internal class SkazPlayback constructor(
+             return labels.firstOrNull { priority(it) != 50 } ?: inherited.ifBlank { specific.orEmpty() }
+         }
+ 
+-        private suspend fun readMenus(origin: HttpUrl, source: Source, out: MutableList<Candidate>, start: List<Task>?) {
++        private suspend fun readMenus(origin: HttpUrl, source: Source, out: MutableList<Candidate>, start: List<Task>?, finished: suspend () -> Boolean) {
+             val queue = ArrayDeque(start ?: listOf(Task(source.path, fields)))
+             val directory = if (canIndex && start == null) MenuIndex(source, origin) else null
+             val seen = mutableSetOf<Task>()
+             while (queue.isNotEmpty() && seen.size < 12 && (out.size < 40 || queue.any { priority(it.voice) == 0 })) {
++                if (out.isNotEmpty() && finished()) break
+                 val task = queue.minByOrNull { priority(it.voice) } ?: break
+                 queue.remove(task)
+                 if (!seen.add(task)) continue
+diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/AppGate.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/AppGate.kt
+index 3cdc957..de96b1b 100644
+--- a/composeApp/src/commonMain/kotlin/com/nuvio/app/AppGate.kt
++++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/AppGate.kt
+@@ -1,6 +1,5 @@
+ package com.nuvio.app
+ 
+-import com.nuvio.app.features.settings.PreloadAppBrandWordmark
+ import androidx.compose.animation.AnimatedContent
+ import androidx.compose.animation.core.MutableTransitionState
+ import androidx.compose.animation.core.tween
+@@ -74,7 +73,6 @@ internal fun AppGate(
+     nativeProfileSwitcherController: NativeProfileSwitcherController?,
+     appGateController: AppGateController?,
+ ) {
+-    PreloadAppBrandWordmark()
+     if (bypassAppGate) {
+         MainAppContent(
+             initialTab = initialTab,
+diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/AppShellComponents.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/AppShellComponents.kt
+index 8417cfd..7c16d81 100644
+--- a/composeApp/src/commonMain/kotlin/com/nuvio/app/AppShellComponents.kt
++++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/AppShellComponents.kt
+@@ -1,6 +1,8 @@
+ package com.nuvio.app
+ 
+ import com.nuvio.app.features.details.MetaPerson
++import androidx.compose.foundation.background
++import androidx.compose.foundation.layout.size
+ import androidx.compose.foundation.layout.Box
+ import androidx.compose.foundation.layout.Column
+ import androidx.compose.foundation.layout.Spacer
+@@ -223,12 +225,10 @@ internal fun AppLoadingContent(
+         ) {
+             AppBrandWordmark(
+                 contentDescription = stringResource(Res.string.app_brand_name),
+-                modifier = Modifier
+-                    .fillMaxWidth(0.48f)
+-                    .height(44.dp),
++                modifier = Modifier.size(106.dp),
+             )
+             Spacer(modifier = Modifier.height(tokens.spacing.sectionGap))
+-            NuvioLoadingIndicator()
++            NuvioLoadingIndicator(size = 26.dp, color = androidx.compose.ui.graphics.Color(0xBFF6F0E8))
+         }
+     }
+ }
+@@ -241,10 +241,9 @@ internal fun AppLaunchOverlay(
+     Box(
+         modifier = modifier.zIndex(NuvioTokens.Z.dialog),
+     ) {
+-        ProfileBackgroundBackdrop(
+-            profile = profile,
+-            modifier = Modifier.fillMaxSize(),
+-        )
++        Box(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Brush.linearGradient(listOf(
++            androidx.compose.ui.graphics.Color(0xFF23252A), androidx.compose.ui.graphics.Color(0xFF0B0C10),
++            androidx.compose.ui.graphics.Color(0xFF030406)))))
+         AppLoadingContent(modifier = Modifier.fillMaxSize())
+     }
+ }
+diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/collection/SmartCollectionsScreen.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/collection/SmartCollectionsScreen.kt
+index 5baf0c5..f415b7c 100644
+--- a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/collection/SmartCollectionsScreen.kt
++++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/collection/SmartCollectionsScreen.kt
+@@ -149,7 +149,7 @@ internal fun SmartCollectionsScreen(
+         resultsListState.layoutInfo.totalItemsCount
+     } }
+     LaunchedEffect(active?.key, next, loading, failed, lastVisible, totalRows, recap) {
+-        if (active != null && (!recap || (visible.isNotEmpty() && totalRows > 8 && lastVisible > 0)) && providerShouldPrefetch(next,hits.size,lastVisible,totalRows,loading,failed)) {
++        if (active != null && (!active.catalogKey.startsWith("cub-studio-") || lastVisible >= totalRows - 3) && (!recap || (visible.isNotEmpty() && totalRows > 8 && lastVisible > 0)) && providerShouldPrefetch(next,hits.size,lastVisible,totalRows,loading,failed)) {
+             kotlinx.coroutines.delay(45)
+             if (!loading && !failed) request++
+         }
+@@ -249,6 +249,7 @@ internal fun SmartCollectionsScreen(
+                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                 row.forEach { entry ->
+                                     LaunchedEffect(profile, entry.key) {
++                                        if (entry.catalogKey.startsWith("cub-studio-")) return@LaunchedEffect
+                                         if (covers[entry.key].isNullOrEmpty()) {
+                                             shelfCovers.get(profile to entry.key)?.let { covers[entry.key] = it }
+                                         }
+@@ -368,6 +369,25 @@ private fun ShelfArt(entry: ProviderShelf, urls: List<String>, modifier: Modifie
+             .onFocusChanged { focused = it.isFocused }
+             .clickable(onClick = onClick)
+     ) {
++        if (entry.catalogKey.startsWith("cub-studio-")) {
++            val tint = when (entry.catalogKey.removePrefix("cub-studio-")) {
++                "ivi" -> Color(0xFF92244D)
++                "netflix" -> Color(0xFF8B1F26)
++                "disney" -> Color(0xFF135C70)
++                "prime" -> Color(0xFF165592)
++                "hbo" -> Color(0xFF543885)
++                else -> Color(0xFF585C64)
++            }
++            Box(Modifier.matchParentSize().background(Brush.linearGradient(listOf(tint,Color(0xFF111216))))) {
++                Text(heading.substringBefore(" · "), modifier = Modifier.align(androidx.compose.ui.Alignment.Center)
++                    .padding(bottom = 14.dp), color = Color.White, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
++                    fontSize = 21.sp, letterSpacing = (-0.6).sp, maxLines = 1)
++                Text(if (entry.type == "movie") "Фильмы" else "Сериалы",
++                    modifier = Modifier.align(androidx.compose.ui.Alignment.Center).padding(top = 32.dp),
++                    color = Color.White.copy(alpha = 0.78f), fontSize = 12.sp)
++            }
++            return@Box
++        }
+         if (url != null) {
+             key(url) {
+                 val cached = painted[url]
+diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/player/OpeningOverlay.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/player/OpeningOverlay.kt
+index 3c6e5ac..7b5822e 100644
+--- a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/player/OpeningOverlay.kt
++++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/player/OpeningOverlay.kt
+@@ -159,7 +159,7 @@ internal fun OpeningOverlay(
+                         )
+                     } else {
+                         NuvioLoadingIndicator(
+-                            modifier = Modifier.size(54.dp),
++                            color = Color.White, modifier = Modifier.size(42.dp),
+                         )
+                     }
+                 }
+diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/settings/AppBrandWordmark.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/settings/AppBrandWordmark.kt
+index 27ec008..a6fd314 100644
+--- a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/settings/AppBrandWordmark.kt
++++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/settings/AppBrandWordmark.kt
+@@ -2,27 +2,15 @@ package com.nuvio.app.features.settings
+ 
+ import androidx.compose.foundation.Image
+ import androidx.compose.runtime.Composable
+-import androidx.compose.runtime.LaunchedEffect
+ import androidx.compose.runtime.getValue
+-import androidx.compose.runtime.produceState
+ import androidx.compose.runtime.remember
+ import androidx.compose.ui.Modifier
+-import androidx.compose.ui.graphics.ImageBitmap
+-import androidx.compose.ui.graphics.painter.BitmapPainter
+ import androidx.compose.ui.layout.ContentScale
+ import androidx.compose.material3.MaterialTheme
+ import com.nuvio.app.core.ui.appTheme
+ import androidx.lifecycle.compose.collectAsStateWithLifecycle
+-import kotlinx.coroutines.Dispatchers
+-import kotlinx.coroutines.flow.MutableStateFlow
+-import kotlinx.coroutines.flow.update
+-import kotlinx.coroutines.withContext
+ import org.jetbrains.compose.resources.DrawableResource
+-import org.jetbrains.compose.resources.ResourceEnvironment
+-import org.jetbrains.compose.resources.decodeToImageBitmap
+-import org.jetbrains.compose.resources.getDrawableResourceBytes
+ import org.jetbrains.compose.resources.painterResource
+-import org.jetbrains.compose.resources.rememberResourceEnvironment
+ 
+ @Composable
+ internal fun AppBrandWordmark(
+@@ -31,33 +19,14 @@ internal fun AppBrandWordmark(
+     icon: AppIconOption? = null,
+ ) {
+     val resource = rememberAppBrandWordmarkResource(icon)
+-    val environment = rememberResourceEnvironment()
+-    val bitmap by produceState(AppBrandWordmarkCache[resource], resource, environment) {
+-        if (value == null) value = AppBrandWordmarkCache.load(resource, environment)
+-    }
+-    val loaded = bitmap
+-    val painter = if (loaded != null) {
+-        remember(loaded) { BitmapPainter(loaded) }
+-    } else {
+-        painterResource(resource)
+-    }
+     Image(
+-        painter = painter,
++        painter = painterResource(resource),
+         contentDescription = contentDescription,
+         modifier = modifier,
+         contentScale = ContentScale.Fit,
+     )
+ }
+ 
+-@Composable
+-internal fun PreloadAppBrandWordmark() {
+-    val resource = rememberAppBrandWordmarkResource(icon = null)
+-    val environment = rememberResourceEnvironment()
+-    LaunchedEffect(resource, environment) {
+-        AppBrandWordmarkCache.load(resource, environment)
+-    }
+-}
+-
+ @Composable
+ private fun rememberAppBrandWordmarkResource(icon: AppIconOption?): DrawableResource {
+     val state by remember {
+@@ -66,18 +35,3 @@ private fun rememberAppBrandWordmarkResource(icon: AppIconOption?): DrawableReso
+     }.collectAsStateWithLifecycle()
+     return icon?.wordmarkResource ?: MaterialTheme.appTheme.wordmarkResource(state.selected)
+ }
+-
+-private object AppBrandWordmarkCache {
+-    private val bitmaps = MutableStateFlow<Map<DrawableResource, ImageBitmap>>(emptyMap())
+-
+-    operator fun get(resource: DrawableResource): ImageBitmap? = bitmaps.value[resource]
+-
+-    suspend fun load(resource: DrawableResource, environment: ResourceEnvironment): ImageBitmap {
+-        get(resource)?.let { return it }
+-        val bitmap = withContext(Dispatchers.Default) {
+-            getDrawableResourceBytes(environment, resource).decodeToImageBitmap()
+-        }
+-        bitmaps.update { cached -> cached + (resource to bitmap) }
+-        return bitmap
+-    }
+-}
+diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/settings/AppIconPicker.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/settings/AppIconPicker.kt
+index 03f1daf..6648507 100644
+--- a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/settings/AppIconPicker.kt
++++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/settings/AppIconPicker.kt
+@@ -1,5 +1,6 @@
+ package com.nuvio.app.features.settings
+ 
++import androidx.compose.ui.draw.drawWithContent
+ import androidx.compose.foundation.BorderStroke
+ import androidx.compose.foundation.Image
+ import androidx.compose.foundation.border
+@@ -272,7 +273,7 @@ private fun AppIconChoice(
+                             .padding(5.dp)
+                             .size(24.dp),
+                         shape = CircleShape,
+-                        color = tokens.colors.accent,
++                        color = tokens.colors.textPrimary,
+                     ) {
+                         Box(contentAlignment = Alignment.Center) {
+                             if (pending) {
+@@ -285,7 +286,7 @@ private fun AppIconChoice(
+                                     imageVector = Icons.Rounded.Check,
+                                     contentDescription = null,
+                                     modifier = Modifier.size(15.dp),
+-                                    tint = tokens.colors.onAccent,
++                                    tint = tokens.colors.background,
+                                 )
+                             }
+                         }
+@@ -321,6 +322,7 @@ internal fun AppIconThumbnail(
+         modifier = modifier
+             .aspectRatio(1f)
+             .clip(RoundedCornerShape(cornerRadius))
++            .pcoreFinish(icon)
+             .border(
+                 width = tokens.borders.hairline,
+                 color = tokens.colors.borderSubtle,
+@@ -329,3 +331,18 @@ internal fun AppIconThumbnail(
+         contentScale = ContentScale.Fit,
+     )
+ }
++
++private fun Modifier.pcoreFinish(icon: AppIconOption): Modifier {
++    val tint = when (icon) {
++        AppIconOption.ORIGINAL -> return this
++        AppIconOption.ARCTIC_BLUE -> 0x6384B2
++        AppIconOption.EMERALD -> 0x498975
++        AppIconOption.ROSE_GOLD -> 0xC77886
++        AppIconOption.COPPER -> 0xCA844D
++        AppIconOption.GRAPHITE -> 0x9599A3
++    }
++    val coat = androidx.compose.ui.graphics.Brush.verticalGradient(listOf(
++        androidx.compose.ui.graphics.Color(0x79000000 or tint),
++        androidx.compose.ui.graphics.Color(0x18000000 or tint)))
++    return drawWithContent { drawContent(); drawRect(coat) }
++}
+diff --git a/iosApp/Configuration/Version.xcconfig b/iosApp/Configuration/Version.xcconfig
+index e4fdbbf..1cfd22d 100644
+--- a/iosApp/Configuration/Version.xcconfig
++++ b/iosApp/Configuration/Version.xcconfig
+@@ -1,2 +1,2 @@
+-CURRENT_PROJECT_VERSION=209
+-MARKETING_VERSION=1.0.50
++CURRENT_PROJECT_VERSION=210
++MARKETING_VERSION=1.0.51

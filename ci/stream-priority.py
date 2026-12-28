@@ -120,3 +120,7 @@ subprocess.run(["patch", "--batch", "--fuzz=0", "--forward", "-p1", "-i", str(ch
 
 changes = Path(__file__).with_name("pcore50.patch").resolve()
 subprocess.run(["patch", "--batch", "--fuzz=0", "--forward", "-p1", "-i", str(changes)], cwd=root, check=True)
+
+changes = Path(__file__).with_name("pcore51.patch").resolve()
+subprocess.run(["patch", "--batch", "--fuzz=0", "--forward", "-p1", "-i", str(changes)], cwd=root, check=True)
+subprocess.run([sys.executable, str(changes.with_name("brand51.py")), str(root)],check=True)
