@@ -780,3 +780,23 @@ index ac00b01..966ae6f 100644
 +
      @Test fun handlesRussianPunctuationAndExtraWords() {
          val q = "человек паук нуар"
+diff --git a/app/src/test/java/com/nuvio/tv/ui/screens/home/HomeEnrichmentRepositoryBoundaryTest.kt b/app/src/test/java/com/nuvio/tv/ui/screens/home/HomeEnrichmentRepositoryBoundaryTest.kt
+index c0b0d28..4d9eaac 100644
+--- a/app/src/test/java/com/nuvio/tv/ui/screens/home/HomeEnrichmentRepositoryBoundaryTest.kt
++++ b/app/src/test/java/com/nuvio/tv/ui/screens/home/HomeEnrichmentRepositoryBoundaryTest.kt
+@@ -201,4 +201,5 @@ class HomeEnrichmentRepositoryBoundaryTest {
+             cwEnrichmentCache = cwEnrichmentCache,
+             profileManager = profileManager,
++            feedAuth = mockk(relaxed = true),
+             tvRecommendationManager = mockk(relaxed = true),
+             serverCatalog = mockk(relaxed = true)
+diff --git a/app/src/test/java/com/nuvio/tv/ui/screens/home/HomeEnrichmentRetryTest.kt b/app/src/test/java/com/nuvio/tv/ui/screens/home/HomeEnrichmentRetryTest.kt
+index cea604e..1e2ae11 100644
+--- a/app/src/test/java/com/nuvio/tv/ui/screens/home/HomeEnrichmentRetryTest.kt
++++ b/app/src/test/java/com/nuvio/tv/ui/screens/home/HomeEnrichmentRetryTest.kt
+@@ -466,4 +466,5 @@ class HomeEnrichmentRetryTest {
+             cwEnrichmentCache = cwEnrichmentCache,
+             profileManager = profileManager,
++            feedAuth = mockk(relaxed = true),
+             tvRecommendationManager = mockk(relaxed = true),
+             serverCatalog = mockk(relaxed = true)
