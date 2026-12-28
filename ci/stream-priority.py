@@ -109,6 +109,3 @@ changes = Path(__file__).with_name("pcore48.patch").resolve()
 subprocess.run(["patch", "--batch", "--fuzz=0", "--forward", "-p1", "-i", str(changes)], cwd=root, check=True)
 for name in ("pcore_banner.webp", "pcore_mark.webp"):
     shutil.copyfile(changes.with_name(name), Path(root) / "app/src/main/res/drawable-nodpi" / name)
-
-changes = Path(__file__).with_name("pcore50.patch").resolve()
-subprocess.run(["patch", "--batch", "--fuzz=0", "--forward", "-p1", "-i", str(changes)], cwd=root, check=True)

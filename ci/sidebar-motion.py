@@ -207,3 +207,7 @@ edit('    LaunchedEffect(isTargetItem) {\n        if (isTargetItem && !isCardFoc
     LaunchedEffect(isTargetItem) {
         if (isTargetItem && !isCardFocused && !panelOwnsKeys) {''',2)
 p.write_text(s)
+
+import subprocess
+changes = Path(__file__).with_name("pcore50.patch").resolve()
+subprocess.run(["patch", "--batch", "--fuzz=0", "--forward", "-p1", "-i", str(changes)], cwd=Path(sys.argv[1]), check=True)
