@@ -1,0 +1,386 @@
+diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/components/DetailActionButtons.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/components/DetailActionButtons.kt
+index 8296d59..08d04af 100644
+--- a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/components/DetailActionButtons.kt
++++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/components/DetailActionButtons.kt
+@@ -1,18 +1,7 @@
+ package com.nuvio.app.features.details.components
+ 
+ 
+-import androidx.compose.animation.AnimatedVisibility
+-import androidx.compose.animation.expandVertically
+-import androidx.compose.animation.shrinkVertically
+-import androidx.compose.animation.fadeIn
+-import androidx.compose.animation.fadeOut
+-import androidx.compose.animation.core.tween
+-import androidx.compose.foundation.layout.Arrangement
+-import androidx.compose.foundation.layout.Column
+-import androidx.compose.foundation.layout.Row
+-import androidx.compose.foundation.layout.padding
+-import androidx.compose.material.icons.filled.Close
+-import androidx.compose.ui.text.style.TextOverflow
++import androidx.compose.animation.core.animateFloatAsState
+ import androidx.compose.animation.core.spring
+ import androidx.compose.foundation.layout.fillMaxSize
+ import androidx.compose.foundation.ExperimentalFoundationApi
+@@ -30,6 +19,7 @@ import androidx.compose.material.icons.filled.Add
+ import androidx.compose.material.icons.filled.Check
+ import androidx.compose.material.icons.filled.CheckCircle
+ import androidx.compose.material.icons.filled.CheckCircleOutline
++import androidx.compose.material.icons.filled.Close
+ import androidx.compose.material.icons.filled.MoreHoriz
+ import androidx.compose.material.icons.filled.Movie
+ import androidx.compose.material.icons.filled.Shuffle
+@@ -100,48 +90,160 @@ fun DetailActionButtons(
+     val haptic = LocalHapticFeedback.current
+     val count = secondaryActions.size
+     var expanded by remember { mutableStateOf(false) }
+-    Column(modifier.fillMaxWidth()) {
+-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
+-            verticalAlignment = Alignment.CenterVertically) {
+-            Surface(
+-                modifier = Modifier.weight(1f).height(buttonHeight),
+-                shape = CircleShape,
+-                color = if (playEnabled) MaterialTheme.colorScheme.onBackground else MaterialTheme.colorScheme.surfaceVariant,
+-                contentColor = if (playEnabled) MaterialTheme.colorScheme.background else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
+-            ) {
+-                BoxWithConstraints(Modifier.fillMaxSize().semantics { contentDescription = playLabel }
+-                    .combinedClickable(enabled = playEnabled, onClick = onPlayClick,
+-                        onLongClick = onPlayLongClick, role = Role.Button), contentAlignment = Alignment.Center) {
+-                    val showLabel = maxWidth >= 128.dp
+-                    Row(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically,
+-                        modifier = Modifier.padding(horizontal = 10.dp)) {
+-                        Icon(playPainter, null, Modifier.size(21.dp))
+-                        if (showLabel) Text(playLabel, Modifier.clearAndSetSemantics {},
+-                            style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+-                    }
+-                }
+-            }
+-            if (onTrailer != null) DetailIconAction("Трейлер", Icons.Default.Movie, false,
+-                onClick = onTrailer, size = buttonHeight)
+-            pinnedAction?.let { action ->
+-                DetailIconAction(action.label, action.icon, action.isActive, size = 48.dp,
+-                    onClick = action.onClick, onLongClick = action.onLongClick)
++    // Read in layout and drawing only. Spring retargeting preserves velocity on reversal.
++    val progress = animateFloatAsState(
++        targetValue = if (expanded && count > 0) 1f else 0f,
++        animationSpec = spring(dampingRatio = 1f, stiffness = 76f, visibilityThreshold = 0.001f),
++        label = "detail_actions",
++    )
++    BoxWithConstraints(
++        modifier = modifier
++            .widthIn(max = if (isTablet) 520.dp else 420.dp)
++            .fillMaxWidth()
++            .height(buttonHeight),
++    ) {
++        val compact = maxWidth < 360.dp || pinnedAction != null
++        val density = androidx.compose.ui.platform.LocalDensity.current
++        val motion = remember(constraints, density, count, compact, pinnedAction != null, onTrailer != null) {
++            with(density) {
++                PlayActionMotion(
++                    width = constraints.maxWidth, height = constraints.maxHeight,
++                    preferredSide = (if (isTablet) 56.dp else 48.dp).roundToPx(),
++                    preferredGap = (if (isTablet) 12.dp else 8.dp).roundToPx(),
++                    count = count, pinned = pinnedAction != null, trailer = onTrailer != null,
++                )
+             }
+-            if (count > 0) DetailIconAction(if (expanded) "Свернуть" else actionsMenuLabel,
+-                if (expanded) Icons.Default.Close else Icons.Default.MoreHoriz, expanded, size = buttonHeight,
+-                onClick = { expanded = !expanded })
+         }
+-        AnimatedVisibility(visible = expanded && count > 0,
+-            enter = expandVertically(tween(270), expandFrom = Alignment.Top) + fadeIn(tween(185, 55)),
+-            exit = shrinkVertically(tween(220), shrinkTowards = Alignment.Top) + fadeOut(tween(135))) {
+-            Row(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
++        val side = with(density) { motion.side.toDp() }
++        Layout(
++            modifier = Modifier.fillMaxWidth().height(buttonHeight),
++            content = {
++                Surface(
++                    shape = CircleShape,
++                    color = if (playEnabled) MaterialTheme.colorScheme.onBackground else MaterialTheme.colorScheme.surfaceVariant,
++                    contentColor = if (playEnabled) MaterialTheme.colorScheme.background else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f),
++                ) {
++                    Layout(
++                        modifier = Modifier.fillMaxSize()
++                            .semantics { contentDescription = playLabel }
++                            .combinedClickable(enabled = playEnabled, onClick = onPlayClick,
++                                onLongClick = onPlayLongClick, role = Role.Button),
++                        content = {
++                            Icon(playPainter, null, Modifier.size(21.dp))
++                            Text(
++                                text = playLabel,
++                                modifier = Modifier.clearAndSetSemantics {},
++                                style = MaterialTheme.typography.titleMedium,
++                                maxLines = 1, softWrap = false,
++                            )
++                        }
++                    ) { children, bounds ->
++                        val w = bounds.maxWidth
++                        val h = bounds.maxHeight
++                        val icon = children[0].measure(Constraints(maxWidth = w, maxHeight = h))
++                        val label = children[1].measure(Constraints())
++                        val gap = (if (compact) 5.dp else 8.dp).roundToPx()
++                        val padding = (if (compact) 6.dp else 10.dp).roundToPx()
++                        val fits = icon.width + gap + label.width + 2 * padding <= motion.resting && label.height <= h
++                        val space = if (fits) gap + label.width else 0
++                        layout(w, h) {
++                            val p = progress.value
++                            val x = motion.iconX(p, icon.width, space)
++                            icon.placeRelative(x, (h - icon.height) / 2)
++                            val opacity = if (fits) motion.labelAlpha(p, icon.width, space) else 0f
++                            if (opacity > 0f) {
++                                label.placeRelativeWithLayer(x + icon.width + gap, (h - label.height) / 2) {
++                                    alpha = opacity
++                                }
++                            }
++                        }
++                    }
++                }
++                if (onTrailer != null) {
++                    DetailIconAction(
++                        label = "Трейлер", icon = Icons.Default.Movie, active = false,
++                        onClick = onTrailer, size = side,
++                    )
++                }
++                if (pinnedAction != null) {
++                    DetailIconAction(
++                        label = pinnedAction.label, icon = pinnedAction.icon, active = pinnedAction.isActive,
++                        size = side, onClick = {
++                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
++                            pinnedAction.onClick()
++                        },
++                    )
++                }
+                 secondaryActions.forEach { action ->
+-                    DetailIconAction(action.label, action.icon, action.isActive, size = 48.dp, enabled = expanded,
++                    DetailIconAction(
++                        label = action.label, icon = action.icon, active = action.isActive,
++                        size = side, enabled = expanded,
+                         onClick = {
+                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                             action.onClick()
+-                        }, onLongClick = action.onLongClick)
++                        },
++                        onLongClick = action.onLongClick?.let { callback ->
++                            {
++                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
++                                callback()
++                            }
++                        },
++                    )
++                }
++                if (count > 0) {
++                    Surface(
++                        shape = CircleShape,
++                        color = backdropControlColor(MaterialTheme.colorScheme.surfaceVariant),
++                        contentColor = MaterialTheme.colorScheme.onSurface,
++                    ) {
++                        Box(Modifier.fillMaxSize().clickable(role = Role.Button) {
++                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
++                            expanded = !expanded
++                        }, contentAlignment = Alignment.Center) {
++                            val menuName = if (expanded) "Свернуть" else actionsMenuLabel
++                            Box(Modifier.semantics { contentDescription = menuName }) {
++                                Icon(Icons.Default.MoreHoriz, null, Modifier.size(24.dp).graphicsLayer {
++                                    val t = progress.value
++                                    alpha = 1f - t
++                                    rotationZ = 90f * t
++                                })
++                                Icon(Icons.Default.Close, null, Modifier.size(24.dp).graphicsLayer {
++                                    val t = progress.value
++                                    alpha = t
++                                    rotationZ = -90f * (1f - t)
++                                })
++                            }
++                        }
++                    }
++                }
++            },
++        ) { children, bounds ->
++            val endPivot = if (layoutDirection == androidx.compose.ui.unit.LayoutDirection.Ltr) 1f else 0f
++            val buttonWidth = motion.playWidth(progress.value)
++            val play = children.first().measure(Constraints.fixed(buttonWidth, motion.height))
++            val square = Constraints.fixed(motion.side, motion.side)
++            val controls = Array(children.size - 1) { children[it + 1].measure(square) }
++            layout(bounds.maxWidth, bounds.maxHeight) {
++                val y = (motion.height - motion.side) / 2
++                var next = 0
++                play.placeRelative(0, 0)
++                val trailer = if (motion.trailer) controls[next++] else null
++                if (motion.pinned) controls[next++].placeRelative(motion.pinnedX, y)
++                repeat(count) { index ->
++                    val action = controls[next++]
++                    val visible = motion.exposed(index, buttonWidth)
++                    val opacity = motion.actionAlpha(visible)
++                    if (opacity > 0f) action.placeRelativeWithLayer(motion.actionX(index), y) {
++                        alpha = opacity
++                        transformOrigin = androidx.compose.ui.graphics.TransformOrigin(
++                            endPivot, 0.5f,
++                        )
++                        scaleX = visible
++                        scaleY = scaleX
++                    }
+                 }
++                trailer?.placeRelative(motion.trailerX(buttonWidth), y)
++                if (count > 0) controls[next].placeRelative(motion.menuX, y)
+             }
+         }
+     }
+diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/components/DetailCastSection.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/components/DetailCastSection.kt
+index 5ce207a..114d062 100644
+--- a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/components/DetailCastSection.kt
++++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/components/DetailCastSection.kt
+@@ -5,6 +5,7 @@ import androidx.compose.animation.ExperimentalSharedTransitionApi
+ import androidx.compose.animation.SharedTransitionScope
+ import androidx.compose.foundation.background
+ import androidx.compose.foundation.clickable
++import androidx.compose.foundation.combinedClickable
+ import androidx.compose.foundation.layout.Arrangement
+ import androidx.compose.foundation.layout.Box
+ import androidx.compose.foundation.layout.BoxWithConstraints
+@@ -12,7 +13,6 @@ import androidx.compose.foundation.layout.Column
+ import androidx.compose.foundation.layout.PaddingValues
+ import androidx.compose.foundation.layout.fillMaxWidth
+ import androidx.compose.foundation.layout.heightIn
+-import androidx.compose.foundation.layout.padding
+ import androidx.compose.foundation.layout.size
+ import androidx.compose.foundation.layout.width
+ import androidx.compose.foundation.lazy.LazyRow
+@@ -21,9 +21,6 @@ import androidx.compose.foundation.lazy.rememberLazyListState
+ import androidx.compose.foundation.shape.CircleShape
+ import androidx.compose.ui.draw.clip
+ import androidx.compose.material3.MaterialTheme
+-import androidx.compose.material3.Icon
+-import androidx.compose.material.icons.Icons
+-import androidx.compose.material.icons.outlined.Info
+ import androidx.compose.material3.Text
+ import androidx.compose.runtime.key
+ import androidx.compose.runtime.Composable
+@@ -33,7 +30,6 @@ import androidx.compose.runtime.getValue
+ import androidx.compose.runtime.produceState
+ import androidx.compose.runtime.derivedStateOf
+ import androidx.compose.ui.Alignment
+-import androidx.compose.ui.graphics.Color
+ import androidx.compose.ui.Modifier
+ import androidx.compose.ui.layout.ContentScale
+ import androidx.compose.ui.platform.LocalUriHandler
+@@ -161,18 +157,11 @@ fun DetailCastSection(
+                 }
+             }
+         }
+-        supplemental?.source?.let { source ->
+-            Icon(Icons.Outlined.Info, contentDescription = "Об источнике",
+-                modifier = Modifier.clickable(role = androidx.compose.ui.semantics.Role.Button) {
+-                    uriHandler.openUri(source.url)
+-                }.padding(10.dp).size(18.dp),
+-                tint = MaterialTheme.colorScheme.onSurfaceVariant)
+-        }
+     }
+ }
+ 
+ @Composable
+-@OptIn(ExperimentalSharedTransitionApi::class)
++@OptIn(ExperimentalSharedTransitionApi::class, androidx.compose.foundation.ExperimentalFoundationApi::class)
+ private fun CastItem(
+     person: MetaPerson,
+     photoCredits: (() -> Unit)? = null,
+@@ -219,7 +208,15 @@ private fun CastItem(
+     Column(
+         modifier = modifier
+             .width(sizing.itemWidth)
+-            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier),
++            .then(when {
++                photoCredits != null && onClick != null -> Modifier.combinedClickable(
++                    onClick = onClick,
++                    onLongClickLabel = stringResource(Res.string.pcore_photo_credits),
++                    onLongClick = photoCredits,
++                )
++                onClick != null -> Modifier.clickable(onClick = onClick)
++                else -> Modifier
++            }),
+         horizontalAlignment = Alignment.CenterHorizontally,
+         verticalArrangement = Arrangement.spacedBy(8.dp),
+     ) {
+@@ -256,16 +253,6 @@ private fun CastItem(
+                     onError = { showInitials = true },
+                 )
+             }
+-            if (photoCredits != null) {
+-                Icon(
+-                    imageVector = Icons.Outlined.Info,
+-                    contentDescription = stringResource(Res.string.pcore_photo_credits),
+-                    tint = Color.White,
+-                    modifier = Modifier.align(Alignment.BottomEnd)
+-                        .background(Color.Black.copy(alpha = 0.65f), CircleShape)
+-                        .clickable(onClick = photoCredits).padding(5.dp).size(14.dp),
+-                )
+-            }
+         }
+         val nameStyle = MaterialTheme.typography.bodyMedium
+         val roleStyle = MaterialTheme.typography.bodySmall
+diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/components/PlayActionMotion.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/components/PlayActionMotion.kt
+index fe1b191..0caa9a9 100644
+--- a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/components/PlayActionMotion.kt
++++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/components/PlayActionMotion.kt
+@@ -12,33 +12,35 @@ internal class PlayActionMotion(
+     val pinned: Boolean,
+     val trailer: Boolean,
+ ) {
++    // Reserve the trailer throughout the transition. Keep the toggle anchored to the end.
+     private val fixed = (if (pinned) 1 else 0) + (if (count > 0) 1 else 0)
+-    private val slots = fixed + maxOf(count, if (trailer) 1 else 0)
++    private val slots = fixed + count + (if (trailer) 1 else 0)
+     private val budget = (width - height).coerceAtLeast(0) / slots.coerceAtLeast(1)
+-    private val gap = minOf(preferredGap, budget / 6)
+-    val side = minOf(preferredSide, (budget - gap).coerceAtLeast(0))
++    private val gap = minOf(preferredGap, budget / 7,
++        (budget - preferredSide).coerceAtLeast(preferredGap / 2))
++    val side = minOf(preferredSide, budget - gap)
++    private val stride = side + gap
+     val menuX = width - side
+-    val pinnedX = menuX - if (count > 0) side + gap else 0
+-    private val end = width - fixed * (side + gap)
+-    val resting = end - if (trailer) side + gap else 0
+-    val trailerX = end - side
+-    private val compact = minOf(resting, height)
+-    private val spacing = (end - compact - count * side).toFloat() / count.coerceAtLeast(1)
++    val pinnedX = menuX - if (count > 0) stride else 0
++    private val end = width - fixed * stride
++    val resting = end - if (trailer) stride else 0
++    // All leftover width belongs to Play, including fractional pixels after density rounding.
++    private val compact = resting - count * stride
+ 
+     fun playWidth(progress: Float): Int =
+         resting - ((resting - compact) * smooth(progress)).roundToInt()
+ 
+-    fun actionX(index: Int): Int =
+-        compact + index * side + ((index + 1) * spacing).roundToInt()
++    fun trailerX(playWidth: Int) = playWidth + gap
+ 
+-    fun actionAlpha(index: Int, progress: Float): Float {
+-        val space = (actionX(index) - playWidth(progress)).toFloat()
+-        val clear = smooth(space / minOf(spacing.roundToInt().toFloat(), side * 0.42f).coerceAtLeast(1f))
+-        val start = 0.36f + 0.22f * (count - 1 - index) / (count - 1).coerceAtLeast(1)
+-        return clear * smooth((progress - start) / 0.40f)
++    fun actionX(index: Int): Int = end - (count - index) * stride + gap
++
++    // Reveal each extra control from its trailing edge as room opens up.
++    fun exposed(index: Int, playWidth: Int): Float {
++        val edge = playWidth + if (trailer) stride else 0
++        return ((actionX(index) + side - edge - gap).toFloat() / side.coerceAtLeast(1)).coerceIn(0f, 1f)
+     }
+ 
+-    fun trailerAlpha(progress: Float) = 1f - smooth(progress / 0.34f)
++    fun actionAlpha(visible: Float) = smooth((visible - 0.45f) / 0.55f)
+ 
+     // The triangle follows a single path. Text opacity must never shift its center.
+     fun iconX(progress: Float, icon: Int, labelSpace: Int): Int {
+diff --git a/iosApp/Configuration/Version.xcconfig b/iosApp/Configuration/Version.xcconfig
+index 6e5e1d0..e430407 100644
+--- a/iosApp/Configuration/Version.xcconfig
++++ b/iosApp/Configuration/Version.xcconfig
+@@ -1,2 +1,2 @@
+-CURRENT_PROJECT_VERSION=204
+-MARKETING_VERSION=1.0.45
++CURRENT_PROJECT_VERSION=205
++MARKETING_VERSION=1.0.46
