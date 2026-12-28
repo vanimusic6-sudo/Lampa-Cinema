@@ -12,3 +12,23 @@ if kind=="mobile":
 else:
     assert {"armeabi-v7a","arm64-v8a"}.issubset(abis), f"TV lacks ARM ABI coverage: {abis}"
 print(f"Verified one {kind} APK; bundled ABIs: {sorted(abis)}")
+
+# Enforce release policy on the merged artifact, including transitive manifests.
+import os, re, subprocess
+sdk = Path(os.environ.get("ANDROID_SDK_ROOT") or os.environ["ANDROID_HOME"])
+aapt = max((sdk / "build-tools").glob("*/aapt2"), key=lambda p: tuple(map(int, re.findall(r'\d+',p.parent.name)[:3])))
+def dump(*args):
+    return subprocess.check_output([str(aapt), "dump", *args, str(apk)], text=True)
+info = dump("badging")
+manifest = dump("xmltree","--file","AndroidManifest.xml")
+if f"package: name='com.nuvio.capsule.{kind}'" not in info:
+    raise SystemExit("Unexpected application ID")
+for prohibited in ("REQUEST_INSTALL_PACKAGES","UPDATE_PACKAGES_WITHOUT_USER_ACTION","UpdateJobService","UpdateInstallResultReceiver"):
+    if prohibited in manifest:
+        raise SystemExit("Installer still present: " + prohibited)
+if not re.search(r'usesCleartextTraffic[^=\n]*=false', manifest) or 'networkSecurityConfig' not in manifest:
+    raise SystemExit("Missing HTTPS policy")
+with zipfile.ZipFile(apk) as z:
+    if any(n.endswith('/libquickjs.so') or n.startswith("assets/updater_dm/") for n in z.namelist()):
+        raise SystemExit("Unexpected plugin runtime or updater payload")
+print("Verified release ID, transport policy, installer and plugin exclusions")
