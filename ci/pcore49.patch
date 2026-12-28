@@ -1,0 +1,614 @@
+diff --git a/composeApp/src/androidMain/AndroidManifest.xml b/composeApp/src/androidMain/AndroidManifest.xml
+index dedf40a..24f0a2a 100644
+--- a/composeApp/src/androidMain/AndroidManifest.xml
++++ b/composeApp/src/androidMain/AndroidManifest.xml
+@@ -1,6 +1,7 @@
+ <?xml version="1.0" encoding="utf-8"?>
+ <manifest xmlns:android="http://schemas.android.com/apk/res/android"
+     xmlns:tools="http://schemas.android.com/tools">
++    <uses-permission android:name="android.permission.WAKE_LOCK" />
+     <uses-permission android:name="android.permission.RUN_USER_INITIATED_JOBS" />
+     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+diff --git a/composeApp/src/androidMain/kotlin/com/nuvio/app/features/downloads/AndroidDownloadScheduler.kt b/composeApp/src/androidMain/kotlin/com/nuvio/app/features/downloads/AndroidDownloadScheduler.kt
+index 68ee5c3..e410bd1 100644
+--- a/composeApp/src/androidMain/kotlin/com/nuvio/app/features/downloads/AndroidDownloadScheduler.kt
++++ b/composeApp/src/androidMain/kotlin/com/nuvio/app/features/downloads/AndroidDownloadScheduler.kt
+@@ -42,20 +42,27 @@ internal class AndroidDownloadScheduler(val context: Context) {
+ 
+     fun enqueue(item: DownloadItem): AndroidDownloadTransfer {
+         val previous = store.get(item.fileName)
+-        val transfer = store.begin(item)
++        val transfer = store.begin(item, serviceOwned = true)
+         val existing = previous?.generation == transfer.generation
+-        if (existing && Build.VERSION.SDK_INT >= 34) return transfer
++        if (transfer.serviceOwned) {
++            // The same owner handles both a foreground start and a background
++            // continuation. Register the durable transfer before starting it.
++            if (DownloadQueueService.submit(context, transfer)) return store.get(item.fileName) ?: transfer
++            return scheduleFallback(transfer, false)
++        }
++        return scheduleFallback(transfer, existing)
++    }
++
++    internal fun scheduleFallback(original: AndroidDownloadTransfer, existing: Boolean): AndroidDownloadTransfer {
++        val item = original.item
++        val transfer = if (original.serviceOwned) {
++            updateActive(original) { it.copy(serviceOwned = false, schedulerFallback = true) } ?: return original
++        } else original
++        if (!isActive(transfer) || existing && Build.VERSION.SDK_INT >= 34) return transfer
+         try {
+             if (Build.VERSION.SDK_INT >= 34) {
+-                if (DownloadQueueService.inBackground() && DownloadQueueService.runHere(transfer)) return transfer
+-                // The activity can disappear during the binder call. The queue
+-                // service, if already promoted, can complete this same generation.
+-                val scheduled = try {
+-                    jobScheduler().schedule(buildJob(transfer)) == JobScheduler.RESULT_SUCCESS
+-                } catch (_: IllegalStateException) { false }
+-                  catch (_: SecurityException) { false }
+-                check(scheduled || DownloadQueueService.runHere(transfer)) {
+-                    "Android could not start the download. Open the app and try again."
++                check(jobScheduler().schedule(buildJob(transfer)) == JobScheduler.RESULT_SUCCESS) {
++                    "Android could not schedule the transfer"
+                 }
+             } else {
+                 val work = OneTimeWorkRequestBuilder<DownloadsTransferWorker>()
+@@ -104,8 +111,22 @@ internal class AndroidDownloadScheduler(val context: Context) {
+             ?: return if (item.status == DownloadStatus.Downloading) {
+                 item.copy(status = DownloadStatus.Paused, errorMessage = null)
+             } else item
++        // Adopt unfinished pre-49 transfers once. Invalidate old callbacks
++        // before cancellation, retain the byte range and validator on disk.
++        if (transfer.item.status == DownloadStatus.Downloading && !transfer.serviceOwned &&
++            !transfer.schedulerFallback && com.nuvio.app.core.build.AppFeaturePolicy.downloadForegroundServiceEnabled) {
++            val old = transfer
++            val migrated = updateActive(old) {
++                it.copy(generation = java.util.UUID.randomUUID().toString(), serviceOwned = true, retryCount = 0)
++            } ?: return item
++            if (old.generation != migrated.generation) {
++                cancelScheduled(old)
++                if (!DownloadQueueService.submit(context, migrated)) return scheduleFallback(migrated, false).item
++            }
++            return migrated.item
++        }
+         if (transfer.item.status == DownloadStatus.Downloading && Build.VERSION.SDK_INT >= 34 &&
+-            !DownloadQueueService.owns(transfer.generation) &&
++            !transfer.serviceOwned &&
+             jobScheduler().getPendingJob(transfer.jobId) == null) {
+             pause(item.fileName)
+             transfer = store.get(item.fileName) ?: transfer
+@@ -141,7 +162,10 @@ internal class AndroidDownloadScheduler(val context: Context) {
+     }
+ 
+     private fun cancelScheduled(transfer: AndroidDownloadTransfer) {
+-        DownloadQueueService.cancel(transfer.generation)
++        if (transfer.serviceOwned) {
++            DownloadQueueService.cancel(transfer.generation)
++            return
++        }
+         if (Build.VERSION.SDK_INT >= 34) jobScheduler().cancel(transfer.jobId)
+         else WorkManager.getInstance(context).cancelUniqueWork(workName(transfer))
+     }
+@@ -163,7 +187,7 @@ internal class AndroidDownloadScheduler(val context: Context) {
+         } else downloadHttpClient
+         try {
+             val item = transfer.item
+-            if (!item.isHls) DownloadSubtitles.prepare(item, destination.toURI().toString())
++            if (!item.isHls) prepareCaptions(item, destination.toURI().toString())
+             currentCoroutineContext().ensureActive()
+             if (!isActive(transfer)) return@withLock false
+             var lastProgressAt = 0L
+@@ -172,28 +196,36 @@ internal class AndroidDownloadScheduler(val context: Context) {
+                 if (now - lastProgressAt >= 1_000L || bytes == total) {
+                     lastProgressAt = now
+                     updateActive(transfer) {
+-                        it.copy(item = it.item.copy(downloadedBytes = bytes, totalBytes = total))
++                        it.copy(item = it.item.copy(downloadedBytes = bytes, totalBytes = total, errorMessage = null))
+                     }?.let(onProgress)
+                 }
+             }
+             val partial = if (item.isHls) {
+                 val bundle = if (File(destination, OFFLINE_HLS_PLAYLIST).isFile) destination
+-                    else transferHlsDownload(item, directory, client.forHlsDownloads(), progress)
+-                DownloadSubtitles.prepare(item, File(bundle, OFFLINE_HLS_PLAYLIST).toURI().toString())
++                    else withTransferWatchdog { pulse ->
++                        transferHlsDownload(item, directory, client.forHlsDownloads(), { bytes, total ->
++                            pulse()
++                            progress(bytes, total)
++                        }, onActivity = pulse)
++                    }
++                prepareCaptions(item, File(bundle, OFFLINE_HLS_PLAYLIST).toURI().toString())
+                 bundle
+             } else if (destination.isFile) {
+                 destination
+             } else {
+-                transferAndroidDownload(
+-                    item = item,
+-                    directory = directory,
+-                    validator = transfer.validator,
+-                    client = client,
+-                    onHeaders = { total, validator ->
+-                        updateActive(transfer) { it.copy(validator = validator, item = it.item.copy(totalBytes = total)) }
+-                    },
+-                    onProgress = progress,
+-                )
++                withTransferWatchdog { pulse ->
++                    transferAndroidDownload(
++                        item = item, directory = directory, validator = transfer.validator, client = client,
++                        onHeaders = { total, validator ->
++                            pulse()
++                            updateActive(transfer) { it.copy(validator = validator, item = it.item.copy(totalBytes = total)) }
++                        },
++                        onProgress = { bytes, total ->
++                            pulse()
++                            progress(bytes, total)
++                        }
++                    )
++                }
+             }
+             val bytes = withContext(Dispatchers.IO) {
+                 if (item.isHls) partial.listFiles().orEmpty().filter(File::isFile).sumOf(File::length)
+@@ -219,9 +251,13 @@ internal class AndroidDownloadScheduler(val context: Context) {
+         } catch (error: Exception) {
+             currentCoroutineContext().ensureActive()
+             if (!isActive(transfer)) return@withLock false
+-            val retry = shouldRetryAndroidDownload(error, transfer.retryCount) &&
++            val current = store.get(fileName) ?: return@withLock false
++            val attempts = if (current.item.downloadedBytes > transfer.item.downloadedBytes) 0 else transfer.retryCount
++            val retry = shouldRetryAndroidDownload(error, attempts) &&
+                 error.message?.contains("ENOSPC") != true
+-            if (retry) updateActive(transfer) { it.copy(retryCount = it.retryCount + 1) }
++            if (retry) updateActive(transfer) {
++                it.copy(retryCount = attempts + 1, item = it.item.copy(errorMessage = "Переподключение"))
++            }
+             else fail(transfer, error)
+             retry
+         } finally {
+@@ -229,6 +265,15 @@ internal class AndroidDownloadScheduler(val context: Context) {
+         }
+     }
+ 
++    private suspend fun prepareCaptions(item: DownloadItem, uri: String) {
++        // A slow optional subtitle source must not strand a video at 0 or 99%.
++        try {
++            kotlinx.coroutines.withTimeoutOrNull(18_000L) { DownloadSubtitles.prepare(item, uri) }
++        } catch (error: Exception) {
++            currentCoroutineContext().ensureActive()
++        }
++    }
++
+     fun isActive(transfer: AndroidDownloadTransfer): Boolean = store.get(transfer.item.fileName)?.let {
+         it.generation == transfer.generation && it.item.status == DownloadStatus.Downloading
+     } == true
+diff --git a/composeApp/src/androidMain/kotlin/com/nuvio/app/features/downloads/AndroidDownloadStore.kt b/composeApp/src/androidMain/kotlin/com/nuvio/app/features/downloads/AndroidDownloadStore.kt
+index 3734786..1f4773e 100644
+--- a/composeApp/src/androidMain/kotlin/com/nuvio/app/features/downloads/AndroidDownloadStore.kt
++++ b/composeApp/src/androidMain/kotlin/com/nuvio/app/features/downloads/AndroidDownloadStore.kt
+@@ -17,6 +17,9 @@ internal data class AndroidDownloadTransfer(
+     val generation: String,
+     val validator: String? = null,
+     val retryCount: Int = 0,
++    // Older records may still have a scheduled job. Never claim those twice.
++    val serviceOwned: Boolean = false,
++    val schedulerFallback: Boolean = false,
+ )
+ 
+ internal class AndroidDownloadStore(private val directory: File) {
+@@ -27,7 +30,7 @@ internal class AndroidDownloadStore(private val directory: File) {
+ 
+     fun get(fileName: String): AndroidDownloadTransfer? = state.value[fileName]
+ 
+-    fun begin(item: DownloadItem): AndroidDownloadTransfer = synchronized(lock) {
++    fun begin(item: DownloadItem, serviceOwned: Boolean = false): AndroidDownloadTransfer = synchronized(lock) {
+         val previous = get(item.fileName)?.takeIf { it.item.id == item.id }
+         if (previous?.item?.status == DownloadStatus.Downloading) return@synchronized previous
+         val transfer = AndroidDownloadTransfer(
+@@ -35,6 +38,7 @@ internal class AndroidDownloadStore(private val directory: File) {
+             jobId = previous?.jobId ?: ((state.value.values.maxOfOrNull { it.jobId } ?: 0) + 1),
+             generation = UUID.randomUUID().toString(),
+             validator = previous?.validator,
++            serviceOwned = serviceOwned,
+         )
+         save(transfer)
+         transfer
+diff --git a/composeApp/src/androidMain/kotlin/com/nuvio/app/features/downloads/AndroidDownloadTransfer.kt b/composeApp/src/androidMain/kotlin/com/nuvio/app/features/downloads/AndroidDownloadTransfer.kt
+index cbf0a7e..871e8a4 100644
+--- a/composeApp/src/androidMain/kotlin/com/nuvio/app/features/downloads/AndroidDownloadTransfer.kt
++++ b/composeApp/src/androidMain/kotlin/com/nuvio/app/features/downloads/AndroidDownloadTransfer.kt
+@@ -14,8 +14,8 @@ import okhttp3.OkHttpClient
+ import okhttp3.Request
+ 
+ internal val downloadHttpClient = OkHttpClient.Builder()
+-    .connectTimeout(60, TimeUnit.SECONDS)
+-    .readTimeout(60, TimeUnit.SECONDS)
++    .connectTimeout(15, TimeUnit.SECONDS)
++    .readTimeout(20, TimeUnit.SECONDS)
+     .writeTimeout(60, TimeUnit.SECONDS)
+     .followRedirects(true)
+     .followSslRedirects(false)
+diff --git a/composeApp/src/androidMain/kotlin/com/nuvio/app/features/downloads/AndroidHlsDownload.kt b/composeApp/src/androidMain/kotlin/com/nuvio/app/features/downloads/AndroidHlsDownload.kt
+index d197583..4cbf3f8 100644
+--- a/composeApp/src/androidMain/kotlin/com/nuvio/app/features/downloads/AndroidHlsDownload.kt
++++ b/composeApp/src/androidMain/kotlin/com/nuvio/app/features/downloads/AndroidHlsDownload.kt
+@@ -36,6 +36,7 @@ internal suspend fun transferHlsDownload(
+     directory: File,
+     client: OkHttpClient,
+     onProgress: (Long, Long?) -> Unit,
++    onActivity: () -> Unit = {},
+     allowUrl: (HttpUrl) -> Boolean = ::isPublicVideoUrl,
+ ): File = coroutineScope {
+     val activeCall = AtomicReference<Call?>()
+@@ -115,6 +116,7 @@ internal suspend fun transferHlsDownload(
+                                     try {
+                                         worker.download(asset, scratch) { bytes ->
+                                             ensureActive()
++                                            onActivity()
+                                             progress(slot, bytes, false)
+                                         }
+                                         break
+diff --git a/composeApp/src/androidMain/kotlin/com/nuvio/app/features/downloads/DownloadQueueService.kt b/composeApp/src/androidMain/kotlin/com/nuvio/app/features/downloads/DownloadQueueService.kt
+index 7a54329..45b0150 100644
+--- a/composeApp/src/androidMain/kotlin/com/nuvio/app/features/downloads/DownloadQueueService.kt
++++ b/composeApp/src/androidMain/kotlin/com/nuvio/app/features/downloads/DownloadQueueService.kt
+@@ -1,75 +1,137 @@
+ package com.nuvio.app.features.downloads
+ 
+-import android.app.Service
+ import android.app.PendingIntent
++import android.app.Service
+ import android.content.Context
+ import android.content.Intent
++import android.net.ConnectivityManager
++import android.net.Network
+ import android.os.IBinder
++import android.os.PowerManager
++import android.os.SystemClock
+ import androidx.core.app.NotificationCompat
+ import androidx.core.content.ContextCompat
+-import androidx.lifecycle.Lifecycle
+-import androidx.lifecycle.ProcessLifecycleOwner
+ import com.nuvio.app.core.build.AppFeaturePolicy
+ import com.nuvio.app.core.deeplink.buildDownloadsDeepLinkUrl
+-import com.nuvio.app.core.network.NetworkCondition
+ import com.nuvio.app.core.network.NetworkStatusRepository
+ import com.nuvio.app.features.settings.AppIconPlatform
+ import kotlinx.coroutines.*
+-import kotlinx.coroutines.flow.*
++import kotlinx.coroutines.flow.MutableStateFlow
++import kotlinx.coroutines.flow.first
+ 
+-/**
+- * Started from the user's quality selection, before provider resolution.
+- * A newly resolved episode cannot request a fresh user-initiated job from
+- * the background. Run those transfers in this already visible service.
+- */
++/** Owns the transfer from first byte to final rename, even when the UI is gone. */
+ class DownloadQueueService : Service() {
+     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+-    private val runs = mutableMapOf<String, Pair<AndroidDownloadTransfer, Job>>()
++    private val runs = mutableMapOf<String, Job>()
+     private var monitor: Job? = null
+     private var stopping = false
+     private val scheduler by lazy { DownloadsPlatformDownloader.scheduler(this) }
++    private val connection by lazy { getSystemService(ConnectivityManager::class.java) }
++    private val online = MutableStateFlow(true)
++    private var listening = false
++    private var wake: PowerManager.WakeLock? = null
++    private var renewAt = 0L
++
++    private val callback = object : ConnectivityManager.NetworkCallback() {
++        override fun onAvailable(network: Network) = refresh()
++        override fun onLost(network: Network) = refresh()
++        private fun refresh() {
++            scope.launch {
++                updateConnectivity()
++                NetworkStatusRepository.requestRefresh(force = true)
++            }
++        }
++    }
++
++    private fun updateConnectivity() {
++        online.value = runCatching { connection.activeNetwork != null }.getOrDefault(true)
++    }
++
++    // A short renewable lease. Never keep the display awake, or hold the CPU
++    // while the queue is paused, empty or waiting for connectivity.
++    private fun useCpu(needed: Boolean) {
++        if (!needed) {
++            val lock = wake
++            if (lock != null && lock.isHeld) runCatching { lock.release() }
++            wake = null
++            renewAt = 0L
++            return
++        }
++        val now = SystemClock.elapsedRealtime()
++        if (now < renewAt && wake?.isHeld == true) return
++        runCatching {
++            val lock = wake ?: getSystemService(PowerManager::class.java)
++                .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Pcore:Download")
++                .apply { setReferenceCounted(false) }.also { wake = it }
++            lock.acquire(90_000L)
++            renewAt = now + 60_000L
++        }
++    }
+ 
+     override fun onBind(intent: Intent?): IBinder? = null
+ 
++    private fun activeTransfers() = scheduler.store.transfers.value.values.filter {
++        it.serviceOwned && it.item.status == DownloadStatus.Downloading
++    }
++
+     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+         DownloadsLiveStatusPlatform.initialize(this)
+         try {
+             startForeground(NOTICE, notification("Подготавливаем очередь"))
+         } catch (_: RuntimeException) {
++            activeTransfers().filterNot { it.generation in runs }.forEach {
++                scheduler.scheduleFallback(it, false)
++            }
+             stopSelf(startId)
+             return START_NOT_STICKY
+         }
+         stopping = false
+         current = this
++        if (!listening) listening = runCatching {
++            connection.registerDefaultNetworkCallback(callback)
++            true
++        }.getOrDefault(false)
++        updateConnectivity()
++        if (online.value && DownloadsRepository.uiState.value.items.any { it.status == DownloadStatus.Queued })
++            useCpu(true)
+         DetailDownloads.backgroundReady.value = true
+         monitor?.cancel()
+         monitor = scope.launch {
+             var last = ""
+-            while (isActive) {
+-                val rows = DownloadsRepository.uiState.value.items
+-                val pending = rows.count { it.status == DownloadStatus.Queued }
+-                if (pending == 0 && runs.isEmpty()) {
+-                    closeQueue()
+-                    stopSelf(startId)
++            while (isActive && !stopping) {
++                val pending = DownloadsRepository.uiState.value.items.count { it.status == DownloadStatus.Queued }
++                // The encrypted store is authoritative on restart, before any activity
++                // has loaded its profile. A single generation gets one writer.
++                val active = activeTransfers()
++                if (pending == 0 && active.isEmpty() && runs.isEmpty()) {
++                    if (stopSelfResult(startId)) closeQueue()
+                     break
+                 }
+-                val active = rows.count { it.status == DownloadStatus.Downloading }
+-                val offline = NetworkStatusRepository.uiState.value.condition == NetworkCondition.NoInternet
++                updateConnectivity()
++                useCpu(online.value && (active.isNotEmpty() || DetailDownloads.resolvingId.value != null || pending > 0 && last.isEmpty()))
++                active.forEach { if (it.generation !in runs) accept(it) }
+                 val text = when {
+-                    offline -> "Ждём подключения к сети"
+-                    active == 0 -> "Подбираем поток · В очереди: $pending"
+-                    pending == 0 -> "Скачивается: $active"
+-                    else -> "Скачивается: $active · В очереди: $pending"
++                    !online.value -> "Ждём подключения к сети"
++                    active.any { it.item.errorMessage == "Переподключение" } -> "Переподключение"
++                    active.isEmpty() -> "Подбираем поток · В очереди: $pending"
++                    else -> {
++                        val mb = active.sumOf { it.item.downloadedBytes } / 1_048_576L
++                        "Скачивается: ${active.size} · $mb МБ" + if (pending > 0) " · В очереди: $pending" else ""
++                    }
+                 }
+                 if (last != text) {
+-                    getSystemService(android.app.NotificationManager::class.java).notify(NOTICE, notification(text))
++                    runCatching {
++                        getSystemService(android.app.NotificationManager::class.java).notify(NOTICE, notification(text))
++                    }
+                     last = text
+                 }
+-                if (offline) NetworkStatusRepository.requestRefresh(force = true)
+-                delay(if (offline) 4000L else 1000L)
++                if (pending > 0 && online.value &&
++                    NetworkStatusRepository.uiState.value.condition == com.nuvio.app.core.network.NetworkCondition.NoInternet)
++                    NetworkStatusRepository.requestRefresh(force = true)
++                delay(if (online.value) 1500L else 5000L)
+             }
+         }
+-        return START_NOT_STICKY
++        return START_STICKY
+     }
+ 
+     private fun notification(label: String): android.app.Notification {
+@@ -81,6 +143,7 @@ class DownloadQueueService : Service() {
+             .setContentTitle("Pcore · Загрузки").setContentText(label)
+             .setSmallIcon(com.nuvio.app.R.drawable.ic_notification_small)
+             .setOnlyAlertOnce(true).setOngoing(true).setSilent(true)
++            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
+             .setContentIntent(PendingIntent.getActivity(this, NOTICE, intent,
+                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE))
+             .build()
+@@ -94,12 +157,18 @@ class DownloadQueueService : Service() {
+             val file = transfer.item.fileName
+             try {
+                 while (isActive && scheduler.isActive(transfer)) {
+-                    NetworkStatusRepository.uiState.first { it.condition != NetworkCondition.NoInternet }
++                    online.first { it }
+                     val latest = scheduler.store.get(file)?.takeIf { it.generation == token } ?: break
+-                    val retry = scheduler.execute(latest) { DownloadsLiveStatusPlatform.notifyTransfer(it.item) }
++                    useCpu(true)
++                    val retry = withContext(Dispatchers.IO) {
++                        scheduler.execute(latest) { updated ->
++                            runCatching { DownloadsLiveStatusPlatform.notifyTransfer(updated.item) }
++                        }
++                    }
+                     if (!retry) break
+-                    NetworkStatusRepository.requestRefresh(force = true)
+-                    delay(2000L shl latest.retryCount.coerceIn(0, 4))
++                    updateConnectivity()
++                    val attempt = scheduler.store.get(file)?.retryCount ?: break
++                    delay(1500L shl (attempt - 1).coerceIn(0, 3))
+                 }
+             } catch (c: CancellationException) {
+                 throw c
+@@ -107,10 +176,11 @@ class DownloadQueueService : Service() {
+                 scheduler.fail(transfer, error)
+             } finally {
+                 runs.remove(token)
+-                scheduler.notifyCurrent(file)
++                if (runs.isEmpty() && DetailDownloads.resolvingId.value == null) useCpu(false)
++                runCatching { scheduler.notifyCurrent(file) }
+             }
+         }
+-        runs[token] = transfer to task
++        runs[token] = task
+         task.start()
+         return true
+     }
+@@ -121,14 +191,15 @@ class DownloadQueueService : Service() {
+             current = null
+             DetailDownloads.backgroundReady.value = false
+         }
+-        runs.values.toList().forEach { (transfer, job) ->
+-            job.cancel()
+-            if (scheduler.isActive(transfer)) scheduler.pause(transfer.item.fileName)
+-        }
++        if (listening) runCatching { connection.unregisterNetworkCallback(callback) }
++        listening = false
++        runs.values.toList().forEach { it.cancel() }
++        useCpu(false)
+     }
+ 
+     override fun onTimeout(startId: Int, fgsType: Int) {
+         closeQueue()
++        activeTransfers().forEach { scheduler.pause(it.item.fileName) }
+         stopSelf()
+     }
+ 
+@@ -142,15 +213,17 @@ class DownloadQueueService : Service() {
+         private const val NOTICE = 0x50434f52
+         private var current: DownloadQueueService? = null
+ 
+-        fun request(context: Context) {
+-            if (current != null || !AppFeaturePolicy.downloadForegroundServiceEnabled) return
+-            // If the OS refuses promotion, keep the foreground path usable.
+-            runCatching { ContextCompat.startForegroundService(context, Intent(context, DownloadQueueService::class.java)) }
++        fun request(context: Context): Boolean {
++            if (!AppFeaturePolicy.downloadForegroundServiceEnabled) return false
++            if (current != null) return true
++            return runCatching {
++                ContextCompat.startForegroundService(context, Intent(context, DownloadQueueService::class.java)) != null
++            }.getOrDefault(false)
+         }
+ 
+-        internal fun owns(token: String) = current?.runs?.containsKey(token) == true
+-        internal fun cancel(token: String) { current?.runs?.get(token)?.second?.cancel() }
+-        internal fun runHere(transfer: AndroidDownloadTransfer): Boolean = current?.accept(transfer) == true
+-        internal fun inBackground() = !ProcessLifecycleOwner.get().lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
++        internal fun submit(context: Context, transfer: AndroidDownloadTransfer): Boolean =
++            current?.accept(transfer) ?: request(context)
++
++        internal fun cancel(token: String) { current?.runs?.get(token)?.cancel() }
+     }
+ }
+diff --git a/composeApp/src/androidMain/kotlin/com/nuvio/app/features/downloads/DownloadsLiveStatusPlatform.android.kt b/composeApp/src/androidMain/kotlin/com/nuvio/app/features/downloads/DownloadsLiveStatusPlatform.android.kt
+index 3f210a2..f387354 100644
+--- a/composeApp/src/androidMain/kotlin/com/nuvio/app/features/downloads/DownloadsLiveStatusPlatform.android.kt
++++ b/composeApp/src/androidMain/kotlin/com/nuvio/app/features/downloads/DownloadsLiveStatusPlatform.android.kt
+@@ -102,7 +102,7 @@ internal actual object DownloadsLiveStatusPlatform {
+     }
+ 
+     internal fun buildNotification(context: Context, item: DownloadItem): android.app.Notification {
+-        val subtitle = buildSubtitle(item)
++        val subtitle = item.errorMessage?.takeIf { item.status == DownloadStatus.Downloading } ?: buildSubtitle(item)
+         val launchIntent = Intent().apply {
+             component = AppIconPlatform.currentLauncherComponent(context)
+             action = Intent.ACTION_VIEW
+diff --git a/composeApp/src/androidMain/kotlin/com/nuvio/app/features/downloads/TransferWatchdog.kt b/composeApp/src/androidMain/kotlin/com/nuvio/app/features/downloads/TransferWatchdog.kt
+new file mode 100644
+index 0000000..3aec843
+--- /dev/null
++++ b/composeApp/src/androidMain/kotlin/com/nuvio/app/features/downloads/TransferWatchdog.kt
+@@ -0,0 +1,32 @@
++package com.nuvio.app.features.downloads
++
++import java.net.SocketTimeoutException
++import java.util.concurrent.atomic.AtomicLong
++import kotlinx.coroutines.async
++import kotlinx.coroutines.coroutineScope
++import kotlinx.coroutines.withTimeoutOrNull
++
++/**
++ * An inactivity deadline, not a limit on the duration of a movie. Reading
++ * progress is independent of notification delivery and Compose collectors.
++ * coroutineScope joins cancellation (including the socket cleanup in finally)
++ * before the per-file lock can be released to the next attempt.
++ */
++internal suspend fun <T : Any> withTransferWatchdog(
++    idleMs: Long = 28_000L,
++    clockMs: () -> Long = { System.nanoTime() / 1_000_000L },
++    block: suspend (pulse: () -> Unit) -> T,
++): T = coroutineScope {
++    val last = AtomicLong(clockMs())
++    val result = async { block { last.set(clockMs()) } }
++    while (true) {
++        val remaining = idleMs - (clockMs() - last.get())
++        if (remaining <= 0) {
++            if (result.isCompleted) return@coroutineScope result.await()
++            throw SocketTimeoutException("No download activity")
++        }
++        withTimeoutOrNull(remaining) { result.await() }?.let { return@coroutineScope it }
++    }
++    @Suppress("UNREACHABLE_CODE")
++    error("unreachable")
++}
+diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/downloads/DownloadsScreen.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/downloads/DownloadsScreen.kt
+index 258fd7c..ac8fe9d 100644
+--- a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/downloads/DownloadsScreen.kt
++++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/downloads/DownloadsScreen.kt
+@@ -1,6 +1,10 @@
+ package com.nuvio.app.features.downloads
+ 
+ import androidx.compose.foundation.clickable
++import androidx.compose.runtime.rememberCoroutineScope
++import com.nuvio.app.features.notifications.EpisodeReleaseNotificationPlatform
++import com.nuvio.app.core.build.AppFeaturePolicy
++import kotlinx.coroutines.launch
+ import com.nuvio.app.core.network.NetworkCondition
+ import com.nuvio.app.core.network.NetworkStatusRepository
+ import androidx.compose.foundation.layout.Arrangement
+@@ -74,6 +78,13 @@ fun DownloadsScreen(
+         (ready.isEmpty() || network.condition != NetworkCondition.NoInternet)) }
+     val showQueue = queue && active.isNotEmpty()
+     LaunchedEffect(active.isEmpty()) { if (active.isEmpty()) queue = false }
++    val notificationScope = rememberCoroutineScope()
++    var offerNotifications by remember { mutableStateOf(false) }
++    LaunchedEffect(showQueue) {
++        if (showQueue && AppFeaturePolicy.downloadForegroundServiceEnabled) {
++            offerNotifications = !EpisodeReleaseNotificationPlatform.notificationsAuthorized()
++        }
++    }
+     val listState = androidx.compose.foundation.lazy.rememberLazyListState()
+     LaunchedEffect(showQueue, selectedShowId) {
+         if (listState.firstVisibleItemIndex > 0) listState.scrollToItem(0)
+@@ -127,6 +138,16 @@ fun DownloadsScreen(
+                         FilterChip(selected = showQueue, onClick = { queue = true },
+                             enabled = active.isNotEmpty(), label = { Text("Очередь · ${active.size}") })
+                     }
++                    if (showQueue && offerNotifications) {
++                        TextButton(onClick = {
++                            offerNotifications = false
++                            notificationScope.launch {
++                                if (!EpisodeReleaseNotificationPlatform.requestAuthorization()) {
++                                    NuvioToastController.show("Уведомления можно включить в настройках Pcore на телефоне")
++                                }
++                            }
++                        }) { Text("Показывать прогресс в уведомлениях") }
++                    }
+                     if (!showQueue && ready.isNotEmpty()) {
+                         Text("На устройстве · ${formatBytes(ready.sumOf { it.totalBytes ?: it.downloadedBytes })}",
+                             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+diff --git a/iosApp/Configuration/Version.xcconfig b/iosApp/Configuration/Version.xcconfig
+index 3246aae..2859be9 100644
+--- a/iosApp/Configuration/Version.xcconfig
++++ b/iosApp/Configuration/Version.xcconfig
+@@ -1,2 +1,2 @@
+-CURRENT_PROJECT_VERSION=207
+-MARKETING_VERSION=1.0.48
++CURRENT_PROJECT_VERSION=208
++MARKETING_VERSION=1.0.49
