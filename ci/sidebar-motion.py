@@ -211,3 +211,7 @@ p.write_text(s)
 import subprocess
 changes = Path(__file__).with_name("pcore50.patch").resolve()
 subprocess.run(["patch", "--batch", "--fuzz=0", "--forward", "-p1", "-i", str(changes)], cwd=Path(sys.argv[1]), check=True)
+
+changes = Path(__file__).with_name("pcore51.patch").resolve()
+subprocess.run(["patch", "--batch", "--fuzz=0", "--forward", "-p1", "-i", str(changes)], cwd=Path(sys.argv[1]), check=True)
+subprocess.run([sys.executable, str(changes.with_name("brand51.py")), str(Path(sys.argv[1]))],check=True)
