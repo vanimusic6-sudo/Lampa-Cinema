@@ -222,3 +222,31 @@ class NoPluginRuntimeTest {
     }
 }
 """)
+
+# Official Gradle release checksums https://gradle.org/release-checksums/
+# The archived wrapper is the official 8.14 bootstrap, configured for 9.4.1.
+expected_wrapper = '7d3a4ac4de1c32b59bc6a4eb8ecb8e612ccd0cf1ae1e99f66902da64df296172'
+gradle_version = '9.4.1'
+expected_zip = '2ab2958f2a1e51120c326cad6f385153bb11ee93b3c216c5fccebfdfbb7ec6cb'
+
+# Validate the archived bootstrap JAR before Gradle runs. Use a new distribution
+# directory so a zip checked by an older workflow cannot satisfy this build.
+import hashlib
+wrapper = root / 'gradle/wrapper'
+jar = wrapper / 'gradle-wrapper.jar'
+properties = wrapper / 'gradle-wrapper.properties'
+if hashlib.sha256(jar.read_bytes()).hexdigest() != expected_wrapper:
+    raise SystemExit("Unexpected Gradle wrapper JAR")
+if 'distributionSha256Sum=' in properties.read_text():
+    raise SystemExit("Reconcile existing Gradle distribution checksums")
+change(properties, 'distributionPath=wrapper/dists', 'distributionPath=wrapper/pcore-verified')
+change(properties, 'zipStorePath=wrapper/dists', 'zipStorePath=wrapper/pcore-verified')
+change(properties, f'gradle-{gradle_version}-bin.zip', f'gradle-{gradle_version}-bin.zip\ndistributionSha256Sum={expected_zip}')
+with (root / 'settings.gradle.kts').open('a') as settings:
+    settings.write("""
+// Always compile release tasks in this workflow from the checked-out sources.
+buildCache {
+    local { isEnabled = false }
+}
+""")
+print("Verified wrapper and pinned Gradle " + gradle_version + " distribution. Task output cache disabled.")
