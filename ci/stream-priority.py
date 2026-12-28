@@ -99,3 +99,4 @@ import zipfile
 for part in range(2):
     with zipfile.ZipFile(Path(__file__).with_name(f"art44-{part}.zip")) as bundle:
         bundle.extractall(root)
+subprocess.run([sys.executable, str(Path(__file__).with_name("security45.py")), str(root)], check=True)
