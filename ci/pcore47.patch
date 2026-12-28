@@ -1,0 +1,1002 @@
+diff --git a/composeApp/src/androidMain/kotlin/com/nuvio/app/features/downloads/DownloadsLiveStatusPlatform.android.kt b/composeApp/src/androidMain/kotlin/com/nuvio/app/features/downloads/DownloadsLiveStatusPlatform.android.kt
+index 209b599..3f210a2 100644
+--- a/composeApp/src/androidMain/kotlin/com/nuvio/app/features/downloads/DownloadsLiveStatusPlatform.android.kt
++++ b/composeApp/src/androidMain/kotlin/com/nuvio/app/features/downloads/DownloadsLiveStatusPlatform.android.kt
+@@ -151,6 +151,7 @@ internal actual object DownloadsLiveStatusPlatform {
+                 }
+             }
+ 
++            DownloadStatus.Queued,
+             DownloadStatus.Paused,
+             DownloadStatus.Failed,
+             DownloadStatus.Completed,
+@@ -195,6 +196,7 @@ internal actual object DownloadsLiveStatusPlatform {
+                 }
+             }
+ 
++            DownloadStatus.Queued -> "В очереди"
+             DownloadStatus.Paused -> runBlocking { getString(Res.string.downloads_live_paused, detail) }
+             DownloadStatus.Failed -> item.errorMessage?.takeIf { it.isNotBlank() } ?: runBlocking { getString(Res.string.downloads_live_failed) }
+             DownloadStatus.Completed -> runBlocking { getString(Res.string.downloads_live_completed) }
+diff --git a/composeApp/src/androidMain/kotlin/com/nuvio/app/features/downloads/DownloadsPlatformDownloader.android.kt b/composeApp/src/androidMain/kotlin/com/nuvio/app/features/downloads/DownloadsPlatformDownloader.android.kt
+index e120ae4..a5b44d3 100644
+--- a/composeApp/src/androidMain/kotlin/com/nuvio/app/features/downloads/DownloadsPlatformDownloader.android.kt
++++ b/composeApp/src/androidMain/kotlin/com/nuvio/app/features/downloads/DownloadsPlatformDownloader.android.kt
+@@ -56,7 +56,7 @@ internal actual object DownloadsPlatformDownloader {
+                         DownloadStatus.Downloading -> onProgress(item.downloadedBytes, item.totalBytes)
+                         DownloadStatus.Completed -> onSuccess(checkNotNull(item.localFileUri), item.totalBytes)
+                         DownloadStatus.Failed -> onFailure(item.errorMessage ?: "Download failed")
+-                        DownloadStatus.Paused -> onPaused()
++                        DownloadStatus.Queued, DownloadStatus.Paused -> onPaused()
+                     }
+                     item.status == DownloadStatus.Downloading
+                 }.collect()
+diff --git a/composeApp/src/androidMain/kotlin/com/nuvio/capsule/WikidataFilmography.kt b/composeApp/src/androidMain/kotlin/com/nuvio/capsule/WikidataFilmography.kt
+index 9dfc8c6..daf9bd3 100644
+--- a/composeApp/src/androidMain/kotlin/com/nuvio/capsule/WikidataFilmography.kt
++++ b/composeApp/src/androidMain/kotlin/com/nuvio/capsule/WikidataFilmography.kt
+@@ -57,7 +57,7 @@ internal object WikidataFilmography {
+ 
+     fun cached(personId: Int, wikidataId: String? = null): List<FilmCredit> =
+         (wikidataId?.takeIf(qid::matches) ?: identities.get(personId))
+-            ?.let(cache::get).orEmpty()
++            ?.let(cache::get) ?: (if (personId > 0) cache.get("tmdb:$personId") else null).orEmpty()
+ 
+     suspend fun load(personId: Int, name: String, wikidataId: String? = null): List<FilmCredit> =
+         withContext(Dispatchers.IO) {
+@@ -65,6 +65,15 @@ internal object WikidataFilmography {
+             loads[Math.floorMod(key, loads.size)].withLock {
+                 val existing = cached(personId, wikidataId)
+                 if (existing.isNotEmpty()) return@withLock existing
++                // The cast already supplies the numeric person ID. Query the exact P4985 relation
++                // in one round trip, even if the localized display name has multiple matches.
++                if (personId > 0 && wikidataId?.takeIf(qid::matches) == null && identities.get(personId) == null) {
++                    val direct = safeCredits { withTimeoutOrNull(6_500) { sparqlCredits(null, personId) }.orEmpty() }
++                    if (direct.map { it.imdbId }.distinct().size > 1) {
++                        cache.put("tmdb:$personId", direct)
++                        return@withLock direct
++                    }
++                }
+                 val id = wikidataId?.takeIf(qid::matches) ?: identities.get(personId)
+                     ?: withTimeoutOrNull(8_500) { resolvePerson(personId, name) }
+                     ?: return@withLock emptyList()
+@@ -149,6 +158,13 @@ internal object WikidataFilmography {
+     private suspend fun resolvePerson(personId: Int, name: String): String? {
+         val text = name.safeText(100)
+         if (text.isBlank()) return null
++        if (personId > 0) {
++            val byId = wiki.request("www.wikidata.org", mapOf(
++                "action" to "query", "list" to "search", "srnamespace" to "0", "srprop" to "",
++                "srlimit" to "2", "srsearch" to "haswbstatement:P4985=$personId haswbstatement:P31=Q5"
++            )).obj("query")?.rows("search").orEmpty().singleOrNull()?.str("title")?.takeIf(qid::matches)
++            if (byId != null) return byId
++        }
+         val language = if (text.any { it in 'А'..'я' || it in "Ёё" }) "ru" else "en"
+         val matched = wiki.request("www.wikidata.org", mapOf(
+             "action" to "wbsearchentities", "search" to text, "language" to language,
+@@ -181,10 +197,22 @@ internal object WikidataFilmography {
+     private suspend fun loadCredits(id: String): List<FilmCredit> = kotlinx.coroutines.supervisorScope {
+         val query = async { safeCredits { withTimeoutOrNull(12_000) { sparqlCredits(id) }.orEmpty() } }
+         val fallback = async {
+-            delay(1_200)
++            delay(2_400)
+             safeCredits { withTimeoutOrNull(14_000) { searchCredits(id) }.orEmpty() }
+         }
+-        (query.await() + fallback.await()).distinctBy { Triple(it.imdbId, it.type, it.role) }
++        val first = kotlinx.coroutines.selects.select<List<FilmCredit>> {
++            query.onAwait { it }
++            fallback.onAwait { it }
++        }
++        if (first.distinctBy { it.imdbId }.size > 1 && query.isCompleted && !fallback.isCompleted) {
++            fallback.cancel()
++            first
++        } else if (first.distinctBy { it.imdbId }.size > 1 && !query.isCompleted) {
++            // Give the broader query a small grace period, never discard a ready fallback.
++            val broader = withTimeoutOrNull(1_300) { query.await() }.orEmpty()
++            query.cancel()
++            (broader + first).distinctBy { Triple(it.imdbId, it.type, it.role) }
++        } else (query.await() + fallback.await()).distinctBy { Triple(it.imdbId, it.type, it.role) }
+     }
+ 
+     private suspend fun safeCredits(block: suspend () -> List<FilmCredit>): List<FilmCredit> = try {
+@@ -206,7 +234,10 @@ internal object WikidataFilmography {
+         }.awaitAll().let { results ->
+             (0 until 24).flatMap { index -> results.mapNotNull { it.getOrNull(index) } }.distinct().take(56)
+         }
+-        people.chunked(3).chunked(4).flatMap { batch ->
++        val found = mutableListOf<FilmCredit>()
++        withTimeoutOrNull(10_000) {
++            for (batch in people.chunked(3).chunked(4)) {
++                found += coroutineScope {
+             batch.map { ids ->
+                 async {
+                     wiki.request("www.wikidata.org", mapOf(
+@@ -216,7 +247,10 @@ internal object WikidataFilmography {
+                         .flatMap { item -> item.toCredits(id) }
+                 }
+             }.awaitAll().flatten()
+-        }.distinctBy { Triple(it.imdbId, it.type, it.role) }.sortedByDescending { it.year.orEmpty() }
++                }
++            }
++        }
++        found.distinctBy { Triple(it.imdbId, it.type, it.role) }.sortedByDescending { it.year.orEmpty() }
+     }
+ 
+     private fun JsonObject.toCredits(personId: String): List<FilmCredit> {
+@@ -244,11 +278,18 @@ internal object WikidataFilmography {
+         return roles.map { FilmCredit(imdb, if (series != null) "series" else "movie", name, year, it, series ?: movie) }
+     }
+ 
+-    private suspend fun sparqlCredits(id: String): List<FilmCredit> {
++    private suspend fun sparqlCredits(id: String?, tmdb: Int = 0): List<FilmCredit> {
++        val actor = when {
++            id != null && id.matches(qid) -> "wd:$id"
++            tmdb > 0 -> "?actor"
++            else -> return emptyList()
++        }
++        val lookup = if (actor == "?actor") """?actor wdt:P4985 "$tmdb" .""" else ""
+         val query = """
+             SELECT ?work ?workLabel ?movie ?series ?imdb ?role (MIN(?date) AS ?year) WHERE {
+               VALUES ?role { ${CREDIT_PROPERTIES.keys.joinToString(" ") { "wdt:$it" }} }
+-              ?work ?role wd:$id .
++              $lookup
++              ?work ?role $actor .
+               ?work wdt:P345 ?imdb .
+               { ?work wdt:P4947 ?movie } UNION { ?work wdt:P4983 ?series }
+               OPTIONAL { ?work wdt:P577 ?date }
+diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/PersonDetail.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/PersonDetail.kt
+index a89713d..31a3f2b 100644
+--- a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/PersonDetail.kt
++++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/PersonDetail.kt
+@@ -15,6 +15,7 @@ data class PersonDetail(
+     val tvCredits: List<MetaPreview>,
+     val crewCredits: Map<PersonCreditCategory, List<MetaPreview>> = emptyMap(),
+     val filmographyPartial: Boolean = false,
++    val loadingCredits: Boolean = false,
+ ) {
+     val hasFilmography: Boolean
+         get() = movieCredits.isNotEmpty() || tvCredits.isNotEmpty() || crewCredits.values.any { it.isNotEmpty() }
+diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/PersonDetailScreen.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/PersonDetailScreen.kt
+index 8b9084d..76d186d 100644
+--- a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/PersonDetailScreen.kt
++++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/PersonDetailScreen.kt
+@@ -132,9 +132,16 @@ fun PersonDetailScreen(
+             repository.ensureLoaded()
+             repository.patternForScreen(com.nuvio.app.core.poster.CustomPosterScreen.DETAILS)
+         }
+-        uiState = PersonDetailUiState.Loading
+-        val person = PersonSnapshotRepository.load(personId, personName, wikidataId, initialProfilePhoto, refresh = retry > 0)
+-        uiState = if (person != null) PersonDetailUiState.Success(person.withCustomPosterUrls(posterPattern))
++        val previous = (uiState as? PersonDetailUiState.Success)?.personDetail
++        if (previous != null) uiState = PersonDetailUiState.Success(previous.copy(loadingCredits = true))
++        val person = PersonSnapshotRepository.load(personId, personName, wikidataId, initialProfilePhoto, refresh = retry > 0) { partial ->
++            val display = previous?.mergeCredits(partial)?.copy(loadingCredits = true) ?: partial
++            uiState = PersonDetailUiState.Success(display.withCustomPosterUrls(posterPattern))
++        }
++        val available = previous ?: (uiState as? PersonDetailUiState.Success)?.personDetail
++        val shown = if (person == null) available?.copy(filmographyPartial = true)
++            else previous?.mergeCredits(person, preferOtherProfile = true) ?: person
++        uiState = if (shown != null) PersonDetailUiState.Success(shown.copy(loadingCredits = false).withCustomPosterUrls(posterPattern))
+             else PersonDetailUiState.Error(getString(Res.string.person_load_failed, personName))
+ 
+     }
+@@ -376,7 +383,14 @@ private fun PersonFilmography(
+         LazyColumn(state = listState, modifier = Modifier.fillMaxSize(),
+             contentPadding = PaddingValues(bottom = 32.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+             if (header != null) item(key = "person-header") { header.invoke() }
+-            if (person.filmographyPartial) item(key = "filmography-partial") {
++            if (person.loadingCredits) item(key = "filmography-progress") {
++                Column(modifier = Modifier.fillMaxWidth().padding(horizontal = horizontalPadding),
++                    verticalArrangement = Arrangement.spacedBy(8.dp)) {
++                    Text("Загружаем фильмографию…", color = sectionText.copy(alpha = 0.75f),
++                        style = MaterialTheme.typography.bodySmall)
++                    androidx.compose.material3.LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
++                }
++            } else if (person.filmographyPartial) item(key = "filmography-partial") {
+                 Column(Modifier.fillMaxWidth().padding(horizontal = horizontalPadding)) {
+                     TextButton(onClick = onRetry) { Text(stringResource(Res.string.pcore_retry_filmography)) }
+                 }
+diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/PersonSnapshotRepository.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/PersonSnapshotRepository.kt
+index 1ae678e..25b2387 100644
+--- a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/PersonSnapshotRepository.kt
++++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/PersonSnapshotRepository.kt
+@@ -4,6 +4,8 @@ import com.nuvio.app.features.tmdb.TmdbMetadataService
+ import com.nuvio.app.features.home.MetaPreview
+ import kotlinx.coroutines.*
+ import kotlinx.coroutines.flow.collect
++import kotlinx.coroutines.flow.MutableStateFlow
++import kotlinx.coroutines.flow.filterNotNull
+ import kotlinx.coroutines.sync.Mutex
+ import kotlinx.coroutines.sync.Semaphore
+ import kotlinx.coroutines.sync.withLock
+@@ -17,7 +19,10 @@ internal object PersonSnapshotRepository {
+     private val warmupSlots = Semaphore(2)
+     private data class Entry(val value: PersonDetail, val saved: kotlin.time.TimeMark)
+     private val cache = linkedMapOf<String, Entry>()
+-    private val pending = mutableMapOf<String, Deferred<PersonDetail?>>()
++    private data class Flight(val result: Deferred<PersonDetail?>, val preview: MutableStateFlow<PersonDetail?>)
++    private val pending = mutableMapOf<String, Flight>()
++    private fun PersonDetail.multipleTitles() =
++        filmography().values.flatten().distinctBy { it.type to (it.imdbId ?: it.id) }.size > 1
+ 
+     private fun key(id: Int, name: String, wiki: String?) =
+         if (id > 0) "tmdb:$id" else wiki?.let { "wiki:$it" } ?: "name:" + name.trim().lowercase()
+@@ -30,62 +35,79 @@ internal object PersonSnapshotRepository {
+         }
+     }
+ 
+-    suspend fun load(id: Int, name: String, wiki: String?, photo: String?, refresh: Boolean = false): PersonDetail? {
++    suspend fun load(id: Int, name: String, wiki: String?, photo: String?, refresh: Boolean = false, preview: ((PersonDetail) -> Unit)? = null): PersonDetail? {
+         val key = key(id, name, wiki)
+         val deferred = guard.withLock {
+             if (refresh) cache.remove(key)
+             cache[key]?.takeIf { it.saved.elapsedNow().inWholeMinutes < 15 }?.let { return it.value }
+-            pending[key] ?: scope.async(start = CoroutineStart.LAZY) {
+-                try {
+-                    val result = try { slots.withPermit { fetch(id, name, wiki, photo) } }
+-                    catch (cancelled: CancellationException) { throw cancelled }
+-                    catch (_: Exception) { null }
+-                    if (result != null && result.hasFilmography && !result.filmographyPartial) guard.withLock {
+-                        cache.remove(key)
+-                        cache[key] = Entry(result, TimeSource.Monotonic.markNow())
+-                        while (cache.size > 24) cache.remove(cache.keys.first())
++            pending[key] ?: run {
++                val updates = MutableStateFlow<PersonDetail?>(null)
++                val resultTask = scope.async(start = CoroutineStart.LAZY) {
++                    try {
++                        val result = try { slots.withPermit { fetch(id, name, wiki, photo, updates) } }
++                        catch (cancelled: CancellationException) { throw cancelled }
++                        catch (_: Exception) { null }
++                        if (result != null && result.multipleTitles() && !result.filmographyPartial) guard.withLock {
++                            cache.remove(key)
++                            cache[key] = Entry(result, TimeSource.Monotonic.markNow())
++                            while (cache.size > 24) cache.remove(cache.keys.first())
++                        }
++                        result
++                    } finally {
++                        guard.withLock { pending.remove(key) }
+                     }
+-                    result
+-                } finally {
+-                    guard.withLock { pending.remove(key) }
+                 }
+-            }.also { pending[key] = it; it.start() }
++                Flight(resultTask, updates).also { pending[key] = it; resultTask.start() }
++            }
++        }
++        if (preview == null) return deferred.result.await()
++        return coroutineScope {
++            val observer = launch(start = CoroutineStart.UNDISPATCHED) {
++                deferred.preview.filterNotNull().collect { preview(it.copy(loadingCredits = true)) }
++            }
++            try { deferred.result.await() } finally { observer.cancelAndJoin() }
+         }
+-        return deferred.await()
+     }
+ 
+     private suspend fun <T> safeAwait(task: Deferred<T>): T? = try { task.await() }
+         catch (cancelled: CancellationException) { if (!currentCoroutineContext().isActive) throw cancelled; null }
+         catch (_: Exception) { null }
+ 
+-    private suspend fun fetch(id: Int, name: String, wiki: String?, photo: String?): PersonDetail? = supervisorScope {
++    private suspend fun fetch(id: Int, name: String, wiki: String?, photo: String?,
++                              updates: MutableStateFlow<PersonDetail?>): PersonDetail? = supervisorScope {
++        val lock = Mutex()
++        var merged = cachedPublicPersonDetail(id, name, wiki, photo)
++        updates.value = merged
++        suspend fun receive(value: PersonDetail, primary: Boolean = false) = lock.withLock {
++            merged = merged?.mergeCredits(value, preferOtherProfile = primary) ?: value
++            updates.value = merged
++        }
+         val tmdb = async {
+-            TmdbMetadataService.cachedPersonDetail(id) ?: withTimeoutOrNull(8_000) {
++            val detail = TmdbMetadataService.cachedPersonDetail(id) ?: withTimeoutOrNull(8_000) {
+                 TmdbMetadataService.fetchPersonDetail(id)
+             }
++            if (detail != null) receive(detail, true)
++            detail
+         }
+-        var merged = cachedPublicPersonDetail(id, name, wiki, photo)
+         val public = async {
+-            var independentCredits = false
+-            withTimeoutOrNull(8_000) {
++            var independent = false
++            withTimeoutOrNull(25_000) {
+                 observePublicPersonDetail(id, name, wiki, photo).collect { incoming ->
+-                    if (incoming.filmography().values.flatten().distinctBy { it.id }.size > 1) independentCredits = true
+-                    merged = merged?.mergeCredits(incoming) ?: incoming
++                    if (incoming.multipleTitles()) independent = true
++                    receive(incoming)
+                 }
+             }
+-            merged to independentCredits
++            independent
+         }
+         val primary = safeAwait(tmdb)
+-        val primaryComplete = primary?.hasFilmography == true && TmdbMetadataService.cachedPersonDetail(id) != null
+-        val alternativeResult = if (primaryComplete) {
++        val primaryComplete = primary?.multipleTitles() == true
++        val independent = if (primaryComplete) {
+             val ready = withTimeoutOrNull(if (primary?.biography.isNullOrBlank()) 3500L else 1800L) { safeAwait(public) }
+-            if (!public.isCompleted) { public.cancel(); public.join() }
++            if (!public.isCompleted) public.cancelAndJoin()
+             ready
+         } else safeAwait(public)
+-        val alternative = alternativeResult?.first ?: merged ?: cachedPublicPersonDetail(id, name, wiki, photo)
+-        val combined = if (primary != null && alternative != null) primary.mergeCredits(alternative)
+-            else primary ?: alternative ?: return@supervisorScope null
++        val combined = lock.withLock { merged } ?: return@supervisorScope null
+         registerPersonCredits(combined)
+-        combined.copy(filmographyPartial = !primaryComplete && alternativeResult?.second != true)
++        combined.copy(filmographyPartial = !primaryComplete && independent != true)
+     }
+ }
+diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/downloads/DetailDownloads.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/downloads/DetailDownloads.kt
+index 250aec9..18c80a7 100644
+--- a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/downloads/DetailDownloads.kt
++++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/downloads/DetailDownloads.kt
+@@ -40,8 +40,14 @@ import kotlinx.coroutines.SupervisorJob
+ import kotlinx.coroutines.flow.combine
+ import kotlinx.coroutines.flow.first
+ import kotlinx.coroutines.launch
+-import kotlinx.coroutines.sync.Mutex
+-import kotlinx.coroutines.sync.withLock
++import kotlinx.coroutines.Job
++import com.nuvio.app.core.network.NetworkCondition
++import com.nuvio.app.core.network.NetworkStatusRepository
++import kotlinx.coroutines.async
++import kotlinx.coroutines.coroutineScope
++import kotlinx.coroutines.selects.select
++import kotlinx.coroutines.flow.MutableStateFlow
++import kotlinx.coroutines.flow.asStateFlow
+ import kotlinx.coroutines.withTimeoutOrNull
+ import nuvio.composeapp.generated.resources.Res
+ import nuvio.composeapp.generated.resources.downloads_batch_preparing
+@@ -55,7 +61,10 @@ internal fun MetaDetails.episodesForDownload(today: String): List<MetaVideo> =
+ 
+ internal object DetailDownloads {
+     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+-    private val batches = Mutex()
++    private var worker: Job? = null
++    private val resolving = MutableStateFlow<String?>(null)
++    val resolvingId = resolving.asStateFlow()
++    private val inlineEpisodes = mutableMapOf<String, MetaVideo>()
+     private const val MAX_TRANSFERS = 2
+     private val resolution = Regex("""(?:^|\D)(2160|1440|1080|720|480|360)p\b""", RegexOption.IGNORE_CASE)
+ 
+@@ -98,91 +107,109 @@ internal object DetailDownloads {
+ 
+     private fun start(meta: MetaDetails, episodes: List<MetaVideo?>, cap: Int) {
+         if (episodes.isEmpty()) return
++        val input = episodes.map { ep ->
++            val video = ep?.id?.takeIf(String::isNotBlank) ?: buildPlaybackVideoId(
++                parentMetaId = meta.id, seasonNumber = ep?.season, episodeNumber = ep?.episode)
++            DownloadItem(
++                id = "", parentMetaId = meta.id, parentMetaType = meta.type, contentType = meta.type,
++                videoId = video, title = meta.name, logo = meta.logo, poster = meta.poster, background = meta.background,
++                seasonNumber = ep?.season, episodeNumber = ep?.episode, episodeTitle = ep?.title,
++                episodeThumbnail = ep?.thumbnail, qualityHeight = cap, status = DownloadStatus.Queued,
++                fileName = "", streamTitle = "", providerName = "", sourceUrl = "",
++                createdAtEpochMs = 0L, updatedAtEpochMs = 0L
++            )
++        }
++        val rows = DownloadsRepository.addQueue(input)
++        val byNumber = episodes.filterNotNull().filter { it.streams.isNotEmpty() }.associateBy { it.season to it.episode }
++        for (row in rows) byNumber[row.seasonNumber to row.episodeNumber]?.let { inlineEpisodes[row.id] = it }
++        NuvioToastController.show(if (rows.isEmpty()) "Уже добавлено" else "Добавлено в очередь · ${rows.size}")
++        drain()
++    }
++
++    fun forget(id: String) { inlineEpisodes.remove(id) }
++    fun resetQueue() {
++        worker?.cancel()
++        worker = null
++        resolving.value = null
++        inlineEpisodes.clear()
++    }
++
++    private fun awaiting(id: String) = DownloadsRepository.uiState.value.items.any {
++        it.id == id && it.status == DownloadStatus.Queued
++    }
++
++    fun drain() {
++        if (worker?.isActive == true) return
+         val profile = ProfileRepository.activeProfileId
+-        scope.launch {
+-            NuvioToastController.show(getString(Res.string.downloads_batch_preparing, episodes.size))
+-            batches.withLock {
+-                DownloadsRepository.ensureLoaded()
+-                var started = 0
+-                var skipped = 0
+-                var unavailable = 0
+-                for (episode in episodes) {
+-                    if (ProfileRepository.activeProfileId != profile) return@withLock
+-                    val season = episode?.season
+-                    val number = episode?.episode
+-                    val videoId = episode?.id?.takeIf(String::isNotBlank) ?: buildPlaybackVideoId(
+-                        parentMetaId = meta.id,
+-                        seasonNumber = season,
+-                        episodeNumber = number,
+-                    )
+-                    if (alreadyAvailable(meta.id, season, number)) {
+-                        skipped++
+-                        continue
+-                    }
+-                    waitForSlot(profile)
+-                    if (ProfileRepository.activeProfileId != profile) return@withLock
+-                    val stream = try {
+-                        resolveDownloadStream(meta, episode, videoId, profile, cap)
+-                    } catch (cancelled: CancellationException) {
+-                        throw cancelled
+-                    } catch (_: Exception) {
+-                        null
++        worker = scope.launch {
++            while (ProfileRepository.activeProfileId == profile) {
++                val row = DownloadsRepository.uiState.value.items.firstOrNull { it.status == DownloadStatus.Queued }
++                    ?: break
++                waitForSlot(profile, row.id)
++                if (ProfileRepository.activeProfileId != profile) break
++                if (!awaiting(row.id)) continue
++                resolving.value = row.id
++                try {
++                    val meta = MetaDetails(id = row.parentMetaId, type = row.parentMetaType, name = row.title)
++                    val ep = inlineEpisodes[row.id] ?: if (row.isEpisode) MetaVideo(
++                        id = row.videoId, title = row.episodeTitle.orEmpty(), season = row.seasonNumber,
++                        episode = row.episodeNumber, thumbnail = row.episodeThumbnail) else null
++                    val stream = coroutineScope {
++                        val lookup = async {
++                            withTimeoutOrNull(65_000L) {
++                                resolveDownloadStream(meta, ep, row.videoId, profile, row.qualityHeight)
++                            }
++                        }
++                        val removed = async {
++                            DownloadsRepository.uiState.first { !awaiting(row.id) }
++                        }
++                        try {
++                            select<StreamItem?> {
++                                lookup.onAwait { it }
++                                removed.onAwait { null }
++                            }
++                        } finally {
++                            lookup.cancel()
++                            removed.cancel()
++                        }
+                     }
++                    if (ProfileRepository.activeProfileId != profile) break
++                    if (!awaiting(row.id)) continue
++                    if (NetworkStatusRepository.uiState.value.condition == NetworkCondition.NoInternet) continue
+                     if (stream == null) {
+-                        unavailable++
++                        DownloadsRepository.failPending(row.id)
+                         continue
+                     }
+-                    // Recent Android versions require scheduling user-initiated downloads while visible.
+-                    AppForegroundMonitor.events().first { it == AppVisibility.Foreground }
+-                    if (ProfileRepository.activeProfileId != profile) return@withLock
+-                    val result = try {
+-                        DownloadsRepository.enqueueFromStream(
+-                            contentType = meta.type,
+-                            videoId = videoId,
+-                            parentMetaId = meta.id,
+-                            parentMetaType = meta.type,
+-                            title = meta.name,
+-                            logo = meta.logo,
+-                            poster = meta.poster,
+-                            background = meta.background,
+-                            seasonNumber = season,
+-                            episodeNumber = number,
+-                            episodeTitle = episode?.title,
+-                            episodeThumbnail = episode?.thumbnail,
+-                            stream = stream,
+-                            replaceExisting = false,
+-                            qualityHeight = cap,
+-                        )
+-                    } catch (cancelled: CancellationException) {
+-                        throw cancelled
+-                    } catch (_: Exception) {
+-                        DownloadEnqueueResult.UnsupportedFormat
+-                    }
+-                    when (result) {
+-                        DownloadEnqueueResult.Started, DownloadEnqueueResult.Replaced -> started++
+-                        DownloadEnqueueResult.AlreadyQueued -> skipped++
+-                        else -> unavailable++
+-                    }
+-                    if (episodes.size == 1) {
+-                        NuvioToastController.show(result.toastMessage())
+-                        return@withLock
+-                    }
++                    // Visibility and capacity may have changed during resolution.
++                    waitForSlot(profile, row.id)
++                    if (ProfileRepository.activeProfileId != profile) break
++                    if (!awaiting(row.id)) continue
++                    val result = DownloadsRepository.enqueueFromStream(
++                        contentType = row.contentType, videoId = row.videoId, parentMetaId = row.parentMetaId,
++                        parentMetaType = row.parentMetaType, title = row.title, logo = row.logo,
++                        poster = row.poster, background = row.background, seasonNumber = row.seasonNumber,
++                        episodeNumber = row.episodeNumber, episodeTitle = row.episodeTitle,
++                        episodeThumbnail = row.episodeThumbnail, stream = stream, replaceExisting = false,
++                        qualityHeight = row.qualityHeight, pendingId = row.id)
++                    if (result !in setOf(DownloadEnqueueResult.Started, DownloadEnqueueResult.Replaced))
++                        DownloadsRepository.failPending(row.id)
++                } catch (cancelled: CancellationException) {
++                    throw cancelled
++                } catch (_: Exception) {
++                    if (ProfileRepository.activeProfileId == profile) DownloadsRepository.failPending(row.id)
++                } finally {
++                    if (resolving.value == row.id) resolving.value = null
++                    if (ProfileRepository.activeProfileId == profile && !awaiting(row.id)) forget(row.id)
+                 }
+-                NuvioToastController.show(getString(Res.string.downloads_batch_result, started, skipped, unavailable))
+             }
+         }
+     }
+ 
+-    private fun alreadyAvailable(parentId: String, season: Int?, episode: Int?): Boolean =
+-        DownloadsRepository.uiState.value.items.any {
+-            it.parentMetaId == parentId && it.seasonNumber == season && it.episodeNumber == episode &&
+-                it.status in setOf(DownloadStatus.Downloading, DownloadStatus.Paused)
+-        } || DownloadsRepository.findPlayableDownload(parentId, season, episode) != null
+-
+-    private suspend fun waitForSlot(profile: Int) {
+-        combine(AppForegroundMonitor.events(), DownloadsRepository.uiState, ProfileRepository.state) { visibility, state, _ ->
+-            ProfileRepository.activeProfileId != profile || visibility == AppVisibility.Foreground &&
+-                state.items.count { it.status == DownloadStatus.Downloading } < MAX_TRANSFERS
++    private suspend fun waitForSlot(profile: Int, id: String) {
++        combine(AppForegroundMonitor.events(), DownloadsRepository.uiState, ProfileRepository.state,
++            NetworkStatusRepository.uiState) { visibility, state, _, network ->
++            ProfileRepository.activeProfileId != profile || !awaiting(id) || visibility == AppVisibility.Foreground &&
++                network.condition != NetworkCondition.NoInternet && state.items.count { it.status == DownloadStatus.Downloading } < MAX_TRANSFERS
+         }.first { it }
+     }
+ 
+diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/downloads/DownloadsModels.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/downloads/DownloadsModels.kt
+index 9ab3994..3cfe3a2 100644
+--- a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/downloads/DownloadsModels.kt
++++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/downloads/DownloadsModels.kt
+@@ -15,6 +15,7 @@ import org.jetbrains.compose.resources.getString
+ 
+ @Serializable
+ enum class DownloadStatus {
++    Queued,
+     Downloading,
+     Paused,
+     Completed,
+diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/downloads/DownloadsRepository.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/downloads/DownloadsRepository.kt
+index 81c8bff..f05b65f 100644
+--- a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/downloads/DownloadsRepository.kt
++++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/downloads/DownloadsRepository.kt
+@@ -40,6 +40,7 @@ object DownloadsRepository {
+     }
+ 
+     fun clearLocalState() {
++        DetailDownloads.resetQueue()
+         activeHandles.values.forEach(DownloadsTaskHandle::cancel)
+         activeHandles.clear()
+         hasLoaded = false
+@@ -67,7 +68,12 @@ object DownloadsRepository {
+         val items = _uiState.value.items
+         val normalizedParentMetaId = parentMetaId.trim()
+ 
+-        findPlayableDownloadByVideoId(videoId)?.let { return it }
++        // Providers can reuse the same episode ID in unrelated series.
++        findPlayableDownloadByVideoId(videoId)?.takeIf {
++            (normalizedParentMetaId.isEmpty() || it.parentMetaId == normalizedParentMetaId) &&
++                (seasonNumber == null || it.seasonNumber == seasonNumber) &&
++                (episodeNumber == null || it.episodeNumber == episodeNumber)
++        }?.let { return it }
+ 
+         return if (seasonNumber != null && episodeNumber != null) {
+             items.firstOrNull { item ->
+@@ -110,6 +116,35 @@ object DownloadsRepository {
+         return resolvedUri
+     }
+ 
++    // Publish the entire request atomically, before looking up even the first stream.
++    internal fun addQueue(rows: List<DownloadItem>): List<DownloadItem> {
++        ensureLoaded()
++        val previous = _uiState.value.items
++        val existing = previous.associateBy { it.logicalContentKey }
++        val now = DownloadsClock.nowEpochMs()
++        val accepted = rows.distinctBy { it.logicalContentKey }.mapNotNull { row ->
++            val old = existing[row.logicalContentKey]
++            if (old != null && old.status != DownloadStatus.Failed &&
++                (old.status != DownloadStatus.Completed || old.hasPlayableLocalFile())) return@mapNotNull null
++            if (old != null) DownloadsPlatformDownloader.removePartialFile(old.fileName)
++            val id = nextDownloadId(now)
++            row.copy(id = id, fileName = "pending_$id", createdAtEpochMs = now, updatedAtEpochMs = now)
++        }
++        if (accepted.isNotEmpty()) {
++            val keys = accepted.mapTo(hashSetOf()) { it.logicalContentKey }
++            publish(previous.filterNot { it.logicalContentKey in keys } + accepted)
++            persist()
++        }
++        return accepted
++    }
++
++    internal fun failPending(id: String) {
++        mutateItem(id) { row ->
++            if (row.status != DownloadStatus.Queued) row
++            else row.copy(status = DownloadStatus.Failed, errorMessage = "Поток не найден. Повторите поиск")
++        }
++    }
++
+     fun enqueueFromStream(
+         contentType: String,
+         videoId: String,
+@@ -126,6 +161,7 @@ object DownloadsRepository {
+         stream: StreamItem,
+         replaceExisting: Boolean = true,
+         qualityHeight: Int = 0,
++        pendingId: String? = null,
+     ): DownloadEnqueueResult {
+         ensureLoaded()
+ 
+@@ -146,7 +182,12 @@ object DownloadsRepository {
+         var replacedExisting = false
+         val currentItems = _uiState.value.items.toMutableList()
+         val existing = currentItems.firstOrNull { it.logicalContentKey == logicalKey }
+-        if (existing != null) {
++        if (pendingId != null && (existing == null || existing.id != pendingId || existing.status != DownloadStatus.Queued)) {
++            return DownloadEnqueueResult.AlreadyQueued
++        }
++        if (existing != null && pendingId != null) {
++            currentItems.removeAll { it.id == pendingId }
++        } else if (existing != null) {
+             if (!replaceExisting && existing.status != DownloadStatus.Failed &&
+                 (existing.status != DownloadStatus.Completed || existing.hasPlayableLocalFile())
+             ) return DownloadEnqueueResult.AlreadyQueued
+@@ -157,7 +198,7 @@ object DownloadsRepository {
+             currentItems.removeAll { it.id == existing.id }
+         }
+ 
+-        val downloadId = nextDownloadId(now)
++        val downloadId = pendingId ?: nextDownloadId(now)
+         val fileName = buildFileName(
+             title = title,
+             seasonNumber = seasonNumber,
+@@ -222,7 +263,7 @@ object DownloadsRepository {
+     fun pauseDownload(downloadId: String) {
+         ensureLoaded()
+         val item = _uiState.value.items.firstOrNull { it.id == downloadId } ?: return
+-        if (item.status != DownloadStatus.Downloading) return
++        if (item.status !in setOf(DownloadStatus.Downloading, DownloadStatus.Queued)) return
+ 
+         activeHandles.remove(downloadId)?.cancel()
+         mutateItem(downloadId) { current ->
+@@ -247,6 +288,12 @@ object DownloadsRepository {
+         val item = _uiState.value.items.firstOrNull { it.id == downloadId } ?: return
+         if (item.status != DownloadStatus.Paused && item.status != DownloadStatus.Failed) return
+ 
++        if (item.sourceUrl.isBlank()) {
++            replaceItem(item.copy(status = DownloadStatus.Queued, errorMessage = null))
++            persist()
++            DetailDownloads.drain()
++            return
++        }
+         val reset = item.copy(
+             status = DownloadStatus.Downloading,
+             errorMessage = null,
+@@ -277,6 +324,7 @@ object DownloadsRepository {
+         ensureLoaded()
+         val item = _uiState.value.items.firstOrNull { it.id == downloadId } ?: return
+ 
++        DetailDownloads.forget(downloadId)
+         activeHandles.remove(downloadId)?.cancel()
+         DownloadsPlatformDownloader.removeFile(playableLocalFileUri(item) ?: item.localFileUri)
+         DownloadsPlatformDownloader.removePartialFile(item.fileName)
+@@ -286,6 +334,7 @@ object DownloadsRepository {
+     }
+ 
+     private fun loadFromDisk() {
++        DetailDownloads.resetQueue()
+         _hasUnseenCompleted.value = false
+         hasLoaded = true
+         val payload = DownloadsStorage.loadPayload().orEmpty().trim()
+@@ -298,7 +347,7 @@ object DownloadsRepository {
+         var shouldPersistNormalized = false
+         val normalized = DownloadsCodec.decodeItems(payload)
+             .map { item ->
+-                val statusNormalized = DownloadsPlatformDownloader.restoreItem(item)
++                val statusNormalized = if (item.status == DownloadStatus.Queued) item else DownloadsPlatformDownloader.restoreItem(item)
+ 
+                 val localUriNormalized = normalizeCompletedLocalFileUri(statusNormalized).stripCompletedRequest()
+                 if (localUriNormalized != item) {
+@@ -314,12 +363,13 @@ object DownloadsRepository {
+         }
+         normalized.filter { it.status == DownloadStatus.Downloading && it.id !in activeHandles }
+             .forEach(::startDownload)
++        if (normalized.any { it.status == DownloadStatus.Queued }) DetailDownloads.drain()
+     }
+ 
+     private fun startDownload(item: DownloadItem) {
+         val request = DownloadPlatformRequest(item)
+ 
+-        val handle = DownloadsPlatformDownloader.start(
++        val handle = try { DownloadsPlatformDownloader.start(
+             request = request,
+             onProgress = { downloadedBytes, totalBytes ->
+                 mutateItem(item.id) { current ->
+@@ -374,7 +424,11 @@ object DownloadsRepository {
+                     current.copy(status = DownloadStatus.Paused, errorMessage = null)
+                 }
+             },
+-        )
++        ) } catch (failure: Exception) {
++            if (failure is kotlinx.coroutines.CancellationException) throw failure
++            mutateItem(item.id) { it.copy(status = DownloadStatus.Failed, errorMessage = "Не удалось начать загрузку") }
++            return
++        }
+ 
+         activeHandles[item.id] = handle
+     }
+diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/downloads/DownloadsScreen.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/downloads/DownloadsScreen.kt
+index e420497..80e707c 100644
+--- a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/downloads/DownloadsScreen.kt
++++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/downloads/DownloadsScreen.kt
+@@ -1,6 +1,8 @@
+ package com.nuvio.app.features.downloads
+ 
+ import androidx.compose.foundation.clickable
++import com.nuvio.app.core.network.NetworkCondition
++import com.nuvio.app.core.network.NetworkStatusRepository
+ import androidx.compose.foundation.layout.Arrangement
+ import androidx.compose.foundation.layout.Box
+ import androidx.compose.foundation.layout.Column
+@@ -119,7 +121,9 @@ fun DownloadsScreen(
+                 onDeleteDownload = { downloadPendingDeletionId = it },
+             )
+         } else {
+-            downloadsShowContent(
++            val showActive = uiState.activeItems.filter { it.parentMetaId == selectedShowId }
++            pendingRows(showActive, { onOpenDownload(it) }, { downloadPendingDeletionId = it })
++            if (showActive.isEmpty() || completedEpisodes.any { it.parentMetaId == selectedShowId }) downloadsShowContent(
+                 showId = selectedShowId.orEmpty(),
+                 episodes = completedEpisodes,
+                 onOpenDownload = onOpenDownload,
+@@ -146,6 +150,35 @@ fun DownloadsScreen(
+     }
+ }
+ 
++private fun LazyListScope.pendingRows(
++    rows: List<DownloadItem>,
++    onOpen: (DownloadItem) -> Unit,
++    onDelete: (String) -> Unit,
++) {
++    val queued = rows.filter { it.status == DownloadStatus.Queued }
++    val active = rows.filterNot { it.status == DownloadStatus.Queued }
++    fun section(list: List<DownloadItem>, waiting: Boolean) {
++        if (list.isEmpty()) return
++        item(key = "downloads-header-$waiting") {
++            val label = if (waiting) "В очереди" else stringResource(Res.string.downloads_section_active)
++            SectionTitle("$label · ${list.size}")
++        }
++        items(items = list, key = { it.id }) { row ->
++            DownloadRow(
++                item = row,
++                onOpen = { onOpen(row) },
++                onPause = { DownloadsRepository.pauseDownload(row.id) },
++                onResume = { DownloadsRepository.resumeDownload(row.id) },
++                onRetry = { DownloadsRepository.retryDownload(row.id) },
++                onDelete = { onDelete(row.id) },
++                modifier = Modifier.animateItem(),
++            )
++        }
++    }
++    section(active, false)
++    section(queued, true)
++}
++
+ private fun LazyListScope.downloadsRootContent(
+     uiState: DownloadsUiState,
+     onOpenDownload: (DownloadItem) -> Unit,
+@@ -164,24 +197,7 @@ private fun LazyListScope.downloadsRootContent(
+         }
+         .sortedBy { (item, _) -> item.title.lowercase() }
+ 
+-    if (activeItems.isNotEmpty()) {
+-        item {
+-            SectionTitle(stringResource(Res.string.downloads_section_active))
+-        }
+-        items(
+-            items = activeItems,
+-            key = { it.id },
+-        ) { item ->
+-            DownloadRow(
+-                item = item,
+-                onOpen = { onOpenDownload(item) },
+-                onPause = { DownloadsRepository.pauseDownload(item.id) },
+-                onResume = { DownloadsRepository.resumeDownload(item.id) },
+-                onRetry = { DownloadsRepository.retryDownload(item.id) },
+-                onDelete = { onDeleteDownload(item.id) },
+-            )
+-        }
+-    }
++    pendingRows(activeItems, onOpenDownload, onDeleteDownload)
+ 
+     if (completedMovies.isNotEmpty()) {
+         item {
+@@ -344,6 +360,7 @@ private fun DownloadRow(
+     onResume: () -> Unit,
+     onRetry: () -> Unit,
+     onDelete: () -> Unit,
++    modifier: Modifier = Modifier,
+ ) {
+     val displayTitle = item.displayTitle()
+     val displaySubtitle = downloadDisplaySubtitle(
+@@ -352,7 +369,7 @@ private fun DownloadRow(
+     )
+ 
+     Surface(
+-        modifier = Modifier
++        modifier = modifier
+             .fillMaxWidth()
+             .padding(horizontal = 12.dp, vertical = 6.dp)
+             .clickable(enabled = item.isPlayable, onClick = onOpen),
+@@ -398,7 +415,7 @@ private fun DownloadRow(
+ 
+                 Row(verticalAlignment = Alignment.CenterVertically) {
+                     when (item.status) {
+-                        DownloadStatus.Downloading -> {
++                        DownloadStatus.Queued, DownloadStatus.Downloading -> {
+                             IconButton(onClick = onPause) {
+                                 Icon(
+                                     imageVector = Icons.Rounded.Pause,
+@@ -440,6 +457,9 @@ private fun DownloadRow(
+                 }
+             }
+ 
++            if (item.status == DownloadStatus.Queued && DetailDownloads.resolvingId.collectAsStateWithLifecycle().value == item.id) {
++                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
++            }
+             if (item.status == DownloadStatus.Downloading) {
+                 if (item.totalBytes != null && item.totalBytes > 0L) {
+                     val ratio = androidx.compose.animation.core.animateFloatAsState(
+@@ -512,8 +532,18 @@ private fun statusText(item: DownloadItem): String {
+     }
+ 
+     return when (item.status) {
++        DownloadStatus.Queued -> {
++            val current by DetailDownloads.resolvingId.collectAsStateWithLifecycle()
++            val quality = if (item.qualityHeight > 0) "${item.qualityHeight}p" else "Максимальное"
++            val network by NetworkStatusRepository.uiState.collectAsStateWithLifecycle()
++            when {
++                network.condition == NetworkCondition.NoInternet -> "Ждём подключения · $quality"
++                current == item.id -> "Подбираем поток · $quality"
++                else -> "В очереди · $quality"
++            }
++        }
+         DownloadStatus.Downloading -> stringResource(Res.string.downloads_status_downloading, size)
+-        DownloadStatus.Paused -> stringResource(Res.string.downloads_status_paused, size)
++        DownloadStatus.Paused -> if (item.sourceUrl.isBlank()) "Очередь приостановлена" else stringResource(Res.string.downloads_status_paused, size)
+         DownloadStatus.Completed -> stringResource(
+             Res.string.downloads_status_completed,
+             formatBytes(item.totalBytes ?: item.downloadedBytes),
+diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/player/PlayerNextEpisodeAutoPlay.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/player/PlayerNextEpisodeAutoPlay.kt
+index 5287441..e0af9f8 100644
+--- a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/player/PlayerNextEpisodeAutoPlay.kt
++++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/player/PlayerNextEpisodeAutoPlay.kt
+@@ -88,6 +88,10 @@ internal fun CoroutineScope.launchPlayerNextEpisodeAutoPlay(
+     val nextVideo = requestedEpisode ?: allEpisodes.firstOrNull { video -> video.id == nextVideoId } ?: return null
+     if (requestedEpisode == null && nextEpisodeInfo?.hasAired != true) return null
+ 
++    previousJob?.cancel()
++    onSearchingChanged(false)
++    onSourceNameChanged(null)
++    onCountdownChanged(null)
+     val downloadedNextEpisode = DownloadsRepository.findPlayableDownload(
+         parentMetaId = parentMetaId,
+         seasonNumber = nextVideo.season,
+@@ -102,10 +106,7 @@ internal fun CoroutineScope.launchPlayerNextEpisodeAutoPlay(
+     // Offline: the auto-play fan-out is a network search, so skip it entirely.
+     if (isNetworkOffline()) return null
+ 
+-    previousJob?.cancel()
+     onSearchingChanged(true)
+-    onSourceNameChanged(null)
+-    onCountdownChanged(null)
+ 
+     val type = contentType ?: parentMetaType
+     val shouldAutoSelectInManualMode = PcoreEpisodeLaunchPolicy.autoFromPlayer(
+diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/player/PlayerScreenRuntimeEffects.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/player/PlayerScreenRuntimeEffects.kt
+index 4551e79..b92e137 100644
+--- a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/player/PlayerScreenRuntimeEffects.kt
++++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/player/PlayerScreenRuntimeEffects.kt
+@@ -46,6 +46,11 @@ import com.nuvio.app.features.watching.application.WatchingState
+ import kotlinx.coroutines.CancellationException
+ import kotlinx.coroutines.delay
+ import kotlinx.coroutines.launch
++import kotlinx.coroutines.flow.map
++import kotlinx.coroutines.flow.distinctUntilChanged
++import kotlinx.coroutines.flow.collect
++import com.nuvio.app.features.details.MetaVideo
++import com.nuvio.app.features.downloads.DownloadsRepository
+ import kotlinx.coroutines.withTimeoutOrNull
+ import nuvio.composeapp.generated.resources.*
+ import org.jetbrains.compose.resources.getString
+@@ -87,13 +92,29 @@ internal fun PlayerScreenRuntime.BindPlayerRuntimeEffects() {
+         }
+     }
+ 
+-    LaunchedEffect(parentMetaType, parentMetaId) {
++    val localPlayback = activeSourceUrl.startsWith("file:")
++    LaunchedEffect(parentMetaType, parentMetaId, localPlayback, networkCondition) {
+         playerMeta = MetaDetailsRepository.peek(parentMetaType, parentMetaId)
+         playerMetaVideos = playerMeta?.videos.orEmpty()
+-        if (playerMetaVideos.isEmpty()) {
++        if (isSeries && (localPlayback || isNetworkOffline())) {
++            DownloadsRepository.ensureLoaded()
++            launch {
++                DownloadsRepository.uiState.map { state ->
++                    state.completedItems.asSequence()
++                        .filter { it.parentMetaId == parentMetaId && it.isEpisode && it.isPlayable }
++                        .map { MetaVideo(id = it.videoId, title = it.episodeTitle ?: it.title, season = it.seasonNumber,
++                            episode = it.episodeNumber, thumbnail = it.episodeThumbnail) }
++                        .sortedWith(compareBy<MetaVideo> { it.season }.thenBy { it.episode }).toList()
++                }.distinctUntilChanged().collect { local ->
++                    val remote = playerMeta?.videos.orEmpty()
++                    playerMetaVideos = (remote + local).distinctBy { it.season to it.episode }
++                }
++            }
++        }
++        if (playerMetaVideos.isEmpty() && !isNetworkOffline() && !localPlayback) {
+             MetaDetailsRepository.fetch(parentMetaType, parentMetaId)?.let { meta ->
+                 playerMeta = meta
+-                playerMetaVideos = meta.videos
++                if (meta.videos.isNotEmpty()) playerMetaVideos = meta.videos
+             }
+         }
+     }
+@@ -102,7 +123,7 @@ internal fun PlayerScreenRuntime.BindPlayerRuntimeEffects() {
+         val currentMeta = metaUiState.meta ?: return@LaunchedEffect
+         if (currentMeta.type == parentMetaType && currentMeta.id == parentMetaId) {
+             playerMeta = currentMeta
+-            playerMetaVideos = currentMeta.videos
++            if (currentMeta.videos.isNotEmpty()) playerMetaVideos = currentMeta.videos
+         }
+     }
+ 
+@@ -758,6 +779,8 @@ private fun PlayerScreenRuntime.BindPlayerMetadataAndSkipEffects() {
+ 
+     LaunchedEffect(
+         playerMetaVideos,
++        localPlayback,
++        networkCondition,
+         shuffleSettings,
+         profileId,
+         parentMetaId,
+@@ -787,6 +810,13 @@ private fun PlayerScreenRuntime.BindPlayerMetadataAndSkipEffects() {
+                 currentEpisode = curEpisode,
+             )
+         }
++        // Never advance across missing episodes when only a subset was saved.
++        if (!shuffleSettings.enabled && (localPlayback || isNetworkOffline()) && nextVideo != null &&
++            playerMeta?.videos.isNullOrEmpty() &&
++            !(nextVideo.season == curSeason && nextVideo.episode == curEpisode + 1)) {
++            nextEpisodeInfo = null
++            return@LaunchedEffect
++        }
+         val nextSeason = nextVideo?.season
+         val nextEpisode = nextVideo?.episode
+         nextEpisodeInfo = if (nextVideo != null && nextSeason != null && nextEpisode != null) {
+diff --git a/composeApp/src/iosMain/kotlin/com/nuvio/app/features/downloads/DownloadsLiveStatusPlatform.ios.kt b/composeApp/src/iosMain/kotlin/com/nuvio/app/features/downloads/DownloadsLiveStatusPlatform.ios.kt
+index 2cd1d31..bd850e5 100644
+--- a/composeApp/src/iosMain/kotlin/com/nuvio/app/features/downloads/DownloadsLiveStatusPlatform.ios.kt
++++ b/composeApp/src/iosMain/kotlin/com/nuvio/app/features/downloads/DownloadsLiveStatusPlatform.ios.kt
+@@ -64,7 +64,7 @@ internal actual object DownloadsLiveStatusPlatform {
+ 
+     private fun statusPriority(status: DownloadStatus): Int = when (status) {
+         DownloadStatus.Downloading -> 0
+-        DownloadStatus.Paused -> 1
++        DownloadStatus.Queued, DownloadStatus.Paused -> 1
+         DownloadStatus.Failed -> 2
+         DownloadStatus.Completed -> 3
+     }
+diff --git a/iosApp/Configuration/Version.xcconfig b/iosApp/Configuration/Version.xcconfig
+index e430407..8c5784d 100644
+--- a/iosApp/Configuration/Version.xcconfig
++++ b/iosApp/Configuration/Version.xcconfig
+@@ -1,2 +1,2 @@
+-CURRENT_PROJECT_VERSION=205
+-MARKETING_VERSION=1.0.46
++CURRENT_PROJECT_VERSION=206
++MARKETING_VERSION=1.0.47

@@ -101,3 +101,5 @@ for part in range(2):
 subprocess.run([sys.executable, str(Path(__file__).with_name("security45.py")), str(root)], check=True)
 changes = Path(__file__).with_name("pcore46.patch").resolve()
 subprocess.run(["patch", "--batch", "--fuzz=0", "--forward", "-p1", "-i", str(changes)], cwd=root, check=True)
+changes = Path(__file__).with_name("pcore47.patch").resolve()
+subprocess.run(["patch", "--batch", "--fuzz=0", "--forward", "-p1", "-i", str(changes)], cwd=root, check=True)
