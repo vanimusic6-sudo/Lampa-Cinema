@@ -1,0 +1,942 @@
+diff --git a/androidApp/src/playstore/AndroidManifest.xml b/androidApp/src/playstore/AndroidManifest.xml
+index fb2f37c..7461c62 100644
+--- a/androidApp/src/playstore/AndroidManifest.xml
++++ b/androidApp/src/playstore/AndroidManifest.xml
+@@ -13,6 +13,7 @@
+         tools:node="remove" />
+ 
+     <application>
++        <service android:name="com.nuvio.app.features.downloads.DownloadQueueService" tools:node="remove" />
+         <service
+             android:name="androidx.work.impl.foreground.SystemForegroundService"
+             tools:node="remove" />
+diff --git a/composeApp/src/androidMain/AndroidManifest.xml b/composeApp/src/androidMain/AndroidManifest.xml
+index 1be9717..dedf40a 100644
+--- a/composeApp/src/androidMain/AndroidManifest.xml
++++ b/composeApp/src/androidMain/AndroidManifest.xml
+@@ -7,6 +7,8 @@
+     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+ 
+     <application>
++        <service android:name="com.nuvio.app.features.downloads.DownloadQueueService"
++            android:foregroundServiceType="dataSync" android:exported="false" />
+         <service
+             android:name="com.nuvio.app.features.downloads.DownloadsTransferJobService"
+             android:permission="android.permission.BIND_JOB_SERVICE"
+diff --git a/composeApp/src/androidMain/kotlin/com/nuvio/app/features/downloads/AndroidDownloadScheduler.kt b/composeApp/src/androidMain/kotlin/com/nuvio/app/features/downloads/AndroidDownloadScheduler.kt
+index a557d9b..68ee5c3 100644
+--- a/composeApp/src/androidMain/kotlin/com/nuvio/app/features/downloads/AndroidDownloadScheduler.kt
++++ b/composeApp/src/androidMain/kotlin/com/nuvio/app/features/downloads/AndroidDownloadScheduler.kt
+@@ -47,7 +47,14 @@ internal class AndroidDownloadScheduler(val context: Context) {
+         if (existing && Build.VERSION.SDK_INT >= 34) return transfer
+         try {
+             if (Build.VERSION.SDK_INT >= 34) {
+-                check(jobScheduler().schedule(buildJob(transfer)) == JobScheduler.RESULT_SUCCESS) {
++                if (DownloadQueueService.inBackground() && DownloadQueueService.runHere(transfer)) return transfer
++                // The activity can disappear during the binder call. The queue
++                // service, if already promoted, can complete this same generation.
++                val scheduled = try {
++                    jobScheduler().schedule(buildJob(transfer)) == JobScheduler.RESULT_SUCCESS
++                } catch (_: IllegalStateException) { false }
++                  catch (_: SecurityException) { false }
++                check(scheduled || DownloadQueueService.runHere(transfer)) {
+                     "Android could not start the download. Open the app and try again."
+                 }
+             } else {
+@@ -98,6 +105,7 @@ internal class AndroidDownloadScheduler(val context: Context) {
+                 item.copy(status = DownloadStatus.Paused, errorMessage = null)
+             } else item
+         if (transfer.item.status == DownloadStatus.Downloading && Build.VERSION.SDK_INT >= 34 &&
++            !DownloadQueueService.owns(transfer.generation) &&
+             jobScheduler().getPendingJob(transfer.jobId) == null) {
+             pause(item.fileName)
+             transfer = store.get(item.fileName) ?: transfer
+@@ -133,6 +141,7 @@ internal class AndroidDownloadScheduler(val context: Context) {
+     }
+ 
+     private fun cancelScheduled(transfer: AndroidDownloadTransfer) {
++        DownloadQueueService.cancel(transfer.generation)
+         if (Build.VERSION.SDK_INT >= 34) jobScheduler().cancel(transfer.jobId)
+         else WorkManager.getInstance(context).cancelUniqueWork(workName(transfer))
+     }
+@@ -210,7 +219,8 @@ internal class AndroidDownloadScheduler(val context: Context) {
+         } catch (error: Exception) {
+             currentCoroutineContext().ensureActive()
+             if (!isActive(transfer)) return@withLock false
+-            val retry = shouldRetryAndroidDownload(error, transfer.retryCount)
++            val retry = shouldRetryAndroidDownload(error, transfer.retryCount) &&
++                error.message?.contains("ENOSPC") != true
+             if (retry) updateActive(transfer) { it.copy(retryCount = it.retryCount + 1) }
+             else fail(transfer, error)
+             retry
+@@ -225,7 +235,12 @@ internal class AndroidDownloadScheduler(val context: Context) {
+ 
+     fun fail(transfer: AndroidDownloadTransfer, error: Exception) {
+         updateActive(transfer) {
+-            it.copy(item = it.item.copy(status = DownloadStatus.Failed, errorMessage = if (error is DownloadHttpException) "HTTP ${error.statusCode}" else "Ошибка загрузки"))
++            it.copy(item = it.item.copy(status = DownloadStatus.Failed, errorMessage = when {
++                error is DownloadHttpException -> "HTTP ${error.statusCode}"
++                error.message?.contains("ENOSPC") == true -> "Недостаточно места. Освободите память и продолжите"
++                error is java.net.SocketTimeoutException -> "Сервер не отвечает. Повторите загрузку"
++                else -> "Ошибка загрузки"
++            }))
+         }
+     }
+ 
+diff --git a/composeApp/src/androidMain/kotlin/com/nuvio/app/features/downloads/AndroidDownloadTransfer.kt b/composeApp/src/androidMain/kotlin/com/nuvio/app/features/downloads/AndroidDownloadTransfer.kt
+index 5fd44fc..cbf0a7e 100644
+--- a/composeApp/src/androidMain/kotlin/com/nuvio/app/features/downloads/AndroidDownloadTransfer.kt
++++ b/composeApp/src/androidMain/kotlin/com/nuvio/app/features/downloads/AndroidDownloadTransfer.kt
+@@ -83,17 +83,27 @@ internal suspend fun transferAndroidDownload(
+                     if (resumed && (range == null || range.first != offset)) {
+                         throw IOException("Server returned an invalid download range")
+                     }
++                    if (resumed && range?.second == null) throw IOException("Missing total length of partial response")
+                     val startingBytes = if (resumed) offset else 0L
+                     val body = response.body ?: throw IOException("Download response is empty")
+                     val contentType = body.contentType()?.toString()?.substringBefore(';')?.lowercase()
+-                    if (contentType in setOf("application/x-mpegurl", "application/vnd.apple.mpegurl", "application/dash+xml", "text/html")) {
++                    if (contentType in setOf("application/x-mpegurl", "application/vnd.apple.mpegurl", "application/dash+xml", "text/html", "application/json", "text/plain")) {
+                         throw IllegalArgumentException("The source did not return a downloadable video file")
+                     }
+                     val contentLength = body.contentLength().takeIf { it >= 0L }
+                     val totalBytes = range?.second ?: contentLength?.let { startingBytes + it }
+                     val responseValidator = response.header("ETag")?.takeUnless { it.startsWith("W/") }
+                         ?: response.header("Last-Modified")
+-                    onHeaders(totalBytes, responseValidator)
++                    if (resumed && offset > 0 && validator != null && responseValidator != null && validator != responseValidator) {
++                        offset = 0L
++                        restarted = true
++                        return@use
++                    }
++                    if (totalBytes != null && directory.usableSpace > 0L && totalBytes - startingBytes >
++                        directory.usableSpace + (if (resumed) 0L else partial.length())) throw IOException("ENOSPC")
++                    // Never associate a new validator with bytes of the old response.
++                    if (!resumed && partial.exists()) FileOutputStream(partial, false).close()
++                    onHeaders(totalBytes, responseValidator ?: validator?.takeIf { resumed })
+                     var downloaded = startingBytes
+                     onProgress(downloaded, totalBytes)
+                     body.byteStream().use { input ->
+@@ -111,6 +121,7 @@ internal suspend fun transferAndroidDownload(
+                         }
+                     }
+                     ensureActive()
++                    if (downloaded == 0L) throw IOException("Empty video")
+                     if (totalBytes != null && downloaded != totalBytes) {
+                         throw IOException("Download ended before all bytes were received")
+                     }
+diff --git a/composeApp/src/androidMain/kotlin/com/nuvio/app/features/downloads/DownloadQueueService.kt b/composeApp/src/androidMain/kotlin/com/nuvio/app/features/downloads/DownloadQueueService.kt
+new file mode 100644
+index 0000000..7a54329
+--- /dev/null
++++ b/composeApp/src/androidMain/kotlin/com/nuvio/app/features/downloads/DownloadQueueService.kt
+@@ -0,0 +1,156 @@
++package com.nuvio.app.features.downloads
++
++import android.app.Service
++import android.app.PendingIntent
++import android.content.Context
++import android.content.Intent
++import android.os.IBinder
++import androidx.core.app.NotificationCompat
++import androidx.core.content.ContextCompat
++import androidx.lifecycle.Lifecycle
++import androidx.lifecycle.ProcessLifecycleOwner
++import com.nuvio.app.core.build.AppFeaturePolicy
++import com.nuvio.app.core.deeplink.buildDownloadsDeepLinkUrl
++import com.nuvio.app.core.network.NetworkCondition
++import com.nuvio.app.core.network.NetworkStatusRepository
++import com.nuvio.app.features.settings.AppIconPlatform
++import kotlinx.coroutines.*
++import kotlinx.coroutines.flow.*
++
++/**
++ * Started from the user's quality selection, before provider resolution.
++ * A newly resolved episode cannot request a fresh user-initiated job from
++ * the background. Run those transfers in this already visible service.
++ */
++class DownloadQueueService : Service() {
++    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
++    private val runs = mutableMapOf<String, Pair<AndroidDownloadTransfer, Job>>()
++    private var monitor: Job? = null
++    private var stopping = false
++    private val scheduler by lazy { DownloadsPlatformDownloader.scheduler(this) }
++
++    override fun onBind(intent: Intent?): IBinder? = null
++
++    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
++        DownloadsLiveStatusPlatform.initialize(this)
++        try {
++            startForeground(NOTICE, notification("Подготавливаем очередь"))
++        } catch (_: RuntimeException) {
++            stopSelf(startId)
++            return START_NOT_STICKY
++        }
++        stopping = false
++        current = this
++        DetailDownloads.backgroundReady.value = true
++        monitor?.cancel()
++        monitor = scope.launch {
++            var last = ""
++            while (isActive) {
++                val rows = DownloadsRepository.uiState.value.items
++                val pending = rows.count { it.status == DownloadStatus.Queued }
++                if (pending == 0 && runs.isEmpty()) {
++                    closeQueue()
++                    stopSelf(startId)
++                    break
++                }
++                val active = rows.count { it.status == DownloadStatus.Downloading }
++                val offline = NetworkStatusRepository.uiState.value.condition == NetworkCondition.NoInternet
++                val text = when {
++                    offline -> "Ждём подключения к сети"
++                    active == 0 -> "Подбираем поток · В очереди: $pending"
++                    pending == 0 -> "Скачивается: $active"
++                    else -> "Скачивается: $active · В очереди: $pending"
++                }
++                if (last != text) {
++                    getSystemService(android.app.NotificationManager::class.java).notify(NOTICE, notification(text))
++                    last = text
++                }
++                if (offline) NetworkStatusRepository.requestRefresh(force = true)
++                delay(if (offline) 4000L else 1000L)
++            }
++        }
++        return START_NOT_STICKY
++    }
++
++    private fun notification(label: String): android.app.Notification {
++        val intent = Intent(Intent.ACTION_VIEW, android.net.Uri.parse(buildDownloadsDeepLinkUrl())).apply {
++            component = AppIconPlatform.currentLauncherComponent(this@DownloadQueueService)
++            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
++        }
++        return NotificationCompat.Builder(this, "downloads_live_status")
++            .setContentTitle("Pcore · Загрузки").setContentText(label)
++            .setSmallIcon(com.nuvio.app.R.drawable.ic_notification_small)
++            .setOnlyAlertOnce(true).setOngoing(true).setSilent(true)
++            .setContentIntent(PendingIntent.getActivity(this, NOTICE, intent,
++                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE))
++            .build()
++    }
++
++    private fun accept(transfer: AndroidDownloadTransfer): Boolean {
++        if (stopping || !scope.isActive) return false
++        val token = transfer.generation
++        if (token in runs) return true
++        val task = scope.launch(start = CoroutineStart.LAZY) {
++            val file = transfer.item.fileName
++            try {
++                while (isActive && scheduler.isActive(transfer)) {
++                    NetworkStatusRepository.uiState.first { it.condition != NetworkCondition.NoInternet }
++                    val latest = scheduler.store.get(file)?.takeIf { it.generation == token } ?: break
++                    val retry = scheduler.execute(latest) { DownloadsLiveStatusPlatform.notifyTransfer(it.item) }
++                    if (!retry) break
++                    NetworkStatusRepository.requestRefresh(force = true)
++                    delay(2000L shl latest.retryCount.coerceIn(0, 4))
++                }
++            } catch (c: CancellationException) {
++                throw c
++            } catch (error: Exception) {
++                scheduler.fail(transfer, error)
++            } finally {
++                runs.remove(token)
++                scheduler.notifyCurrent(file)
++            }
++        }
++        runs[token] = transfer to task
++        task.start()
++        return true
++    }
++
++    private fun closeQueue() {
++        stopping = true
++        if (current === this) {
++            current = null
++            DetailDownloads.backgroundReady.value = false
++        }
++        runs.values.toList().forEach { (transfer, job) ->
++            job.cancel()
++            if (scheduler.isActive(transfer)) scheduler.pause(transfer.item.fileName)
++        }
++    }
++
++    override fun onTimeout(startId: Int, fgsType: Int) {
++        closeQueue()
++        stopSelf()
++    }
++
++    override fun onDestroy() {
++        closeQueue()
++        scope.cancel()
++        super.onDestroy()
++    }
++
++    companion object {
++        private const val NOTICE = 0x50434f52
++        private var current: DownloadQueueService? = null
++
++        fun request(context: Context) {
++            if (current != null || !AppFeaturePolicy.downloadForegroundServiceEnabled) return
++            // If the OS refuses promotion, keep the foreground path usable.
++            runCatching { ContextCompat.startForegroundService(context, Intent(context, DownloadQueueService::class.java)) }
++        }
++
++        internal fun owns(token: String) = current?.runs?.containsKey(token) == true
++        internal fun cancel(token: String) { current?.runs?.get(token)?.second?.cancel() }
++        internal fun runHere(transfer: AndroidDownloadTransfer): Boolean = current?.accept(transfer) == true
++        internal fun inBackground() = !ProcessLifecycleOwner.get().lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
++    }
++}
+diff --git a/composeApp/src/androidMain/kotlin/com/nuvio/app/features/downloads/DownloadsPlatformDownloader.android.kt b/composeApp/src/androidMain/kotlin/com/nuvio/app/features/downloads/DownloadsPlatformDownloader.android.kt
+index a5b44d3..310555b 100644
+--- a/composeApp/src/androidMain/kotlin/com/nuvio/app/features/downloads/DownloadsPlatformDownloader.android.kt
++++ b/composeApp/src/androidMain/kotlin/com/nuvio/app/features/downloads/DownloadsPlatformDownloader.android.kt
+@@ -22,7 +22,10 @@ internal actual object DownloadsPlatformDownloader {
+     private val observerScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+ 
+     fun initialize(context: Context) {
+-        scheduler(context)
++        val app = context.applicationContext
++        scheduler(app)
++        DownloadsRepository.androidTransferStore = true
++        DetailDownloads.requestBackground = { DownloadQueueService.request(app) }
+     }
+ 
+     @Synchronized
+diff --git a/composeApp/src/androidMain/res/drawable/pcore_mono.xml b/composeApp/src/androidMain/res/drawable/pcore_mono.xml
+new file mode 100644
+index 0000000..d001be3
+--- /dev/null
++++ b/composeApp/src/androidMain/res/drawable/pcore_mono.xml
+@@ -0,0 +1,5 @@
++<vector xmlns:android="http://schemas.android.com/apk/res/android"
++    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
++    <path android:fillColor="#FFFFFFFF" android:fillType="evenOdd"
++        android:pathData="M37,76 Q36,76 36,75 L36,33 Q36,31 38,31 L55,31 C79,31 79,62 55,62 L47,62 L47,75 Q47,76 46,76 Z M47,40 L47,53 L55,53 C64,53 64,40 55,40 Z" />
++</vector>
+diff --git a/composeApp/src/androidMain/res/mipmap-anydpi-v26/ic_launcher.xml b/composeApp/src/androidMain/res/mipmap-anydpi-v26/ic_launcher.xml
+index 425b4f1..0ed9bf1 100644
+--- a/composeApp/src/androidMain/res/mipmap-anydpi-v26/ic_launcher.xml
++++ b/composeApp/src/androidMain/res/mipmap-anydpi-v26/ic_launcher.xml
+@@ -2,5 +2,5 @@
+ <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+     <background android:drawable="@color/app_icon_background" />
+     <foreground android:drawable="@mipmap/ic_launcher_foreground" />
+-    <monochrome android:drawable="@mipmap/ic_launcher_monochrome" />
++    <monochrome android:drawable="@drawable/pcore_mono" />
+ </adaptive-icon>
+diff --git a/composeApp/src/androidMain/res/mipmap-anydpi-v26/ic_launcher_round.xml b/composeApp/src/androidMain/res/mipmap-anydpi-v26/ic_launcher_round.xml
+index 425b4f1..0ed9bf1 100644
+--- a/composeApp/src/androidMain/res/mipmap-anydpi-v26/ic_launcher_round.xml
++++ b/composeApp/src/androidMain/res/mipmap-anydpi-v26/ic_launcher_round.xml
+@@ -2,5 +2,5 @@
+ <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+     <background android:drawable="@color/app_icon_background" />
+     <foreground android:drawable="@mipmap/ic_launcher_foreground" />
+-    <monochrome android:drawable="@mipmap/ic_launcher_monochrome" />
++    <monochrome android:drawable="@drawable/pcore_mono" />
+ </adaptive-icon>
+diff --git a/composeApp/src/androidMain/res/values/colors.xml b/composeApp/src/androidMain/res/values/colors.xml
+index 8d734f6..8904707 100644
+--- a/composeApp/src/androidMain/res/values/colors.xml
++++ b/composeApp/src/androidMain/res/values/colors.xml
+@@ -1,5 +1,5 @@
+ <?xml version="1.0" encoding="utf-8"?>
+ <resources>
+-    <color name="app_icon_background">#231C22</color>
++    <color name="app_icon_background">#141519</color>
+     <color name="nuvio_background">#0D0D0D</color>
+ </resources>
+diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/MainAppContent.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/MainAppContent.kt
+index 6ea1f78..9c02f18 100644
+--- a/composeApp/src/commonMain/kotlin/com/nuvio/app/MainAppContent.kt
++++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/MainAppContent.kt
+@@ -845,11 +845,14 @@ internal fun MainAppContent(
+         }
+ 
+         fun openDownloadedItem(item: DownloadItem) {
+-            val sourceUrl = DownloadsRepository.playableLocalFileUri(item) ?: return
++            val sourceUrl = DownloadsRepository.playableLocalFileUri(item) ?: run {
++                NuvioToastController.show("Файл не найден. Скачайте заново")
++                return
++            }
+             val resumeEntry = item.videoId
+                 .takeIf { it.isNotBlank() }
+-                ?.let(WatchProgressRepository::progressForVideo)
+-                ?.takeIf { it.isResumable }
++                ?.let { WatchProgressRepository.progressForVideo(it, item.parentMetaId, item.seasonNumber, item.episodeNumber) }
++                ?.takeIf { it.isResumable && it.parentMetaId == item.parentMetaId }
+ 
+             val playerLaunch = PlayerLaunch(
+                 profileId = activePlaybackProfileId,
+diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/components/DetailActionButtons.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/components/DetailActionButtons.kt
+index 08d04af..e502161 100644
+--- a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/components/DetailActionButtons.kt
++++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/components/DetailActionButtons.kt
+@@ -19,8 +19,10 @@ import androidx.compose.material.icons.filled.Add
+ import androidx.compose.material.icons.filled.Check
+ import androidx.compose.material.icons.filled.CheckCircle
+ import androidx.compose.material.icons.filled.CheckCircleOutline
+-import androidx.compose.material.icons.filled.Close
+-import androidx.compose.material.icons.filled.MoreHoriz
++import androidx.compose.foundation.Canvas
++import androidx.compose.ui.geometry.Offset
++import androidx.compose.ui.graphics.StrokeCap
++import androidx.compose.material3.LocalContentColor
+ import androidx.compose.material.icons.filled.Movie
+ import androidx.compose.material.icons.filled.Shuffle
+ import androidx.compose.material.icons.rounded.Download
+@@ -93,7 +95,7 @@ fun DetailActionButtons(
+     // Read in layout and drawing only. Spring retargeting preserves velocity on reversal.
+     val progress = animateFloatAsState(
+         targetValue = if (expanded && count > 0) 1f else 0f,
+-        animationSpec = spring(dampingRatio = 1f, stiffness = 76f, visibilityThreshold = 0.001f),
++        animationSpec = spring(dampingRatio = 1f, stiffness = 252f, visibilityThreshold = 0.003f),
+         label = "detail_actions",
+     )
+     BoxWithConstraints(
+@@ -201,17 +203,24 @@ fun DetailActionButtons(
+                             expanded = !expanded
+                         }, contentAlignment = Alignment.Center) {
+                             val menuName = if (expanded) "Свернуть" else actionsMenuLabel
+-                            Box(Modifier.semantics { contentDescription = menuName }) {
+-                                Icon(Icons.Default.MoreHoriz, null, Modifier.size(24.dp).graphicsLayer {
+-                                    val t = progress.value
+-                                    alpha = 1f - t
+-                                    rotationZ = 90f * t
+-                                })
+-                                Icon(Icons.Default.Close, null, Modifier.size(24.dp).graphicsLayer {
+-                                    val t = progress.value
+-                                    alpha = t
+-                                    rotationZ = -90f * (1f - t)
+-                                })
++                            val ink = LocalContentColor.current
++                            Canvas(Modifier.size(24.dp).semantics { contentDescription = menuName }) {
++                                val u = size.minDimension / 24f
++                                val t = progress.value.coerceIn(0f, 1f)
++                                val p = t * t * (3f - 2f * t)
++                                // Each outer dot becomes one diagonal. The centre dot
++                                // dissolves only once the two round strokes meet.
++                                val shift = (1f - p) * 7f * u
++                                val arm = 6.35f * u * p
++                                val stroke = (4f - 1.55f * p) * u
++                                val left = center - Offset(shift, 0f)
++                                val right = center + Offset(shift, 0f)
++                                val down = Offset(arm, arm)
++                                val up = Offset(arm, -arm)
++                                drawLine(ink, left - down, left + down, stroke, StrokeCap.Round)
++                                drawLine(ink, right - up, right + up, stroke, StrokeCap.Round)
++                                val dot = (1f - p * p).coerceAtLeast(0f)
++                                if (dot > 0f) drawCircle(ink, radius = 2f * u * dot, center = center)
+                             }
+                         }
+                     }
+@@ -238,7 +247,8 @@ fun DetailActionButtons(
+                         transformOrigin = androidx.compose.ui.graphics.TransformOrigin(
+                             endPivot, 0.5f,
+                         )
+-                        scaleX = visible
++                        // Use the free space as a hard upper bound during reversals.
++                        scaleX = minOf(visible, 0.70f + 0.30f * opacity)
+                         scaleY = scaleX
+                     }
+                 }
+diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/components/PlayActionMotion.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/components/PlayActionMotion.kt
+index 0caa9a9..44eeb76 100644
+--- a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/components/PlayActionMotion.kt
++++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/components/PlayActionMotion.kt
+@@ -40,7 +40,7 @@ internal class PlayActionMotion(
+         return ((actionX(index) + side - edge - gap).toFloat() / side.coerceAtLeast(1)).coerceIn(0f, 1f)
+     }
+ 
+-    fun actionAlpha(visible: Float) = smooth((visible - 0.45f) / 0.55f)
++    fun actionAlpha(visible: Float) = smooth((visible - 0.12f) / 0.88f)
+ 
+     // The triangle follows a single path. Text opacity must never shift its center.
+     fun iconX(progress: Float, icon: Int, labelSpace: Int): Int {
+diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/downloads/DetailDownloads.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/downloads/DetailDownloads.kt
+index 18c80a7..6ffad26 100644
+--- a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/downloads/DetailDownloads.kt
++++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/downloads/DetailDownloads.kt
+@@ -62,6 +62,8 @@ internal fun MetaDetails.episodesForDownload(today: String): List<MetaVideo> =
+ internal object DetailDownloads {
+     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+     private var worker: Job? = null
++    internal var requestBackground: () -> Unit = {}
++    internal val backgroundReady = MutableStateFlow(false)
+     private val resolving = MutableStateFlow<String?>(null)
+     val resolvingId = resolving.asStateFlow()
+     private val inlineEpisodes = mutableMapOf<String, MetaVideo>()
+@@ -90,7 +92,7 @@ internal object DetailDownloads {
+             title = { androidx.compose.material3.Text("Качество загрузки") },
+             text = {
+                 androidx.compose.foundation.layout.Column(Modifier.verticalScroll(rememberScrollState())) {
+-                    androidx.compose.material3.Text("Если выбранного качества нет, попробуем ниже. Размер HLS уточняется по ходу загрузки.")
++                    androidx.compose.material3.Text("${if (request.episodes.size > 1) "Серий: " + request.episodes.size else request.meta.name} · Если нужного качества нет, попробуем ниже.")
+                     for (height in listOf(0, 2160, 1080, 720, 480)) {
+                         androidx.compose.material3.TextButton(modifier = Modifier.fillMaxWidth(), onClick = {
+                             close()
+@@ -122,7 +124,7 @@ internal object DetailDownloads {
+         val rows = DownloadsRepository.addQueue(input)
+         val byNumber = episodes.filterNotNull().filter { it.streams.isNotEmpty() }.associateBy { it.season to it.episode }
+         for (row in rows) byNumber[row.seasonNumber to row.episodeNumber]?.let { inlineEpisodes[row.id] = it }
+-        NuvioToastController.show(if (rows.isEmpty()) "Уже добавлено" else "Добавлено в очередь · ${rows.size}")
++        NuvioToastController.show(if (rows.isEmpty()) "Уже добавлено" else "В очереди · ${rows.size}  —  Библиотека → Загрузки")
+         drain()
+     }
+ 
+@@ -139,6 +141,8 @@ internal object DetailDownloads {
+     }
+ 
+     fun drain() {
++        if (DownloadsRepository.uiState.value.items.none { it.status == DownloadStatus.Queued }) return
++        requestBackground()
+         if (worker?.isActive == true) return
+         val profile = ProfileRepository.activeProfileId
+         worker = scope.launch {
+@@ -148,6 +152,11 @@ internal object DetailDownloads {
+                 waitForSlot(profile, row.id)
+                 if (ProfileRepository.activeProfileId != profile) break
+                 if (!awaiting(row.id)) continue
++                // Paused transfers retain their file, headers and validator.
++                if (row.sourceUrl.isNotBlank()) {
++                    DownloadsRepository.continueQueued(row)
++                    continue
++                }
+                 resolving.value = row.id
+                 try {
+                     val meta = MetaDetails(id = row.parentMetaId, type = row.parentMetaType, name = row.title)
+@@ -207,8 +216,8 @@ internal object DetailDownloads {
+ 
+     private suspend fun waitForSlot(profile: Int, id: String) {
+         combine(AppForegroundMonitor.events(), DownloadsRepository.uiState, ProfileRepository.state,
+-            NetworkStatusRepository.uiState) { visibility, state, _, network ->
+-            ProfileRepository.activeProfileId != profile || !awaiting(id) || visibility == AppVisibility.Foreground &&
++            NetworkStatusRepository.uiState, backgroundReady) { visibility, state, _, network, hosted ->
++            ProfileRepository.activeProfileId != profile || !awaiting(id) || (hosted || visibility == AppVisibility.Foreground) &&
+                 network.condition != NetworkCondition.NoInternet && state.items.count { it.status == DownloadStatus.Downloading } < MAX_TRANSFERS
+         }.first { it }
+     }
+diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/downloads/DownloadsRepository.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/downloads/DownloadsRepository.kt
+index f05b65f..15ad138 100644
+--- a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/downloads/DownloadsRepository.kt
++++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/downloads/DownloadsRepository.kt
+@@ -23,6 +23,7 @@ object DownloadsRepository {
+     val hasUnseenCompleted: StateFlow<Boolean> = _hasUnseenCompleted.asStateFlow()
+ 
+     private val activeHandles = mutableMapOf<String, DownloadsTaskHandle>()
++    internal var androidTransferStore = false
+     private var hasLoaded = false
+     private var nextDownloadOrdinal = 0L
+ 
+@@ -288,12 +289,30 @@ object DownloadsRepository {
+         val item = _uiState.value.items.firstOrNull { it.id == downloadId } ?: return
+         if (item.status != DownloadStatus.Paused && item.status != DownloadStatus.Failed) return
+ 
+-        if (item.sourceUrl.isBlank()) {
++        if (item.status == DownloadStatus.Failed &&
++            (item.errorMessage in setOf("HTTP 401", "HTTP 403", "HTTP 404", "HTTP 410") || item.sourceUrl.isBlank())) {
++            // A new source may be a different edition. Never append it to old bytes.
++            DownloadsPlatformDownloader.removePartialFile(item.fileName)
++            val id = nextDownloadId(DownloadsClock.nowEpochMs())
++            val fresh = item.copy(id = id, status = DownloadStatus.Queued, fileName = "pending_$id",
++                sourceUrl = "", sourceHeaders = emptyMap(), sourceResponseHeaders = emptyMap(),
++                sourceSubtitles = emptyList(), subtitleRequests = emptyList(), localFileUri = null,
++                downloadedBytes = 0L, totalBytes = null, errorMessage = null)
++            publish(_uiState.value.items.map { if (it.id == downloadId) fresh else it })
++            persist()
++            DetailDownloads.drain()
++            return
++        }
++        if (item.sourceUrl.isBlank() || _uiState.value.items.count { it.status == DownloadStatus.Downloading } >= 2) {
+             replaceItem(item.copy(status = DownloadStatus.Queued, errorMessage = null))
+             persist()
+             DetailDownloads.drain()
+             return
+         }
++        continueQueued(item)
++    }
++
++    internal fun continueQueued(item: DownloadItem) {
+         val reset = item.copy(
+             status = DownloadStatus.Downloading,
+             errorMessage = null,
+@@ -446,7 +465,10 @@ object DownloadsRepository {
+ 
+         if (changed) {
+             publish(updated)
+-            persist()
++            // The Android transfer store already checkpoints the byte counter.
++            // Avoid encrypting the entire season for every progress callback.
++            if (!androidTransferStore || updated.firstOrNull { it.id == downloadId }?.status != DownloadStatus.Downloading)
++                persist()
+         }
+     }
+ 
+@@ -494,7 +516,8 @@ object DownloadsRepository {
+         val resolvedUri = DownloadsPlatformDownloader.resolveLocalFileUri(
+             localFileUri = item.localFileUri,
+             destinationFileName = item.fileName,
+-        ) ?: return item
++        ) ?: return item.copy(status = DownloadStatus.Failed, localFileUri = null,
++            errorMessage = "Файл не найден. Скачайте заново")
+         return if (resolvedUri != item.localFileUri) {
+             item.copy(localFileUri = resolvedUri)
+         } else {
+diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/downloads/DownloadsScreen.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/downloads/DownloadsScreen.kt
+index 80e707c..258fd7c 100644
+--- a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/downloads/DownloadsScreen.kt
++++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/downloads/DownloadsScreen.kt
+@@ -16,7 +16,9 @@ import androidx.compose.foundation.lazy.LazyListScope
+ import androidx.compose.foundation.lazy.items
+ import androidx.compose.material.icons.Icons
+ import androidx.compose.material.icons.rounded.Delete
+-import androidx.compose.material.icons.rounded.Folder
++import androidx.compose.material3.TextButton
++import androidx.compose.material3.FilterChip
++import com.nuvio.app.features.watchprogress.WatchProgressRepository
+ import androidx.compose.material.icons.rounded.Pause
+ import androidx.compose.material.icons.rounded.PlayArrow
+ import androidx.compose.material.icons.rounded.Refresh
+@@ -65,7 +67,17 @@ fun DownloadsScreen(
+ 
+     var selectedShowId by rememberSaveable(initialShowId) { mutableStateOf(initialShowId) }
+     var downloadPendingDeletionId by rememberSaveable { mutableStateOf<String?>(null) }
+-    val openDownloadsDirectoryFailedText = stringResource(Res.string.downloads_open_directory_failed)
++    val network by NetworkStatusRepository.uiState.collectAsStateWithLifecycle()
++    val active = uiState.activeItems
++    val ready = uiState.completedItems
++    var queue by rememberSaveable { mutableStateOf(active.isNotEmpty() &&
++        (ready.isEmpty() || network.condition != NetworkCondition.NoInternet)) }
++    val showQueue = queue && active.isNotEmpty()
++    LaunchedEffect(active.isEmpty()) { if (active.isEmpty()) queue = false }
++    val listState = androidx.compose.foundation.lazy.rememberLazyListState()
++    LaunchedEffect(showQueue, selectedShowId) {
++        if (listState.firstVisibleItemIndex > 0) listState.scrollToItem(0)
++    }
+ 
+     val completedEpisodes = remember(uiState.items) {
+         uiState.completedItems
+@@ -73,13 +85,13 @@ fun DownloadsScreen(
+             .sortedForSeriesDownloads()
+     }
+ 
+-    val selectedShowTitle = remember(selectedShowId, completedEpisodes) {
++    val selectedShowTitle = remember(selectedShowId, uiState.items) {
+         selectedShowId?.let { showId ->
+-            completedEpisodes.firstOrNull { it.parentMetaId == showId }?.title
++            uiState.items.firstOrNull { it.parentMetaId == showId }?.title
+         }
+     }
+ 
+-    NuvioScreen {
++    NuvioScreen(listState = listState) {
+         stickyHeader {
+             NuvioScreenHeader(
+                 title = if (selectedShowId == null) {
+@@ -95,25 +107,34 @@ fun DownloadsScreen(
+                     }
+                 },
+                 actions = {
+-                    IconButton(
+-                        onClick = {
+-                            if (!DownloadsPlatformDownloader.openDownloadsDirectory()) {
+-                                NuvioToastController.show(openDownloadsDirectoryFailedText)
+-                            }
+-                        },
+-                    ) {
+-                        Icon(
+-                            imageVector = Icons.Rounded.Folder,
+-                            contentDescription = stringResource(Res.string.downloads_open_directory),
+-                        )
++                    if (selectedShowId == null && showQueue) {
++                        val running = active.filter { it.status == DownloadStatus.Downloading || it.status == DownloadStatus.Queued }
++                        TextButton(onClick = {
++                            if (running.isNotEmpty()) running.forEach { DownloadsRepository.pauseDownload(it.id) }
++                            else active.forEach { DownloadsRepository.resumeDownload(it.id) }
++                        }) { Text(if (running.isEmpty()) "Возобновить" else "Пауза") }
+                     }
+                 },
+             )
+         }
+ 
+         if (selectedShowId == null) {
++            item(key = "download-tabs") {
++                Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
++                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
++                        FilterChip(selected = !showQueue, onClick = { queue = false },
++                            label = { Text("Готово · ${ready.size}") })
++                        FilterChip(selected = showQueue, onClick = { queue = true },
++                            enabled = active.isNotEmpty(), label = { Text("Очередь · ${active.size}") })
++                    }
++                    if (!showQueue && ready.isNotEmpty()) {
++                        Text("На устройстве · ${formatBytes(ready.sumOf { it.totalBytes ?: it.downloadedBytes })}",
++                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
++                    }
++                }
++            }
+             downloadsRootContent(
+-                uiState = uiState,
++                uiState = DownloadsUiState(if (showQueue) active else ready),
+                 onOpenDownload = onOpenDownload,
+                 onOpenShow = { showId, title ->
+                     onNavigateToShow?.invoke(showId, title) ?: run { selectedShowId = showId }
+@@ -122,13 +143,13 @@ fun DownloadsScreen(
+             )
+         } else {
+             val showActive = uiState.activeItems.filter { it.parentMetaId == selectedShowId }
+-            pendingRows(showActive, { onOpenDownload(it) }, { downloadPendingDeletionId = it })
+             if (showActive.isEmpty() || completedEpisodes.any { it.parentMetaId == selectedShowId }) downloadsShowContent(
+                 showId = selectedShowId.orEmpty(),
+                 episodes = completedEpisodes,
+                 onOpenDownload = onOpenDownload,
+                 onDeleteDownload = { downloadPendingDeletionId = it },
+             )
++            pendingRows(showActive, onOpenDownload, { downloadPendingDeletionId = it })
+         }
+     }
+ 
+@@ -156,11 +177,12 @@ private fun LazyListScope.pendingRows(
+     onDelete: (String) -> Unit,
+ ) {
+     val queued = rows.filter { it.status == DownloadStatus.Queued }
+-    val active = rows.filterNot { it.status == DownloadStatus.Queued }
+-    fun section(list: List<DownloadItem>, waiting: Boolean) {
++    val active = rows.filter { it.status == DownloadStatus.Downloading }
++    val paused = rows.filter { it.status == DownloadStatus.Paused }
++    val failed = rows.filter { it.status == DownloadStatus.Failed }
++    fun section(list: List<DownloadItem>, label: String) {
+         if (list.isEmpty()) return
+-        item(key = "downloads-header-$waiting") {
+-            val label = if (waiting) "В очереди" else stringResource(Res.string.downloads_section_active)
++        item(key = "downloads-header-$label") {
+             SectionTitle("$label · ${list.size}")
+         }
+         items(items = list, key = { it.id }) { row ->
+@@ -175,8 +197,10 @@ private fun LazyListScope.pendingRows(
+             )
+         }
+     }
+-    section(active, false)
+-    section(queued, true)
++    section(active, "Скачивается")
++    section(failed, "Требуют внимания")
++    section(queued, "В очереди")
++    section(paused, "На паузе")
+ }
+ 
+ private fun LazyListScope.downloadsRootContent(
+@@ -186,7 +210,7 @@ private fun LazyListScope.downloadsRootContent(
+     onDeleteDownload: (String) -> Unit,
+ ) {
+     val activeItems = uiState.activeItems
+-    val completedMovies = uiState.completedItems.filterNot(DownloadItem::isEpisode)
++    val completedMovies = uiState.completedItems.filterNot(DownloadItem::isEpisode).sortedByDescending { it.updatedAtEpochMs }
+     val completedShows = uiState.completedItems
+         .filter(DownloadItem::isEpisode)
+         .groupBy { it.parentMetaId }
+@@ -258,11 +282,20 @@ private fun LazyListScope.downloadsRootContent(
+                             color = MaterialTheme.colorScheme.onSurfaceVariant,
+                         )
+                     }
+-                    Icon(
+-                        imageVector = Icons.Rounded.PlayArrow,
+-                        contentDescription = null,
+-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+-                    )
++                    val history by WatchProgressRepository.uiState.collectAsStateWithLifecycle()
++                    val next = remember(episodes, history) {
++                        val ranked = episodes.sortedForSeriesDownloads().map { ep ->
++                            ep to history.progressForVideo(ep.videoId, ep.parentMetaId, ep.seasonNumber, ep.episodeNumber)
++                                ?.takeIf { it.parentMetaId == ep.parentMetaId }
++                        }
++                        ranked.filter { it.second?.isResumable == true }.maxByOrNull { it.second?.lastUpdatedEpochMs ?: 0L }?.first
++                            ?: ranked.firstOrNull { it.second?.isEffectivelyCompleted != true }?.first
++                            ?: ranked.first().first
++                    }
++                    TextButton(onClick = { onOpenDownload(next) }) {
++                        Icon(Icons.Rounded.PlayArrow, stringResource(Res.string.action_play), Modifier.size(20.dp))
++                        Text("С${next.seasonNumber} · ${next.episodeNumber}")
++                    }
+                 }
+             }
+         }
+@@ -399,7 +432,7 @@ private fun DownloadRow(
+                         maxLines = 1,
+                         overflow = TextOverflow.Ellipsis,
+                     )
+-                    Text(
++                    if (displaySubtitle.isNotBlank()) Text(
+                         text = displaySubtitle,
+                         style = MaterialTheme.typography.bodySmall,
+                         color = MaterialTheme.colorScheme.onSurfaceVariant,
+@@ -542,13 +575,20 @@ private fun statusText(item: DownloadItem): String {
+                 else -> "В очереди · $quality"
+             }
+         }
+-        DownloadStatus.Downloading -> stringResource(Res.string.downloads_status_downloading, size)
++        DownloadStatus.Downloading -> {
++            val network by NetworkStatusRepository.uiState.collectAsStateWithLifecycle()
++            if (network.condition == NetworkCondition.NoInternet) "Ждём подключения · $size"
++            else stringResource(Res.string.downloads_status_downloading, size)
++        }
+         DownloadStatus.Paused -> if (item.sourceUrl.isBlank()) "Очередь приостановлена" else stringResource(Res.string.downloads_status_paused, size)
+         DownloadStatus.Completed -> stringResource(
+             Res.string.downloads_status_completed,
+             formatBytes(item.totalBytes ?: item.downloadedBytes),
+         )
+-        DownloadStatus.Failed -> item.errorMessage ?: stringResource(Res.string.downloads_status_failed)
++        DownloadStatus.Failed -> when (item.errorMessage) {
++            "HTTP 401", "HTTP 403", "HTTP 404", "HTTP 410" -> "Ссылка недоступна · Повторить поиск"
++            else -> item.errorMessage ?: stringResource(Res.string.downloads_status_failed)
++        }
+     }
+ }
+ 
+diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/library/LibraryDownloadsButton.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/library/LibraryDownloadsButton.kt
+index 526e62a..a539740 100644
+--- a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/library/LibraryDownloadsButton.kt
++++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/library/LibraryDownloadsButton.kt
+@@ -43,7 +43,7 @@ internal fun LibraryDownloadsButton(onClick: () -> Unit) {
+ 
+     IconButton(onClick = onClick) {
+         when {
+-            downloads.items.any { it.status == DownloadStatus.Downloading } -> FlowingDownloadIcon()
++            downloads.items.any { it.status == DownloadStatus.Downloading || it.status == DownloadStatus.Queued } -> FlowingDownloadIcon()
+             hasUnseenCompleted -> DownloadIcon(
+                 modifier = Modifier.gradientMask(MaterialTheme.themePalette.accentBrush()),
+                 tint = Color.White,
+diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/player/OpeningOverlay.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/player/OpeningOverlay.kt
+index 3c0f670..3c6e5ac 100644
+--- a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/player/OpeningOverlay.kt
++++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/player/OpeningOverlay.kt
+@@ -1,7 +1,15 @@
+ package com.nuvio.app.features.player
+ 
+ import androidx.compose.animation.Crossfade
+-import androidx.compose.animation.core.animateFloatAsState
++import androidx.compose.animation.core.LinearEasing
++import androidx.compose.animation.core.animateFloat
++import androidx.compose.animation.core.infiniteRepeatable
++import androidx.compose.animation.core.rememberInfiniteTransition
++import androidx.compose.ui.draw.drawWithCache
++import androidx.compose.ui.graphics.BlendMode
++import androidx.compose.ui.graphics.CompositingStrategy
++import androidx.compose.ui.graphics.TileMode
++import androidx.compose.ui.graphics.drawscope.translate
+ import androidx.compose.animation.core.tween
+ import androidx.compose.foundation.background
+ import androidx.compose.foundation.layout.Box
+@@ -30,10 +38,8 @@ import androidx.compose.runtime.remember
+ import androidx.compose.runtime.setValue
+ import androidx.compose.ui.Alignment
+ import androidx.compose.ui.Modifier
+-import androidx.compose.ui.draw.drawWithContent
+ import androidx.compose.ui.graphics.Brush
+ import androidx.compose.ui.graphics.Color
+-import androidx.compose.ui.graphics.drawscope.clipRect
+ import androidx.compose.ui.graphics.graphicsLayer
+ import androidx.compose.ui.layout.ContentScale
+ import androidx.compose.ui.layout.Layout
+@@ -111,17 +117,12 @@ internal fun OpeningOverlay(
+             contentDescription = stringResource(Res.string.compose_player_close),
+         )
+ 
+-        // Reserve the first third for discovery, where no byte count exists.
+-        var searching by remember { mutableStateOf(false) }
+-        androidx.compose.runtime.LaunchedEffect(Unit) { searching = true }
+-        val targetFill = progress?.let { 0.36f + 0.64f * it.coerceIn(0f, 1f) }
+-            ?: if (searching) 0.36f else 0.04f
+-        val animatedProgress by animateFloatAsState(
+-            targetValue = targetFill,
+-            animationSpec = tween(
+-                durationMillis = if (progress == null) 6500 else if (targetFill >= 0.999f) 160 else 320,
+-                easing = androidx.compose.animation.core.LinearOutSlowInEasing
+-            ), label = "streamOpeningFill"
++        // Discovery, provider switches and buffering have no shared percentage.
++        // Keep a single phase across all of them until the player hides this overlay.
++        val sweep = rememberInfiniteTransition(label = "opening").animateFloat(
++            initialValue = 0f, targetValue = 1f,
++            animationSpec = infiniteRepeatable(tween(1550, easing = LinearEasing)),
++            label = "openingSweep"
+         )
+         Layout(
+             modifier = Modifier
+@@ -137,27 +138,10 @@ internal fun OpeningOverlay(
+                         ) {
+                             AsyncImage(
+                                 model = logoUrl,
+-                                colorFilter = androidx.compose.ui.graphics.ColorFilter.colorMatrix(
+-                                    remember { androidx.compose.ui.graphics.ColorMatrix().apply { setToSaturation(0f) } }
+-                                ),
+                                 contentDescription = null,
+-                                modifier = Modifier
+-                                    .fillMaxSize()
+-                                    .graphicsLayer { this.alpha = 0.6f },
+-                                contentScale = ContentScale.Fit,
+                                 onError = { logoLoadError = true },
+-                            )
+-                            AsyncImage(
+-                                model = logoUrl,
+-                                contentDescription = null,
+-                                modifier = Modifier
+-                                    .fillMaxSize()
+-                                    .drawWithContent {
+-                                        clipRect(right = size.width * animatedProgress) {
+-                                            this@drawWithContent.drawContent()
+-                                        }
+-                                    },
+-                                contentScale = ContentScale.Fit,
++                                modifier = Modifier.fillMaxSize().openingSweep(sweep, 0.48f),
++                                contentScale = ContentScale.Fit
+                             )
+                         }
+                     } else if (!title.isNullOrBlank()) {
+@@ -219,11 +203,7 @@ internal fun OpeningOverlay(
+                             Box(
+                                 modifier = Modifier
+                                     .fillMaxWidth()
+-                                    .drawWithContent {
+-                                        clipRect(right = size.width * animatedProgress) {
+-                                            this@drawWithContent.drawContent()
+-                                        }
+-                                    }
++                                    .openingSweep(sweep, 0f)
+                                     .height(4.dp)
+                                     .background(
+                                         color = Color.White.copy(alpha = 0.85f),
+@@ -249,3 +229,25 @@ internal fun OpeningOverlay(
+         }
+     }
+ }
++
++// Move the mask only. One repeated period makes the last frame match the first,
++// including when the highlight wraps across both edges of the fallback bar.
++private fun Modifier.openingSweep(phase: androidx.compose.runtime.State<Float>, floor: Float) =
++    graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
++        .drawWithCache {
++            val low = Color.White.copy(alpha = floor)
++            val width = size.width.coerceAtLeast(1f)
++            val mask = Brush.horizontalGradient(
++                0f to low, 0.18f to low, 0.40f to Color.White.copy(alpha = 0.86f),
++                0.53f to Color.White, 0.60f to Color.White,
++                0.82f to low, 1f to low,
++                endX = width, tileMode = TileMode.Repeated
++            )
++            val span = androidx.compose.ui.geometry.Size(width * 2f, size.height)
++            onDrawWithContent {
++                drawContent()
++                translate(left = width * (phase.value - 1f)) {
++                    drawRect(brush = mask, size = span, blendMode = BlendMode.DstIn)
++                }
++            }
++        }
+diff --git a/iosApp/Configuration/Version.xcconfig b/iosApp/Configuration/Version.xcconfig
+index 8c5784d..3246aae 100644
+--- a/iosApp/Configuration/Version.xcconfig
++++ b/iosApp/Configuration/Version.xcconfig
+@@ -1,2 +1,2 @@
+-CURRENT_PROJECT_VERSION=206
+-MARKETING_VERSION=1.0.47
++CURRENT_PROJECT_VERSION=207
++MARKETING_VERSION=1.0.48

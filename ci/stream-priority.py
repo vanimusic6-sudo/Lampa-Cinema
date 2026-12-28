@@ -103,3 +103,14 @@ changes = Path(__file__).with_name("pcore46.patch").resolve()
 subprocess.run(["patch", "--batch", "--fuzz=0", "--forward", "-p1", "-i", str(changes)], cwd=root, check=True)
 changes = Path(__file__).with_name("pcore47.patch").resolve()
 subprocess.run(["patch", "--batch", "--fuzz=0", "--forward", "-p1", "-i", str(changes)], cwd=root, check=True)
+
+# The same square master supplies legacy, round and adaptive launchers.
+import shutil
+changes = Path(__file__).with_name("pcore48.patch").resolve()
+subprocess.run(["patch", "--batch", "--fuzz=0", "--forward", "-p1", "-i", str(changes)], cwd=root, check=True)
+res = root / "composeApp/src/androidMain/res"
+for folder in res.glob("mipmap-*"):
+    for name in ("ic_launcher.webp", "ic_launcher_round.webp", "ic_launcher_foreground.webp"):
+        target = folder / name
+        if target.exists():
+            shutil.copyfile(changes.with_name("pcore_mark.webp"), target)
