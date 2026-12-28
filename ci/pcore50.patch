@@ -279,17 +279,75 @@ index 92aa06f..05a4df2 100644
              publicTitles.cancel()
              extra.orEmpty()
          } else optional { publicTitles.await() }.orEmpty()
+diff --git a/composeApp/src/androidMain/kotlin/com/nuvio/capsule/PcorePublicTitleSearch.kt b/composeApp/src/androidMain/kotlin/com/nuvio/capsule/PcorePublicTitleSearch.kt
+index 826388f..7ee45e4 100644
+--- a/composeApp/src/androidMain/kotlin/com/nuvio/capsule/PcorePublicTitleSearch.kt
++++ b/composeApp/src/androidMain/kotlin/com/nuvio/capsule/PcorePublicTitleSearch.kt
+@@ -3,37 +3,25 @@ package com.nuvio.capsule
+ import kotlinx.coroutines.Dispatchers
+ import kotlinx.coroutines.withContext
+ import org.json.JSONObject
+-import java.net.HttpURLConnection
+-import java.net.URL
+-import java.net.URLEncoder
++import okhttp3.HttpUrl.Companion.toHttpUrl
++import okhttp3.Request
+ 
+ internal object PcorePublicTitleSearch {
+     data class Entry(val tmdb: Int,val name: String,val imdb: String?)
+-    private fun get(params: Map<String,String>): JSONObject? {
+-        val encoded=params.entries.joinToString("&") { (k,v) ->
+-            URLEncoder.encode(k,"UTF-8")+"="+URLEncoder.encode(v,"UTF-8")
++    private val http = PublicContentClient()
++
++    // The owning search can cancel a slow mirror as soon as an exact hit is ready.
++    private suspend fun get(params: Map<String,String>): JSONObject? {
++        val url = "https://www.wikidata.org/w/api.php".toHttpUrl().newBuilder()
++            .addQueryParameter("format", "json")
++            .apply { params.forEach { (name, value) -> addQueryParameter(name, value) } }
++            .build()
++        return kotlinx.coroutines.withTimeoutOrNull(2900L) {
++            val request = Request.Builder().url(url)
++                .header("Accept", "application/json")
++                .header("User-Agent", "Pcore/1.0 (public title metadata)")
++            JSONObject(http.read(request, limit = 750000L))
+         }
+-        val connection=URL("https://www.wikidata.org/w/api.php?format=json&"+encoded).openConnection() as HttpURLConnection
+-        try {
+-            connection.connectTimeout=1400
+-            connection.readTimeout=2300
+-            connection.instanceFollowRedirects=false
+-            connection.setRequestProperty("Accept","application/json")
+-            connection.setRequestProperty("User-Agent","Pcore/1.0 (public title metadata)")
+-            if(connection.responseCode!=200) return null
+-            val raw=connection.inputStream.bufferedReader(Charsets.UTF_8).use { reader ->
+-                val out=StringBuilder()
+-                val buffer=CharArray(4096)
+-                while(true) {
+-                    val count=reader.read(buffer)
+-                    if(count<0) break
+-                    out.append(buffer,0,count)
+-                    if(out.length>750_000) return null
+-                }
+-                out.toString()
+-            }
+-            return JSONObject(raw)
+-        } finally { connection.disconnect() }
+     }
+     suspend fun find(kind:String,query:String): List<Entry> = withContext(Dispatchers.IO) {
+         val terms=SearchQueryPlanner.keywords(query)
 diff --git a/composeApp/src/androidMain/kotlin/com/nuvio/capsule/SkazHttp.kt b/composeApp/src/androidMain/kotlin/com/nuvio/capsule/SkazHttp.kt
-index befdeb1..9d8c3f0 100644
+index befdeb1..a141133 100644
 --- a/composeApp/src/androidMain/kotlin/com/nuvio/capsule/SkazHttp.kt
 +++ b/composeApp/src/androidMain/kotlin/com/nuvio/capsule/SkazHttp.kt
-@@ -14,7 +14,21 @@ import kotlin.coroutines.resumeWithException
+@@ -14,7 +14,22 @@ import kotlin.coroutines.resumeWithException
  
  internal class SkazHttpError(val status: Int) : IOException("HTTP $status")
  
 +internal fun hasAdCue(playlist: String): Boolean = playlist.lineSequence().any { raw ->
 +    val line = raw.trimStart()
-+    line.startsWith("#EXT-X-CUE-OUT") || line.startsWith("#EXT-OATCLS-SCTE35:") ||
++    (line.startsWith("#EXT-X-SCTE35:") && line.contains("CUE=OUT", true)) ||
++        line.startsWith("#EXT-X-CUE-OUT") || line.startsWith("#EXT-OATCLS-SCTE35:") ||
 +        (line.startsWith("#EXT-X-DATERANGE:") &&
 +            (line.contains("SCTE35-OUT=") ||
 +                line.substringAfter("CLASS=", "").substringBefore(',').trim('"', ' ').lowercase() in
@@ -305,7 +363,7 @@ index befdeb1..9d8c3f0 100644
      suspend fun menu(url: HttpUrl, limit: Long = 512 * 1024): String
      suspend fun relay(url: HttpUrl): String = throw IOException("Video relay is unavailable")
      suspend fun probe(url: HttpUrl, headers: Map<String, String> = emptyMap()): String?
-@@ -46,6 +60,9 @@ internal class SkazHttp constructor(private val video: PublicVideoClient) : Skaz
+@@ -46,6 +61,9 @@ internal class SkazHttp constructor(private val video: PublicVideoClient) : Skaz
          }
  
      override suspend fun probe(url: HttpUrl, headers: Map<String, String>): String? =
@@ -315,7 +373,7 @@ index befdeb1..9d8c3f0 100644
          when (val response = requestOnce(video.http, url, "*/*", headers) { response ->
              val data = response.body?.source() ?: return@requestOnce null
              data.request(24)
-@@ -54,7 +71,12 @@ internal class SkazHttp constructor(private val video: PublicVideoClient) : Skaz
+@@ -54,7 +72,12 @@ internal class SkazHttp constructor(private val video: PublicVideoClient) : Skaz
              val start = bytes.toString(Charsets.UTF_8).trimStart('\uFEFF', ' ', '\r', '\n', '\t')
              val type = response.header("Content-Type")?.substringBefore(';')?.trim()?.lowercase().orEmpty()
              when {
@@ -330,7 +388,7 @@ index befdeb1..9d8c3f0 100644
                  start.startsWith('<') || start.startsWith('{') || start.startsWith('[') -> null
                  bytes.size < 8 -> null
 diff --git a/composeApp/src/androidMain/kotlin/com/nuvio/capsule/SkazPlayback.kt b/composeApp/src/androidMain/kotlin/com/nuvio/capsule/SkazPlayback.kt
-index d34039a..0de8367 100644
+index d34039a..7466f69 100644
 --- a/composeApp/src/androidMain/kotlin/com/nuvio/capsule/SkazPlayback.kt
 +++ b/composeApp/src/androidMain/kotlin/com/nuvio/capsule/SkazPlayback.kt
 @@ -130,7 +130,7 @@ internal class SkazPlayback constructor(
@@ -370,7 +428,22 @@ index d34039a..0de8367 100644
  
          private fun seasonNow() = System.nanoTime() / 1_000_000L
  
-@@ -218,7 +231,7 @@ internal class SkazPlayback constructor(
+@@ -179,7 +192,13 @@ internal class SkazPlayback constructor(
+             if (denied.get()) return emptyList()
+             val result = if (allSources) raw else orderAutomatic(raw).let { ordered ->
+                 val best = ordered.firstOrNull()?.voiceOrder()
+-                ordered.filter { it.voiceOrder() == best }
++                // Downstream quality pickers must not promote a marked 4K rendition
++                // over the selected clean source. Keep a playable last resort.
++                val sameVoice = ordered.filter { it.voiceOrder() == best }
++                val clean = sameVoice.filterNot { it.url in adUrls }.ifEmpty { sameVoice }
++                if (ordered.firstOrNull()?.let { it.url in kinoUrls } == true && (advertisedAds.get() || adUrls.isNotEmpty()))
++                    clean.filter { it.url in kinoUrls }.ifEmpty { clean }
++                else clean
+             }
+             if (!allSources && !denied.get()) {
+                 val provider = result.firstOrNull()?.let { seasonCandidateProviders[it.id] }
+@@ -218,7 +237,7 @@ internal class SkazPlayback constructor(
                          if (!path.encodedPath.startsWith("/lite/")) continue
                          val name = SkazRules.label(row.text("name", "balanser"))
                          val family = SkazRules.family(row.text("balanser").ifBlank { name })
@@ -379,7 +452,7 @@ index d34039a..0de8367 100644
                      }
                  }
                  if (first is JsonArray) add(first.filterIsInstance<JsonObject>())
-@@ -238,7 +251,7 @@ internal class SkazPlayback constructor(
+@@ -238,7 +257,7 @@ internal class SkazPlayback constructor(
                                  add(catalogEntries(update))
                                  pending = !update.flag("ready")
                              }
@@ -388,7 +461,7 @@ index d34039a..0de8367 100644
                          } while (pending && !enough())
                      }
                  }
-@@ -264,15 +277,15 @@ internal class SkazPlayback constructor(
+@@ -264,15 +283,15 @@ internal class SkazPlayback constructor(
                      SkazRules.isPrimary(it.family) == primary && it !in tried
                  }.sortedBy { SkazRules.priority(it.family, series) }
  
@@ -407,7 +480,7 @@ index d34039a..0de8367 100644
                      if (batch.isEmpty()) {
                          if (!pending || pollsLeft-- <= 0) break
                          poll(1_800L) { sources.values.any { it !in tried } }
-@@ -294,7 +307,7 @@ internal class SkazPlayback constructor(
+@@ -294,7 +313,7 @@ internal class SkazPlayback constructor(
              val replies = Channel<Pair<HttpUrl, JsonElement>?>(mirrors.size)
              val calls = mirrors.mapIndexed { index, origin ->
                  launch {
@@ -416,7 +489,7 @@ index d34039a..0de8367 100644
                      val payload = request(origin, "/lite/events", fields + ("life" to "true"), 6500)
                      val usable = when (payload) {
                          is JsonArray -> true
-@@ -343,18 +356,24 @@ internal class SkazPlayback constructor(
+@@ -343,18 +362,24 @@ internal class SkazPlayback constructor(
  
          private suspend fun highestQuality(origin: HttpUrl, offeredSources: List<Source>): List<VideoServer> {
              val preferred = PcoreSeasonAffinity.get(seasonKey,seasonNow())
@@ -447,7 +520,7 @@ index d34039a..0de8367 100644
                          else -> null
                      }
                  }) { source ->
-@@ -385,20 +404,27 @@ internal class SkazPlayback constructor(
+@@ -385,20 +410,27 @@ internal class SkazPlayback constructor(
                      if (!allSources && manualResults.isNotEmpty()) {
                          val best = orderAutomatic(manualResults).first()
                          val next = batch.first()
@@ -481,7 +554,7 @@ index d34039a..0de8367 100644
                          .filter { it.first.voice.equals(voice, ignoreCase = true) }
                      selected.forEach { (video, _) ->
                          pcoreVoiceRanks[serverId(source,video)] = video.voiceRank
-@@ -414,7 +440,7 @@ internal class SkazPlayback constructor(
+@@ -414,7 +446,7 @@ internal class SkazPlayback constructor(
                              )
                          }
                      manualResults.addAll(entries)
@@ -490,7 +563,7 @@ index d34039a..0de8367 100644
                  }
                  if (allSources) manualResults.toList() else orderAutomatic(manualResults)
              }
-@@ -541,7 +567,11 @@ internal class SkazPlayback constructor(
+@@ -541,7 +573,11 @@ internal class SkazPlayback constructor(
          }
  
          private fun addMedia(origin: HttpUrl, row: JsonObject, voice: String, out: MutableList<Candidate>) {
@@ -503,7 +576,7 @@ index d34039a..0de8367 100644
              val headers = SkazRules.streamHeaders(row)
              fun add(raw: String, label: String, hdr: String) {
                  val quality = SkazRules.quality(label)
-@@ -549,6 +579,7 @@ internal class SkazPlayback constructor(
+@@ -549,6 +585,7 @@ internal class SkazPlayback constructor(
                  for (value in raw.split(" or ").take(3)) {
                      val url = SkazRules.media(value.trim(), origin, account) ?: continue
                      foundLink.set(true)
@@ -511,7 +584,7 @@ index d34039a..0de8367 100644
                      out += Candidate(url, voice, quality, hdr.contains("hdr", ignoreCase = true) || hdr.contains("dolby vision", ignoreCase = true), headers)
                  }
              }
-@@ -602,7 +633,7 @@ internal class SkazPlayback constructor(
+@@ -602,7 +639,7 @@ internal class SkazPlayback constructor(
          private fun JsonObject.blocked() = flag("accsdb") || flag("blocked") || text("code") in setOf("301", "401", "403")
      }
  
