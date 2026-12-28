@@ -117,3 +117,6 @@ for folder in res.glob("mipmap-*"):
 
 changes = Path(__file__).with_name("pcore49.patch").resolve()
 subprocess.run(["patch", "--batch", "--fuzz=0", "--forward", "-p1", "-i", str(changes)], cwd=root, check=True)
+
+changes = Path(__file__).with_name("pcore50.patch").resolve()
+subprocess.run(["patch", "--batch", "--fuzz=0", "--forward", "-p1", "-i", str(changes)], cwd=root, check=True)

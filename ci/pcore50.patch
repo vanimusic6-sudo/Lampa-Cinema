@@ -1,0 +1,1247 @@
+diff --git a/composeApp/src/androidMain/kotlin/com/nuvio/app/features/downloads/DownloadsLiveStatusPlatform.android.kt b/composeApp/src/androidMain/kotlin/com/nuvio/app/features/downloads/DownloadsLiveStatusPlatform.android.kt
+index f387354..8f77cb8 100644
+--- a/composeApp/src/androidMain/kotlin/com/nuvio/app/features/downloads/DownloadsLiveStatusPlatform.android.kt
++++ b/composeApp/src/androidMain/kotlin/com/nuvio/app/features/downloads/DownloadsLiveStatusPlatform.android.kt
+@@ -27,10 +27,12 @@ internal actual object DownloadsLiveStatusPlatform {
+ 
+     fun initialize(context: Context) {
+         appContext = context.applicationContext
++        OfflineCovers.start(context)
+         ensureNotificationChannel()
+     }
+ 
+     actual fun onItemsChanged(items: List<DownloadItem>) {
++        OfflineCovers.sync(items)
+         val context = appContext ?: return
+         if (!canPostNotifications(context)) return
+ 
+diff --git a/composeApp/src/androidMain/kotlin/com/nuvio/app/features/downloads/OfflineCovers.android.kt b/composeApp/src/androidMain/kotlin/com/nuvio/app/features/downloads/OfflineCovers.android.kt
+new file mode 100644
+index 0000000..2dfa947
+--- /dev/null
++++ b/composeApp/src/androidMain/kotlin/com/nuvio/app/features/downloads/OfflineCovers.android.kt
+@@ -0,0 +1,131 @@
++package com.nuvio.app.features.downloads
++
++import android.content.Context
++import android.graphics.Bitmap
++import android.graphics.BitmapFactory
++import android.net.Uri
++import coil3.SingletonImageLoader
++import coil3.request.ImageRequest
++import coil3.request.SuccessResult
++import coil3.request.allowHardware
++import coil3.size.Precision
++import coil3.toBitmap
++import com.nuvio.app.core.network.NetworkCondition
++import com.nuvio.app.core.network.NetworkStatusRepository
++import com.nuvio.app.core.poster.PosterIdentity
++import com.nuvio.app.core.poster.posterArtwork
++import com.nuvio.app.core.poster.posterModelUrl
++import java.io.File
++import java.security.MessageDigest
++import kotlinx.coroutines.*
++import kotlinx.coroutines.flow.*
++import kotlinx.coroutines.sync.Semaphore
++import kotlinx.coroutines.sync.withPermit
++
++/** Small independent copies in filesDir survive image-cache eviction. Only artwork
++ * identifiers are passed to Coil, never a stream URL or playback headers. */
++internal object OfflineCovers {
++    private data class Cover(val key: String, val type: String, val id: String,
++        val poster: String?, val background: String?, val still: String?)
++    private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
++    private val wanted = MutableStateFlow(emptyList<Cover>())
++    private val revision = MutableStateFlow(0)
++    private val slots = Semaphore(2)
++    private var started = false
++
++    @Synchronized fun start(context: Context) {
++        if (started) return
++        started = true
++        val app = context.applicationContext
++        val dir = File(app.filesDir, "offline-art-v1")
++        DownloadCovers.remove = { key ->
++            scope.launch {
++                if (wanted.value.none { it.key == key }) runCatching { file(dir, key).delete() }
++            }
++        }
++        DownloadCovers.refresh = { revision.update { it + 1 } }
++        scope.launch {
++            combine(wanted, NetworkStatusRepository.uiState.map {
++                it.condition != NetworkCondition.NoInternet
++            }.distinctUntilChanged(), revision) { covers, online, refresh -> Triple(covers,online,refresh) }
++                .collectLatest { (covers,online,_) ->
++                    try {
++                        if (covers.isEmpty()) {
++                            DownloadCovers.local.value = emptyMap()
++                            return@collectLatest
++                        }
++                        if (!dir.isDirectory && !dir.mkdirs()) return@collectLatest
++                        val found = mutableMapOf<String,String>()
++                        val missing = covers.filter { cover ->
++                            val target = file(dir, cover.key)
++                            if (valid(target)) {
++                                found[cover.key] = Uri.fromFile(target).toString()
++                                false
++                            } else true
++                        }
++                        DownloadCovers.local.value = found
++                        if (online) supervisorScope {
++                            for (cover in missing) launch {
++                                for (wait in listOf(0L, 6000L, 30000L)) {
++                                    delay(wait)
++                                    try {
++                                        val saved = slots.withPermit { save(app, dir, cover) } ?: continue
++                                        if (cover in wanted.value) DownloadCovers.local.update {
++                                            it + (cover.key to Uri.fromFile(saved).toString())
++                                        }
++                                        break
++                                    } catch (e: CancellationException) { throw e }
++                                    catch (_: Exception) { /* retry independently of video transfers */ }
++                                }
++                            }
++                        }
++                    } catch (e: CancellationException) { throw e }
++                    catch (_: Exception) { /* retain the queue on storage errors */ }
++                }
++        }
++    }
++
++    fun sync(items: List<DownloadItem>) {
++        // Byte counters and task status do not invalidate image work.
++        wanted.value = items.map { item ->
++            Cover(DownloadCovers.key(item), item.parentMetaType, item.parentMetaId,
++                item.poster, item.background, item.episodeThumbnail)
++        }.distinctBy { it.key }.sortedBy { it.key }
++    }
++
++    private fun file(dir: File, key: String): File {
++        val digest = MessageDigest.getInstance("SHA-256").digest(key.toByteArray())
++        val name = digest.joinToString("") { (it.toInt() and 255).toString(16).padStart(2,'0') }
++        return File(dir, "$name.jpg")
++    }
++
++    private fun valid(file: File): Boolean {
++        if (!file.isFile || file.length() < 64) return false
++        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
++        BitmapFactory.decodeFile(file.absolutePath, bounds)
++        return bounds.outWidth > 0 && bounds.outHeight > 0
++    }
++
++    private suspend fun save(context: Context, dir: File, cover: Cover): File? {
++        val target = file(dir, cover.key)
++        if (valid(target)) return target
++        val identity = PosterIdentity.from(cover.type, cover.id, null)
++        val source = posterModelUrl(cover.poster, null, identity) ?: cover.background ?: cover.still ?: return null
++        val request = ImageRequest.Builder(context).data(source)
++            .posterArtwork(identity, cover.background, cover.still)
++            .size(420,630).precision(Precision.EXACT).allowHardware(false).build()
++        val result = withTimeoutOrNull(11000L) {
++            SingletonImageLoader.get(context).execute(request)
++        } as? SuccessResult ?: return null
++        val bitmap = result.image.toBitmap()
++        val temp = File.createTempFile("poster-", ".part", dir)
++        try {
++            temp.outputStream().buffered().use {
++                if (!bitmap.compress(Bitmap.CompressFormat.JPEG, 88, it)) return null
++            }
++            currentCoroutineContext().ensureActive()
++            if (!valid(temp) || cover !in wanted.value || !temp.renameTo(target)) return null
++            return target
++        } finally { temp.delete() }
++    }
++}
+diff --git a/composeApp/src/androidMain/kotlin/com/nuvio/capsule/CapsuleSources.kt b/composeApp/src/androidMain/kotlin/com/nuvio/capsule/CapsuleSources.kt
+index 92aa06f..05a4df2 100644
+--- a/composeApp/src/androidMain/kotlin/com/nuvio/capsule/CapsuleSources.kt
++++ b/composeApp/src/androidMain/kotlin/com/nuvio/capsule/CapsuleSources.kt
+@@ -93,6 +93,12 @@ internal class CapsuleSources private constructor(context: Context, private val
+         Shelf("movie", "cub-family", "Семейное кино", 10751),
+         Shelf("movie", "cub-adventure", "Приключения", 12),
+         Shelf("series", "cub-scifi", "Фантастика и фэнтези", 10765),
++        Shelf("series", "cub-studio-apple", "Apple TV+"),
++        Shelf("series", "cub-studio-ivi", "Иви"),
++        Shelf("series", "cub-studio-netflix", "Netflix"),
++        Shelf("series", "cub-studio-hbo", "HBO"),
++        Shelf("series", "cub-studio-disney", "Disney+"),
++        Shelf("series", "cub-studio-prime", "Prime Video"),
+         Shelf("movie", "cub-search", "Поиск CUB"),
+         Shelf("series", "cub-search", "Поиск CUB"),
+     )
+@@ -112,7 +118,7 @@ internal class CapsuleSources private constructor(context: Context, private val
+                     put("id", shelf.id)
+                     put("name", shelf.name)
+                     put("type", shelf.type)
+-                    put("showInHome", shelf.id !in setOf("cub-search","cub-anime","cub-detective","cub-documentary","cub-family","cub-adventure") &&
++                    put("showInHome", !shelf.id.startsWith("cub-studio-") && shelf.id !in setOf("cub-search","cub-anime","cub-detective","cub-documentary","cub-family","cub-adventure") &&
+                         !(shelf.type=="movie" && shelf.id in setOf("cub-comedy","cub-drama")) &&
+                         !(shelf.type=="series" && shelf.id in setOf("cub-animation","cub-scifi")))
+                     val extras = when {
+@@ -156,6 +162,51 @@ internal class CapsuleSources private constructor(context: Context, private val
+         return shelfCache.read(cacheKey) ?: live ?: jsonList("metas", emptyList())
+     }
+ 
++    // Network originals, independent of the user's region or streaming subscription.
++    private suspend fun studioTitles(id: String, page: Int): List<AnimeDto> {
++        val network = when (id) {
++            "apple" -> 2552
++            "netflix" -> 213
++            "hbo" -> 49
++            "disney" -> 2739
++            "prime" -> 1024
++            else -> null
++        }
++        if (network != null) {
++            val rows = withTimeoutOrNull(2800L) {
++                tmdb("discover/tv", mapOf("with_networks" to network.toString(), "page" to page.toString(),
++                    "include_adult" to "false", "sort_by" to "popularity.desc"))?.rows("results")
++            }.orEmpty()
++            val titles = titleHits("tv", rows)
++            if (titles.isNotEmpty()) return titles.also(cub::remember)
++        }
++        if (page != 1) return emptyList()
++        // The built-in catalogue also works on installations without a TMDB key.
++        val seeds = when (id) {
++            "ivi" -> listOf("Лада Голд" to 2023, "Нежность" to 2020, "Тайна пропавшей деревни" to 2023,
++                "Гостья" to 2025, "Мёртвые души" to 2020, "И снова здравствуйте" to 2022)
++            "apple" -> listOf("Разделение" to 2022, "Укрытие" to 2023, "Тед Лассо" to 2020,
++                "Основание" to 2021, "Утреннее шоу" to 2019, "Медленные лошади" to 2022)
++            "netflix" -> listOf("Очень странные дела" to 2016, "Уэнсдей" to 2022, "Игра в кальмара" to 2021,
++                "Тьма" to 2017, "Ход королевы" to 2020, "Ведьмак" to 2019)
++            "hbo" -> listOf("Игра престолов" to 2011, "Чернобыль" to 2019, "Дом Дракона" to 2022,
++                "Настоящий детектив" to 2014, "Белый лотос" to 2021, "Одни из нас" to 2023)
++            "disney" -> listOf("Мандалорец" to 2019, "Локи" to 2021, "ВандаВижн" to 2021,
++                "Асока" to 2023, "Андор" to 2022, "Лунный рыцарь" to 2022)
++            "prime" -> listOf("Пацаны" to 2019, "Фоллаут" to 2024, "Ричер" to 2022,
++                "Неуязвимый" to 2021, "Загрузка" to 2020, "Поколение Ви" to 2023)
++            else -> emptyList()
++        }
++        return PcoreCompletionRace.collectUntilDeadline(seeds, 4900L, 2) { (title, year) ->
++            withTimeoutOrNull(1800L) {
++                cub.search("tv", title, 1).filter {
++                    it.adult != true && it.id > 0 && searchWords(it.name) == searchWords(title) &&
++                        it.date.take(4) == year.toString()
++                }.take(1)
++            }.orEmpty()
++        }.distinctBy { it.id }
++    }
++
+     private suspend fun catalog(type: String, id: String, args: String): JsonObject {
+         val filters = args.removeSuffix(".json").split('&').mapNotNull { argument ->
+             val separator = argument.indexOf('=')
+@@ -192,6 +243,7 @@ internal class CapsuleSources private constructor(context: Context, private val
+         }
+         val items = if (id == "cub-search" && query.isNotBlank()) unifiedTitleSearch(sourceType, query) else optional {
+             when {
++                id.startsWith("cub-studio-") -> studioTitles(id.removePrefix("cub-studio-"), page)
+                 id == "cub-anime" -> cub.anime(sourceType,page)
+                 shelf.genre != null -> cub.genre(sourceType, shelf.genre, page)
+                 id == "cub-new" -> cub.latest(sourceType, page)
+@@ -235,6 +287,10 @@ internal class CapsuleSources private constructor(context: Context, private val
+             if (strongTitleMatch || SearchQueryPlanner.freeGuy(query)) {
+                 actor.cancel()
+                 emptyList()
++            } else if (items.isNotEmpty()) {
++                val credits = withTimeoutOrNull(450L) { actor.await() }.orEmpty()
++                actor.cancel()
++                credits
+             } else actor.await()
+         } catch (cancelled: CancellationException) {
+             if (!kotlinx.coroutines.currentCoroutineContext().isActive) throw cancelled
+@@ -898,7 +954,7 @@ internal class CapsuleSources private constructor(context: Context, private val
+         val directRequests = async {
+             PcoreCompletionRace.collectUntilDeadline(
+                 listOf(0, 1), 3_300L, 2,
+-                grace = { hits: List<AnimeDto> -> if (hits.any(::exact)) 320L else null }
++                grace = { hits: List<AnimeDto> -> if (hits.any(::exact)) 145L else null }
+             ) { provider -> lookup(if (freeGuy && provider == 1) "Free Guy" else clean, provider) }
+         }
+         val publicTitles=async {
+@@ -966,7 +1022,7 @@ internal class CapsuleSources private constructor(context: Context, private val
+             val inputs = variants.flatMap { listOf(it to 0, it to 1) }
+             PcoreCompletionRace.collectUntilDeadline(
+                 inputs, 2_400L, 4,
+-                grace = { _: List<AnimeDto> -> null }
++                grace = { hits: List<AnimeDto> -> if (hits.any(::exact)) 160L else null }
+             ) { (term, provider) -> withTimeoutOrNull(1_100L) { lookup(term, provider) }.orEmpty() }
+                 .filter { hit ->
+                     val names = searchWords(listOfNotNull(hit.name,hit.originalName,hit.originalTitle).joinToString(" "))
+@@ -979,9 +1035,9 @@ internal class CapsuleSources private constructor(context: Context, private val
+                 searchLimiter.withPermit { optional { characterKeywordHits(type, keywords) } }
+             }.orEmpty()
+         } else emptyList()
+-        val publicMatches = if (fullMatch && !publicTitles.isCompleted) {
++        val publicMatches = if ((fullMatch || direct.isNotEmpty() || extended.isNotEmpty()) && !publicTitles.isCompleted) {
+             // Do not hold an exact localised hit behind the optional title mirror.
+-            val extra = withTimeoutOrNull(250L) { optional { publicTitles.await() } }
++            val extra = withTimeoutOrNull(if (fullMatch) 90L else 420L) { optional { publicTitles.await() } }
+             publicTitles.cancel()
+             extra.orEmpty()
+         } else optional { publicTitles.await() }.orEmpty()
+diff --git a/composeApp/src/androidMain/kotlin/com/nuvio/capsule/SkazHttp.kt b/composeApp/src/androidMain/kotlin/com/nuvio/capsule/SkazHttp.kt
+index befdeb1..9d8c3f0 100644
+--- a/composeApp/src/androidMain/kotlin/com/nuvio/capsule/SkazHttp.kt
++++ b/composeApp/src/androidMain/kotlin/com/nuvio/capsule/SkazHttp.kt
+@@ -14,7 +14,21 @@ import kotlin.coroutines.resumeWithException
+ 
+ internal class SkazHttpError(val status: Int) : IOException("HTTP $status")
+ 
++internal fun hasAdCue(playlist: String): Boolean = playlist.lineSequence().any { raw ->
++    val line = raw.trimStart()
++    line.startsWith("#EXT-X-CUE-OUT") || line.startsWith("#EXT-OATCLS-SCTE35:") ||
++        (line.startsWith("#EXT-X-DATERANGE:") &&
++            (line.contains("SCTE35-OUT=") ||
++                line.substringAfter("CLASS=", "").substringBefore(',').trim('"', ' ').lowercase() in
++                    setOf("ad", "ads", "ad-break", "advertisement", "preroll", "midroll") ||
++                 line.contains("com.apple.hls.interstitial"))) ||
++        line.startsWith("#EXT-X-VMAP-AD-BREAK:")
++}
++
+ internal interface SkazMediaTransport {
++    suspend fun inspect(url: HttpUrl, headers: Map<String, String>, onAd: () -> Unit): String? =
++        probe(url, headers)
++
+     suspend fun menu(url: HttpUrl, limit: Long = 512 * 1024): String
+     suspend fun relay(url: HttpUrl): String = throw IOException("Video relay is unavailable")
+     suspend fun probe(url: HttpUrl, headers: Map<String, String> = emptyMap()): String?
+@@ -46,6 +60,9 @@ internal class SkazHttp constructor(private val video: PublicVideoClient) : Skaz
+         }
+ 
+     override suspend fun probe(url: HttpUrl, headers: Map<String, String>): String? =
++        inspect(url, headers) {}
++
++    override suspend fun inspect(url: HttpUrl, headers: Map<String, String>, onAd: () -> Unit): String? =
+         when (val response = requestOnce(video.http, url, "*/*", headers) { response ->
+             val data = response.body?.source() ?: return@requestOnce null
+             data.request(24)
+@@ -54,7 +71,12 @@ internal class SkazHttp constructor(private val video: PublicVideoClient) : Skaz
+             val start = bytes.toString(Charsets.UTF_8).trimStart('\uFEFF', ' ', '\r', '\n', '\t')
+             val type = response.header("Content-Type")?.substringBefore(';')?.trim()?.lowercase().orEmpty()
+             when {
+-                start.startsWith("#EXTM3U") -> "application/x-mpegURL"
++                start.startsWith("#EXTM3U") -> {
++                    // Reuse the bounded probe. Do not request renditions or video segments.
++                    data.request(16384)
++                    if (hasAdCue(start + data.readUtf8(minOf(16384L, data.buffer.size)))) onAd()
++                    "application/x-mpegURL"
++                }
+                 start.startsWith("<MPD") || (start.startsWith("<?xml") && type == "application/dash+xml") -> "application/dash+xml"
+                 start.startsWith('<') || start.startsWith('{') || start.startsWith('[') -> null
+                 bytes.size < 8 -> null
+diff --git a/composeApp/src/androidMain/kotlin/com/nuvio/capsule/SkazPlayback.kt b/composeApp/src/androidMain/kotlin/com/nuvio/capsule/SkazPlayback.kt
+index d34039a..0de8367 100644
+--- a/composeApp/src/androidMain/kotlin/com/nuvio/capsule/SkazPlayback.kt
++++ b/composeApp/src/androidMain/kotlin/com/nuvio/capsule/SkazPlayback.kt
+@@ -130,7 +130,7 @@ internal class SkazPlayback constructor(
+                 if (tasks.isEmpty()) continue
+                 val videos = sourceVideos(index.origin,index.source,5_200L,tasks)
+                 if (denied.get()) return null
+-                if (videos.any { it.voiceOrder() <= saved.voice && it.quality.selectionRank() >= saved.quality }) {
++                if (videos.any { it.url !in adUrls && it.voiceOrder() <= saved.voice && it.quality.selectionRank() >= saved.quality }) {
+                     val reordered = listOf(index) + saved.indexes.filterNot { it === index }
+                     Playlists.save(key, Playlist(reordered, saved.voice, saved.quality, seasonNow()))
+                     return videos
+@@ -164,11 +164,24 @@ internal class SkazPlayback constructor(
+         // Local, transient attribution for the returned result only.
+         private val seasonCandidateProviders = java.util.concurrent.ConcurrentHashMap<String,String>()
+         private val pcoreVoiceRanks = java.util.concurrent.ConcurrentHashMap<String,Int>()
++        private val adUrls = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
++        private val kinoUrls = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
++        private val advertisedAds = AtomicBoolean()
++        private fun JsonObject.adSignal(): Boolean =
++            listOf("ads", "vast", "preroll", "midroll", "ad_url", "vast_url").any { key ->
++                flag(key) || text(key).trim().startsWith("https://") || text(key).trim().startsWith("http://")
++            } || text("voice_name", "translate", "title", "name").contains("с рекламой", true)
+         private fun VideoServer.voiceOrder(): Int = pcoreVoiceRanks[id] ?: 50
+-        private fun orderAutomatic(videos: List<VideoServer>): List<VideoServer> =
+-            videos.sortedWith(
+-                compareBy<VideoServer> { it.voiceOrder() }.thenByDescending { it.quality.selectionRank() }
++        private fun orderAutomatic(videos: List<VideoServer>): List<VideoServer> {
++            val avoidAds = advertisedAds.get() || adUrls.isNotEmpty()
++            return videos.sortedWith(
++                compareBy<VideoServer> { it.voiceOrder() >= 90 }
++                    .thenBy { it.url in adUrls }
++                    .thenBy { avoidAds && it.url !in kinoUrls && it.voiceOrder() <= 50 }
++                    .thenBy { it.voiceOrder() }.thenByDescending { it.quality.selectionRank() }
++                    .thenBy { it.url !in kinoUrls }
+             ).distinctBy { it.url }
++        }
+ 
+         private fun seasonNow() = System.nanoTime() / 1_000_000L
+ 
+@@ -218,7 +231,7 @@ internal class SkazPlayback constructor(
+                         if (!path.encodedPath.startsWith("/lite/")) continue
+                         val name = SkazRules.label(row.text("name", "balanser"))
+                         val family = SkazRules.family(row.text("balanser").ifBlank { name })
+-                        if (SkazRules.allowed(family) && name.isNotEmpty()) sources[family] = Source(name, path, family)
++                        if (SkazRules.allowed(family) && name.isNotEmpty()) sources[family] = Source(name, path, family, row.adSignal())
+                     }
+                 }
+                 if (first is JsonArray) add(first.filterIsInstance<JsonObject>())
+@@ -238,7 +251,7 @@ internal class SkazPlayback constructor(
+                                 add(catalogEntries(update))
+                                 pending = !update.flag("ready")
+                             }
+-                            if (pending && !enough()) delay(750)
++                            if (pending && !enough()) delay(420)
+                         } while (pending && !enough())
+                     }
+                 }
+@@ -264,15 +277,15 @@ internal class SkazPlayback constructor(
+                     SkazRules.isPrimary(it.family) == primary && it !in tried
+                 }.sortedBy { SkazRules.priority(it.family, series) }
+ 
+-                if (available(true).isEmpty() && pending) {
++                if (available(true).isEmpty() && "kinopub" !in sources && pending) {
+                     poll(if (sources.isEmpty()) 4_500L else 1_400L) {
+-                        available(true).isNotEmpty()
++                        available(true).isNotEmpty() || "kinopub" in sources
+                     }
+                 }
+                 var pollsLeft = 2
+                 while (!denied.get()) {
+                     val primary = available(true)
+-                    val batch = primary.ifEmpty { available(false) }
++                    val batch = if (preferResolution) primary + available(false) else primary.ifEmpty { available(false) }
+                     if (batch.isEmpty()) {
+                         if (!pending || pollsLeft-- <= 0) break
+                         poll(1_800L) { sources.values.any { it !in tried } }
+@@ -294,7 +307,7 @@ internal class SkazPlayback constructor(
+             val replies = Channel<Pair<HttpUrl, JsonElement>?>(mirrors.size)
+             val calls = mirrors.mapIndexed { index, origin ->
+                 launch {
+-                    if (index > 0) delay(450)
++                    if (index > 0) delay(220)
+                     val payload = request(origin, "/lite/events", fields + ("life" to "true"), 6500)
+                     val usable = when (payload) {
+                         is JsonArray -> true
+@@ -343,18 +356,24 @@ internal class SkazPlayback constructor(
+ 
+         private suspend fun highestQuality(origin: HttpUrl, offeredSources: List<Source>): List<VideoServer> {
+             val preferred = PcoreSeasonAffinity.get(seasonKey,seasonNow())
+-            val sources = if (preferred == null) offeredSources else
+-                offeredSources.sortedBy { if (it.name.equals(preferred,ignoreCase = true)) 0 else 1 }
++            val sources = offeredSources.sortedBy {
++                when {
++                    it.family == "kinopub" -> 0
++                    it.name.equals(preferred,ignoreCase = true) -> 1
++                    else -> 2
++                }
++            }
+             val found = PcoreCompletionRace.collectUntilDeadline(sources,12_000L,4,
+                 grace = { entries: List<VideoServer> ->
+                     when {
+                         denied.get() -> 0L
+-                        entries.any { it.voiceOrder() == 0 && it.rank() >= targetRank } -> 250L
++                        entries.isEmpty() || entries.all { it.url in adUrls } -> null
++                        entries.any { it.url !in adUrls && it.voiceOrder() == 0 && it.rank() >= targetRank } -> 190L
+                         // Unlabelled full-quality streams are common in single-language
+                         // catalogues. Give named alternatives time to arrive first.
+-                        entries.any { it.voiceOrder() <= 6 && it.rank() >= targetRank } -> 650L
+-                        entries.any { it.voiceOrder() <= 7 } -> 1_450L
+-                        entries.any { it.voiceOrder() == 50 && it.rank() >= targetRank } -> 1_750L
++                        entries.any { it.voiceOrder() <= 6 && it.rank() >= targetRank } -> 450L
++                        entries.any { it.voiceOrder() <= 7 } -> 980L
++                        entries.any { it.voiceOrder() == 50 && it.rank() >= targetRank } -> 1_250L
+                         else -> null
+                     }
+                 }) { source ->
+@@ -385,20 +404,27 @@ internal class SkazPlayback constructor(
+                     if (!allSources && manualResults.isNotEmpty()) {
+                         val best = orderAutomatic(manualResults).first()
+                         val next = batch.first()
+-                        if (next.voiceRank > best.voiceOrder() ||
+-                            (next.voiceRank == best.voiceOrder() && next.quality.selectionRank() <= best.rank())) break
++                        if (best.url !in adUrls && (next.voiceRank > best.voiceOrder() ||
++                            (next.voiceRank == best.voiceOrder() && next.quality.selectionRank() <= best.rank()))) break
+                     }
+                     val playable = coroutineScope {
+                         batch.map { candidate -> async {
+-                            val mimeType = withTimeoutOrNull(2400) { io { http.probe(candidate.url, candidate.headers) } }
++                            val mimeType = withTimeoutOrNull(2400) { io { http.inspect(candidate.url, candidate.headers) { adUrls.add(candidate.url.toString()) } } }
+                             mimeType?.takeIf { !downloadOnly || isDownloadableMime(it) }?.let { candidate to it }
+                         } }.mapNotNull { it.await() }
+                     }
+-                    val voice = playable.minByOrNull { it.first.voiceRank }?.first?.voice ?: continue
++                    for ((candidate, _) in playable) {
++                        val link = candidate.url.toString()
++                        if (source.ad) adUrls.add(link)
++                        if (source.family == "kinopub") kinoUrls.add(link)
++                    }
++                    val voice = playable.minWithOrNull(compareBy<Pair<Candidate,String>> {
++                        it.first.voiceRank >= 90
++                    }.thenBy { it.first.url.toString() in adUrls }.thenBy { it.first.voiceRank })?.first?.voice ?: continue
+                     val selected = if (allSources) playable else playable
+                         .sortedWith(compareBy<Pair<Candidate,String>> {
+-                            it.first.voiceRank
+-                        }.thenByDescending { it.first.quality.selectionRank() })
++                            it.first.url.toString() in adUrls
++                        }.thenBy { it.first.voiceRank }.thenByDescending { it.first.quality.selectionRank() })
+                         .filter { it.first.voice.equals(voice, ignoreCase = true) }
+                     selected.forEach { (video, _) ->
+                         pcoreVoiceRanks[serverId(source,video)] = video.voiceRank
+@@ -414,7 +440,7 @@ internal class SkazPlayback constructor(
+                             )
+                         }
+                     manualResults.addAll(entries)
+-                    if (!allSources && entries.any { it.voiceOrder() == 0 && it.rank() >= targetRank }) return@withTimeoutOrNull orderAutomatic(manualResults)
++                    if (!allSources && entries.any { it.url !in adUrls && it.voiceOrder() == 0 && it.rank() >= targetRank }) return@withTimeoutOrNull orderAutomatic(manualResults)
+                 }
+                 if (allSources) manualResults.toList() else orderAutomatic(manualResults)
+             }
+@@ -541,7 +567,11 @@ internal class SkazPlayback constructor(
+         }
+ 
+         private fun addMedia(origin: HttpUrl, row: JsonObject, voice: String, out: MutableList<Candidate>) {
+-            if (row.flag("ads") || row.flag("vast")) return
++            if (row.flag("ads") || row.flag("vast")) {
++                advertisedAds.set(true)
++                return
++            }
++            val ad = row.adSignal() || voice.contains("с рекламой", true)
+             val headers = SkazRules.streamHeaders(row)
+             fun add(raw: String, label: String, hdr: String) {
+                 val quality = SkazRules.quality(label)
+@@ -549,6 +579,7 @@ internal class SkazPlayback constructor(
+                 for (value in raw.split(" or ").take(3)) {
+                     val url = SkazRules.media(value.trim(), origin, account) ?: continue
+                     foundLink.set(true)
++                    if (ad) adUrls.add(url.toString())
+                     out += Candidate(url, voice, quality, hdr.contains("hdr", ignoreCase = true) || hdr.contains("dolby vision", ignoreCase = true), headers)
+                 }
+             }
+@@ -602,7 +633,7 @@ internal class SkazPlayback constructor(
+         private fun JsonObject.blocked() = flag("accsdb") || flag("blocked") || text("code") in setOf("301", "401", "403")
+     }
+ 
+-    private data class Source(val name: String, val path: HttpUrl, val family: String = SkazRules.family(name))
++    private data class Source(val name: String, val path: HttpUrl, val family: String = SkazRules.family(name), val ad: Boolean = false)
+     private data class Candidate(
+         val url: HttpUrl, val voice: String, val quality: StreamQuality, val hdr: Boolean, val headers: Map<String, String>
+     ) {
+diff --git a/composeApp/src/androidMain/kotlin/com/nuvio/capsule/SkazRules.kt b/composeApp/src/androidMain/kotlin/com/nuvio/capsule/SkazRules.kt
+index 455d84e..1420dce 100644
+--- a/composeApp/src/androidMain/kotlin/com/nuvio/capsule/SkazRules.kt
++++ b/composeApp/src/androidMain/kotlin/com/nuvio/capsule/SkazRules.kt
+@@ -38,7 +38,7 @@ internal object SkazRules {
+         "vk", "vkvideo", "вк", "вквидео" -> "vkvideo"
+         "skaz", "skaztv", "сказ", "сказтв" -> "skaztv"
+         "вибикс" -> "vibix"
+-        "кинопаб" -> "kinopub"
++        "кинопаб", "kinopab", "кинопуб" -> "kinopub"
+         "миркиноз" -> "mirkinoz"
+         else -> name
+     }
+diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/collection/SmartCollectionsScreen.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/collection/SmartCollectionsScreen.kt
+index 9affbe9..5baf0c5 100644
+--- a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/collection/SmartCollectionsScreen.kt
++++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/collection/SmartCollectionsScreen.kt
+@@ -1,5 +1,7 @@
+ package com.nuvio.app.features.collection
+ 
++import kotlinx.coroutines.launch
++import androidx.compose.runtime.rememberCoroutineScope
+ import androidx.compose.foundation.background
+ import androidx.compose.foundation.layout.*
+ import androidx.compose.foundation.border
+@@ -40,6 +42,8 @@ private data class ShelfReturn(
+     val titleKey: String, val position: Int, val row: Int, val offset: Int,
+     val watched: Set<String>
+ )
++private val shelfPages = SmartPreviewCache<Pair<Int,String>,ProviderPage>()
++private val shelfCovers = SmartPreviewCache<Pair<Int,String>,List<String>>()
+ private val shelfReturns = linkedMapOf<Long,ShelfReturn>()
+ private fun MetaPreview.returnKey() = type.toString() + ":" + id
+ 
+@@ -61,9 +65,10 @@ internal fun SmartCollectionsScreen(
+     }
+     val active = shelves.firstOrNull { it.key == selected } ?: restored?.shelf
+     val collectionBackground = MaterialTheme.colorScheme.background
+-    val previewPages = remember { linkedMapOf<String,ProviderPage>() }
++    val previewPages = remember(profile) { linkedMapOf<String,ProviderPage>() }
++    val painted = remember(profile) { linkedMapOf<String,androidx.compose.ui.graphics.painter.Painter>() }
+     // Artwork outlives the bounded cache of heavy first pages.
+-    val covers = remember { mutableStateMapOf<String,List<String>>() }
++    val covers = remember(profile) { mutableStateMapOf<String,List<String>>() }
+     val previewGate = remember { kotlinx.coroutines.sync.Semaphore(2) }
+ 
+     var tab by rememberSaveable { mutableIntStateOf(0) }
+@@ -71,7 +76,7 @@ internal fun SmartCollectionsScreen(
+         if (selected != null) selected = null else if (tab != 0) tab = 0 else onBack()
+     }
+ 
+-    LaunchedEffect(registryRevision) {
++    LaunchedEffect(registryRevision, profile) {
+         registryLoading = true
+         registryFailed = false
+         try {
+@@ -157,8 +162,15 @@ internal fun SmartCollectionsScreen(
+         loading = true
+         failed = false
+         try {
+-            val page = (if (offset == 0) previewPages[shelf.key] else null)
++            val page = (if (offset == 0 && request == 0) previewPages[shelf.key] ?: shelfPages.get(profile to shelf.key) else null)
+                 ?: withTimeoutOrNull(15_000) { shelf.load(offset) } ?: error("CATALOG_TIMEOUT")
++            if (offset == 0 && page.items.isNotEmpty()) {
++                shelfPages.put(profile to shelf.key, page)
++                if (covers[shelf.key].isNullOrEmpty()) {
++                    covers[shelf.key] = coverUrls(shelf,page)
++                    shelfCovers.put(profile to shelf.key, covers[shelf.key].orEmpty())
++                }
++            }
+             val existing = hits.map { it.type to it.id }.toSet()
+             val fresh = page.items.distinctBy { it.type to it.id }.filterNot { (it.type to it.id) in existing }
+             hits = hits + fresh
+@@ -236,7 +248,10 @@ internal fun SmartCollectionsScreen(
+                         items(entries.chunked(columns), key = { "shelf:"+it.first().key }) { row ->
+                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                 row.forEach { entry ->
+-                                    LaunchedEffect(entry.key) {
++                                    LaunchedEffect(profile, entry.key) {
++                                        if (covers[entry.key].isNullOrEmpty()) {
++                                            shelfCovers.get(profile to entry.key)?.let { covers[entry.key] = it }
++                                        }
+                                         if (covers[entry.key].isNullOrEmpty()) {
+                                             kotlinx.coroutines.delay(75)
+                                             previewGate.withPermit {
+@@ -247,13 +262,15 @@ internal fun SmartCollectionsScreen(
+                                                     if (page != null && page.items.isNotEmpty()) {
+                                                         if (previewPages.size >= 16) previewPages.keys.firstOrNull()?.let { previewPages.remove(it) }
+                                                         previewPages[entry.key] = page
++                                                        shelfPages.put(profile to entry.key, page)
++                                                        shelfCovers.put(profile to entry.key, coverUrls(entry,page))
+                                                         covers[entry.key] = coverUrls(entry,page)
+                                                     }
+                                                 }
+                                             }
+                                         }
+                                     }
+-                                    ShelfArt(entry,covers[entry.key].orEmpty(),Modifier.weight(1f)) {
++                                    ShelfArt(entry,covers[entry.key].orEmpty(),Modifier.weight(1f),painted,profile) {
+                                         selected = entry.key
+                                     }
+                                 }
+@@ -305,8 +322,12 @@ private fun coverUrls(entry: ProviderShelf, page: ProviderPage): List<String> {
+ }
+ 
+ @Composable
+-private fun ShelfArt(entry: ProviderShelf, urls: List<String>, modifier: Modifier, onClick: () -> Unit) {
+-    var cover by remember(entry.key, urls) { mutableIntStateOf(0) }
++private fun ShelfArt(entry: ProviderShelf, urls: List<String>, modifier: Modifier,
++    painted: MutableMap<String,androidx.compose.ui.graphics.painter.Painter>, profile: Int, onClick: () -> Unit) {
++    var cover by remember(entry.key, urls) {
++        mutableIntStateOf(urls.indexOfFirst { it in painted }.coerceAtLeast(0))
++    }
++    val cacheScope = rememberCoroutineScope()
+     var retried by remember(entry.key, urls) { mutableStateOf(false) }
+     LaunchedEffect(cover, urls) {
+         if (urls.isNotEmpty() && cover >= urls.size && !retried) {
+@@ -317,7 +338,8 @@ private fun ShelfArt(entry: ProviderShelf, urls: List<String>, modifier: Modifie
+     }
+     val url = urls.getOrNull(cover)
+     
+-    val imageModel = remember(url) { url }
++    val context = coil3.compose.LocalPlatformContext.current
++    val imageModel = remember(context,url) { coil3.request.ImageRequest.Builder(context).data(url).size(440,248).build() }
+     val shape = androidx.compose.foundation.shape.RoundedCornerShape(20.dp)
+     val shelfBackground = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.10f)
+     var focused by remember(entry.key) { mutableStateOf(false) }
+@@ -348,12 +370,22 @@ private fun ShelfArt(entry: ProviderShelf, urls: List<String>, modifier: Modifie
+     ) {
+         if (url != null) {
+             key(url) {
+-                coil3.compose.AsyncImage(
++                val cached = painted[url]
++                if (cached != null) {
++                    androidx.compose.foundation.Image(cached, null, modifier = Modifier.matchParentSize(), contentScale = ContentScale.Crop)
++                } else coil3.compose.AsyncImage(
+                     model = imageModel,
+                     contentDescription = null,
+                     modifier = Modifier.matchParentSize(),
+                     alignment = androidx.compose.ui.Alignment.Center,
+                     contentScale = ContentScale.Crop,
++                    onSuccess = { success ->
++                        painted[url] = success.painter
++                        while (painted.size > 10) painted.remove(painted.keys.first())
++                        if (cover > 0) cacheScope.launch {
++                            shelfCovers.put(profile to entry.key, listOf(url) + urls.filterNot { it == url })
++                        }
++                    },
+                     onError = { if (urls.getOrNull(cover) == url) cover++ }
+                 )
+             }
+diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/collection/SmartPreviewCache.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/collection/SmartPreviewCache.kt
+index 427dbc3..1cfd3b6 100644
+--- a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/collection/SmartPreviewCache.kt
++++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/collection/SmartPreviewCache.kt
+@@ -10,7 +10,7 @@ internal class SmartPreviewCache<K,V> {
+     private val entries = linkedMapOf<K,Entry<V>>()
+     suspend fun get(key: K): V? = lock.withLock {
+         val entry = entries[key] ?: return@withLock null
+-        if (entry.at.elapsedNow().inWholeMilliseconds > 90_000) {
++        if (entry.at.elapsedNow().inWholeMilliseconds > 900_000) {
+             entries.remove(key)
+             null
+         } else entry.value
+@@ -18,6 +18,6 @@ internal class SmartPreviewCache<K,V> {
+     suspend fun put(key: K, value: V) = lock.withLock {
+         entries.remove(key)
+         entries[key] = Entry(value, TimeSource.Monotonic.markNow())
+-        while (entries.size > 12) entries.remove(entries.keys.first())
++        while (entries.size > 48) entries.remove(entries.keys.first())
+     }
+ }
+diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/collection/TmdbCollectionSourceResolver.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/collection/TmdbCollectionSourceResolver.kt
+index a2c8468..e9c609b 100644
+--- a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/collection/TmdbCollectionSourceResolver.kt
++++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/collection/TmdbCollectionSourceResolver.kt
+@@ -291,7 +291,7 @@ object TmdbCollectionSourceResolver {
+                 providerGenres(genre?.isRequired == true, genre?.options.orEmpty()).map { option ->
+                     ProviderShelf(
+                         key = listOf(manifest.transportUrl,catalog.type,catalog.id,option.orEmpty()).joinToString("|"),
+-                        provider = manifest.name.orEmpty().ifBlank { manifest.id },
++                        provider = if (builtin && catalog.id.startsWith("cub-studio-")) "Онлайн-кинотеатры" else manifest.name.orEmpty().ifBlank { manifest.id },
+                         title = catalog.name.orEmpty().ifBlank { catalog.id },
+                         type = catalog.type, genre = option, catalogKey = catalog.id
+                     ) { offset ->
+@@ -306,7 +306,7 @@ object TmdbCollectionSourceResolver {
+                     }
+                 }
+             }
+-        }.distinctBy { it.key }
++        }.distinctBy { it.key }.sortedByDescending { it.catalogKey.startsWith("cub-studio-") }
+     }
+ 
+     private suspend fun resolveSmartWords(source: CollectionSource, apiKey: String, language: String, page: Int): CatalogPage {
+diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/MetaDetailsScreen.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/MetaDetailsScreen.kt
+index c1a068b..083d0c7 100644
+--- a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/MetaDetailsScreen.kt
++++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/MetaDetailsScreen.kt
+@@ -814,6 +814,18 @@ fun MetaDetailsScreen(
+                         heroTrailerPlaybackSource = resolvedSource
+                     }
+                 }
++                // Prime the same short-lived resolver used by autoplay, without a player
++                // or audio session. Manual requests can use this result from the resolver cache.
++                LaunchedEffect(meta.id, deferredMetaWorkAllowed, heroTrailerPlaybackEnabled, inAppTrailerPlaybackEnabled) {
++                    if (deferredMetaWorkAllowed && inAppTrailerPlaybackEnabled && !heroTrailerPlaybackEnabled) {
++                        kotlinx.coroutines.delay(1100L)
++                        if (selectedTrailer == null && !isLeavingDetails) {
++                            try { kotlinx.coroutines.withTimeoutOrNull(18000L) { resolveBuiltinTrailer(meta) } }
++                            catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
++                            catch (_: Exception) { /* A click retries the normal chain. */ }
++                        }
++                    }
++                }
+                 val onBackFromDetails: () -> Unit = {
+                     isLeavingDetails = true
+                     heroTrailerReady = false
+@@ -857,28 +869,34 @@ fun MetaDetailsScreen(
+                                 currentVideoKey = null
+                                 val resolvedSource = kotlinx.coroutines.supervisorScope {
+                                     val backup = async {
+-                                        try { (clipKeys + kotlinx.coroutines.withTimeoutOrNull(3250L) { linkedTrailerKeys(meta) }.orEmpty()).distinct() }
++                                        try { kotlinx.coroutines.withTimeoutOrNull(3250L) { linkedTrailerKeys(meta) }.orEmpty() }
+                                         catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+                                         catch (_: Exception) { clipKeys }
+                                     }
+                                     val direct = async { capsule() }
+                                     suspend fun official(): TrailerPlaybackSource? {
+-                                        val keys = (listOfNotNull(trailer.key.takeIf { trailer.site == "YouTube" }) +
+-                                            backup.await()).distinct().filter { it !in failedKeys && it.matches(Regex("[A-Za-z0-9_-]{11}")) }
+-                                        for (key in keys.take(2)) {
+-                                            officialClip = key
+-                                            val clip = attempt(5200L) {
+-                                                TrailerPlaybackResolver.resolveFromYouTubeUrl("https://www.youtube.com/watch?v=$key")
+-                                            }
+-                                            if (clip != null && clip.videoUrl !in invalidTrailerLinks) {
+-                                                currentVideoKey = key
+-                                                return clip
++                                        val known = (listOfNotNull(trailer.key.takeIf { trailer.site.equals("YouTube", true) }) +
++                                            clipKeys).distinct()
++                                        val tried = mutableSetOf<String>()
++                                        for (pass in 0..1) {
++                                            val keys = if (pass == 0) known else backup.await()
++                                            for (key in keys) {
++                                                if (key in failedKeys || !key.matches(Regex("[A-Za-z0-9_-]{11}")) ||
++                                                    tried.size >= 3 || !tried.add(key)) continue
++                                                officialClip = key
++                                                val clip = attempt(5200L) {
++                                                    TrailerPlaybackResolver.resolveFromYouTubeUrl("https://www.youtube.com/watch?v=$key")
++                                                }
++                                                if (clip != null && clip.videoUrl !in invalidTrailerLinks) {
++                                                    currentVideoKey = key
++                                                    return clip
++                                                }
+                                             }
+                                         }
+                                         return null
+                                     }
+                                     val alternate = async {
+-                                        if (trailer.site == "Capsule") kotlinx.coroutines.delay(650L)
++                                        if (trailer.site == "Capsule" && clipKeys.isEmpty()) kotlinx.coroutines.delay(150L)
+                                         official()
+                                     }
+                                     try {
+diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/components/TrailerPlayerPopup.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/components/TrailerPlayerPopup.kt
+index b04116d..2c10d7a 100644
+--- a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/components/TrailerPlayerPopup.kt
++++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/components/TrailerPlayerPopup.kt
+@@ -48,7 +48,7 @@ fun TrailerPlayerPopup(
+     androidx.compose.runtime.LaunchedEffect(playbackSource, playbackState.error) {
+         val problem = playbackState.error.orEmpty()
+         if (playbackSource != null &&
+-            listOf("HTTP 400", "HTTP 404", "HTTP 410", "HTTP_400", "HTTP_404", "HTTP_410", "ERROR_CODE_DECOD", "ERROR_CODE_PARSING", "ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT").any { problem.contains(it, true) }) {
++            listOf("HTTP 4", "HTTP 5", "HTTP_4", "HTTP_5", "BAD_HTTP_STATUS", "IO_NETWORK", "ERROR_CODE_DECOD", "ERROR_CODE_PARSING", "ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT").any { problem.contains(it, true) }) {
+             onInvalidLink?.invoke(playbackSource.videoUrl)
+         }
+     }
+diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/downloads/DownloadCovers.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/downloads/DownloadCovers.kt
+new file mode 100644
+index 0000000..31ddb04
+--- /dev/null
++++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/downloads/DownloadCovers.kt
+@@ -0,0 +1,14 @@
++package com.nuvio.app.features.downloads
++
++import com.nuvio.app.core.storage.ProfileScopedKey
++import kotlinx.coroutines.flow.MutableStateFlow
++
++internal object DownloadCovers {
++    val local = MutableStateFlow<Map<String,String>>(emptyMap())
++    var remove: ((String) -> Unit)? = null
++    var refresh: (() -> Unit)? = null
++
++    fun key(item: DownloadItem): String =
++        ProfileScopedKey.of("offline") + "|" + item.parentMetaType + "|" +
++            item.parentMetaId.ifBlank { item.id }
++}
+diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/downloads/DownloadsRepository.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/downloads/DownloadsRepository.kt
+index 15ad138..3a4c987 100644
+--- a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/downloads/DownloadsRepository.kt
++++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/downloads/DownloadsRepository.kt
+@@ -350,6 +350,8 @@ object DownloadsRepository {
+ 
+         publish(_uiState.value.items.filterNot { it.id == downloadId })
+         persist()
++        val cover = DownloadCovers.key(item)
++        if (_uiState.value.items.none { DownloadCovers.key(it) == cover }) DownloadCovers.remove?.invoke(cover)
+     }
+ 
+     private fun loadFromDisk() {
+diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/downloads/DownloadsScreen.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/downloads/DownloadsScreen.kt
+index ac8fe9d..b5323d0 100644
+--- a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/downloads/DownloadsScreen.kt
++++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/downloads/DownloadsScreen.kt
+@@ -21,7 +21,19 @@ import androidx.compose.foundation.lazy.items
+ import androidx.compose.material.icons.Icons
+ import androidx.compose.material.icons.rounded.Delete
+ import androidx.compose.material3.TextButton
+-import androidx.compose.material3.FilterChip
++import androidx.compose.foundation.background
++import androidx.compose.foundation.layout.*
++import androidx.compose.ui.draw.clip
++import androidx.compose.ui.graphics.Color
++import androidx.compose.ui.graphics.Brush
++import androidx.compose.ui.layout.ContentScale
++import androidx.compose.ui.unit.sp
++import androidx.compose.foundation.shape.RoundedCornerShape
++import androidx.compose.foundation.shape.CircleShape
++import androidx.compose.material3.DropdownMenu
++import androidx.compose.material3.DropdownMenuItem
++import androidx.compose.material.icons.rounded.MoreVert
++import com.nuvio.app.core.ui.nuvio
+ import com.nuvio.app.features.watchprogress.WatchProgressRepository
+ import androidx.compose.material.icons.rounded.Pause
+ import androidx.compose.material.icons.rounded.PlayArrow
+@@ -102,6 +114,11 @@ fun DownloadsScreen(
+         }
+     }
+ 
++    LaunchedEffect(Unit) { DownloadCovers.refresh?.invoke() }
++    val width = androidx.compose.ui.platform.LocalWindowInfo.current.containerSize.width
++    val columns = with(androidx.compose.ui.platform.LocalDensity.current) {
++        (width.toDp().value / 165f).toInt().coerceIn(2, 6)
++    }
+     NuvioScreen(listState = listState) {
+         stickyHeader {
+             NuvioScreenHeader(
+@@ -131,12 +148,24 @@ fun DownloadsScreen(
+ 
+         if (selectedShowId == null) {
+             item(key = "download-tabs") {
+-                Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
+-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+-                        FilterChip(selected = !showQueue, onClick = { queue = false },
+-                            label = { Text("Готово · ${ready.size}") })
+-                        FilterChip(selected = showQueue, onClick = { queue = true },
+-                            enabled = active.isNotEmpty(), label = { Text("Очередь · ${active.size}") })
++                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
++                    val colors = MaterialTheme.nuvio.colors
++                    BoxWithConstraints(Modifier.fillMaxWidth().clip(CircleShape).background(colors.surfaceCard).padding(4.dp)) {
++                        val tabWidth = maxWidth / 2
++                        val x by androidx.compose.animation.core.animateDpAsState(
++                            if (showQueue) tabWidth else 0.dp, androidx.compose.animation.core.tween(180), label = "downloadsTab")
++                        Box(Modifier.offset(x = x).size(tabWidth, 40.dp).clip(CircleShape).background(colors.textPrimary))
++                        Row(Modifier.fillMaxWidth()) {
++                            listOf("Готово  ${ready.size}", "Очередь  ${active.size}").forEachIndexed { index, title ->
++                                val selected = (index == 1) == showQueue
++                                Box(Modifier.weight(1f).height(40.dp).clip(CircleShape)
++                                    .clickable(enabled = index == 0 || active.isNotEmpty()) { queue = index == 1 },
++                                    contentAlignment = Alignment.Center) {
++                                    Text(title, color = if (selected) colors.background else colors.textSecondary,
++                                        style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
++                                }
++                            }
++                        }
+                     }
+                     if (showQueue && offerNotifications) {
+                         TextButton(onClick = {
+@@ -150,11 +179,12 @@ fun DownloadsScreen(
+                     }
+                     if (!showQueue && ready.isNotEmpty()) {
+                         Text("На устройстве · ${formatBytes(ready.sumOf { it.totalBytes ?: it.downloadedBytes })}",
+-                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
++                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.nuvio.colors.textSecondary)
+                     }
+                 }
+             }
+             downloadsRootContent(
++                columns = columns,
+                 uiState = DownloadsUiState(if (showQueue) active else ready),
+                 onOpenDownload = onOpenDownload,
+                 onOpenShow = { showId, title ->
+@@ -225,6 +255,7 @@ private fun LazyListScope.pendingRows(
+ }
+ 
+ private fun LazyListScope.downloadsRootContent(
++    columns: Int,
+     uiState: DownloadsUiState,
+     onOpenDownload: (DownloadItem) -> Unit,
+     onOpenShow: (showId: String, title: String) -> Unit,
+@@ -248,18 +279,15 @@ private fun LazyListScope.downloadsRootContent(
+         item {
+             SectionTitle(stringResource(Res.string.downloads_section_movies))
+         }
+-        items(
+-            items = completedMovies,
+-            key = { it.id },
+-        ) { item ->
+-            DownloadRow(
+-                item = item,
+-                onOpen = { onOpenDownload(item) },
+-                onPause = { DownloadsRepository.pauseDownload(item.id) },
+-                onResume = { DownloadsRepository.resumeDownload(item.id) },
+-                onRetry = { DownloadsRepository.retryDownload(item.id) },
+-                onDelete = { onDeleteDownload(item.id) },
+-            )
++        items(completedMovies.chunked(columns), key = { "films-" + it.first().id }) { row ->
++            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
++                row.forEach { item ->
++                    androidx.compose.runtime.key(item.id) {
++                        MovieDownload(item, Modifier.weight(1f), { onOpenDownload(item) }, { onDeleteDownload(item.id) })
++                    }
++                }
++                repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
++            }
+         }
+     }
+ 
+@@ -274,18 +302,20 @@ private fun LazyListScope.downloadsRootContent(
+             Surface(
+                 modifier = Modifier
+                     .fillMaxWidth()
+-                    .padding(horizontal = 12.dp, vertical = 6.dp)
++                    .padding(vertical = 3.dp)
+                     .clickable { onOpenShow(item.parentMetaId, item.title) },
+                 shape = MaterialTheme.shapes.medium,
+-                color = MaterialTheme.colorScheme.surfaceContainer,
++                color = Color.Transparent,
+             ) {
+                 Row(
+                     modifier = Modifier
+                         .fillMaxWidth()
+-                        .padding(horizontal = 14.dp, vertical = 12.dp),
++                        .padding(vertical = 3.dp),
+                     verticalAlignment = Alignment.CenterVertically,
+                     horizontalArrangement = Arrangement.SpaceBetween,
+                 ) {
++                    DownloadPoster(item, Modifier.size(68.dp, 102.dp))
++                    Spacer(Modifier.width(14.dp))
+                     Column(
+                         modifier = Modifier.weight(1f),
+                         verticalArrangement = Arrangement.spacedBy(4.dp),
+@@ -294,7 +324,7 @@ private fun LazyListScope.downloadsRootContent(
+                             text = item.title,
+                             style = MaterialTheme.typography.titleMedium,
+                             color = MaterialTheme.colorScheme.onSurface,
+-                            maxLines = 1,
++                            maxLines = 3,
+                             overflow = TextOverflow.Ellipsis,
+                         )
+                         Text(
+@@ -406,6 +436,67 @@ private fun LazyListScope.downloadsShowContent(
+     }
+ }
+ 
++@Composable
++private fun DownloadPoster(item: DownloadItem, modifier: Modifier) {
++    val paths by DownloadCovers.local.collectAsStateWithLifecycle()
++    val uri = paths[DownloadCovers.key(item)]
++    val colors = MaterialTheme.nuvio.colors
++    val model = uri ?: if (DownloadCovers.refresh == null) item.poster ?: item.background else null
++    Box(modifier.clip(RoundedCornerShape(12.dp)).background(colors.surfaceCard), contentAlignment = Alignment.Center) {
++        Text(item.title.trim().take(1).uppercase(), style = MaterialTheme.typography.headlineLarge,
++            fontWeight = FontWeight.Bold, color = colors.textMuted)
++        if (model != null) coil3.compose.AsyncImage(model = model, contentDescription = null,
++            contentScale = ContentScale.Crop, modifier = Modifier.matchParentSize())
++    }
++}
++
++@Composable
++private fun MovieDownload(item: DownloadItem, modifier: Modifier, onOpen: () -> Unit, onDelete: () -> Unit) {
++    val colors = MaterialTheme.nuvio.colors
++    var menu by remember(item.id) { mutableStateOf(false) }
++    val history by WatchProgressRepository.uiState.collectAsStateWithLifecycle()
++    val progress = remember(history,item.videoId,item.parentMetaId) {
++        history.progressForVideo(item.videoId, item.parentMetaId, null, null)
++            ?.takeIf { it.parentMetaId == item.parentMetaId && it.isResumable }?.progressFraction ?: 0f
++    }
++    Column(modifier.padding(bottom = 8.dp).clip(RoundedCornerShape(12.dp))
++        .clickable(enabled = item.isPlayable, onClickLabel = stringResource(Res.string.action_play), onClick = onOpen),
++        verticalArrangement = Arrangement.spacedBy(8.dp)) {
++        Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).clip(RoundedCornerShape(12.dp))) {
++            DownloadPoster(item, Modifier.matchParentSize())
++            Box(Modifier.matchParentSize().background(Brush.verticalGradient(
++                0.54f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.85f))))
++            Box(Modifier.align(Alignment.TopEnd)) {
++                IconButton(onClick = { menu = true }) {
++                    Box(Modifier.size(30.dp).background(Color.Black.copy(alpha = 0.6f), CircleShape),
++                        contentAlignment = Alignment.Center) {
++                        Icon(Icons.Rounded.MoreVert, "Действия", Modifier.size(19.dp), tint = Color.White)
++                    }
++                }
++                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }, containerColor = colors.surfacePopover) {
++                    DropdownMenuItem(text = { Text("Удалить с устройства", color = colors.textPrimary) },
++                        leadingIcon = { Icon(Icons.Rounded.Delete, null, tint = colors.textSecondary) },
++                        onClick = { menu = false; onDelete() })
++                }
++            }
++            Row(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(12.dp),
++                horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
++                Box(Modifier.size(32.dp).background(Color.White, CircleShape), contentAlignment = Alignment.Center) {
++                    Icon(Icons.Rounded.PlayArrow, null, Modifier.size(23.dp), tint = Color.Black)
++                }
++                Text(formatBytes(item.totalBytes ?: item.downloadedBytes), color = Color.White,
++                    style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
++            }
++            if (progress > 0f) Box(Modifier.align(Alignment.BottomStart).fillMaxWidth()
++                .height(3.dp).background(Color.White.copy(alpha = 0.32f))) {
++                Box(Modifier.fillMaxWidth(progress).height(3.dp).background(Color.White))
++            }
++        }
++        Text(item.title, color = colors.textPrimary, fontWeight = FontWeight.SemiBold,
++            fontSize = 15.sp, lineHeight = 19.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
++    }
++}
++
+ @Composable
+ private fun DownloadRow(
+     item: DownloadItem,
+@@ -422,114 +513,52 @@ private fun DownloadRow(
+         displayTitle = displayTitle,
+     )
+ 
+-    Surface(
+-        modifier = modifier
+-            .fillMaxWidth()
+-            .padding(horizontal = 12.dp, vertical = 6.dp)
+-            .clickable(enabled = item.isPlayable, onClick = onOpen),
+-        shape = MaterialTheme.shapes.medium,
+-        color = MaterialTheme.colorScheme.surfaceContainerLow,
+-    ) {
+-        Column(
+-            modifier = Modifier
+-                .fillMaxWidth()
+-                .padding(horizontal = 14.dp, vertical = 12.dp),
+-            verticalArrangement = Arrangement.spacedBy(8.dp),
+-        ) {
+-            Row(
+-                modifier = Modifier.fillMaxWidth(),
+-                horizontalArrangement = Arrangement.SpaceBetween,
+-                verticalAlignment = Alignment.Top,
+-            ) {
+-                Column(
+-                    modifier = Modifier.weight(1f),
+-                    verticalArrangement = Arrangement.spacedBy(2.dp),
+-                ) {
+-                    Text(
+-                        text = displayTitle,
+-                        style = MaterialTheme.typography.titleSmall,
+-                        color = MaterialTheme.colorScheme.onSurface,
+-                        fontWeight = FontWeight.SemiBold,
+-                        maxLines = 1,
+-                        overflow = TextOverflow.Ellipsis,
+-                    )
+-                    if (displaySubtitle.isNotBlank()) Text(
+-                        text = displaySubtitle,
+-                        style = MaterialTheme.typography.bodySmall,
+-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+-                        maxLines = 1,
+-                        overflow = TextOverflow.Ellipsis,
+-                    )
+-                    Text(
+-                        text = statusText(item),
+-                        style = MaterialTheme.typography.labelSmall,
+-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+-                    )
+-                }
+-
+-                Row(verticalAlignment = Alignment.CenterVertically) {
+-                    when (item.status) {
+-                        DownloadStatus.Queued, DownloadStatus.Downloading -> {
+-                            IconButton(onClick = onPause) {
+-                                Icon(
+-                                    imageVector = Icons.Rounded.Pause,
+-                                    contentDescription = stringResource(Res.string.compose_action_pause),
+-                                )
+-                            }
+-                        }
+-                        DownloadStatus.Paused -> {
+-                            IconButton(onClick = onResume) {
+-                                Icon(
+-                                    imageVector = Icons.Rounded.PlayArrow,
+-                                    contentDescription = stringResource(Res.string.action_resume),
+-                                )
+-                            }
+-                        }
+-                        DownloadStatus.Failed -> {
+-                            IconButton(onClick = onRetry) {
+-                                Icon(
+-                                    imageVector = Icons.Rounded.Refresh,
+-                                    contentDescription = stringResource(Res.string.action_retry),
+-                                )
+-                            }
+-                        }
+-                        DownloadStatus.Completed -> {
+-                            IconButton(onClick = onOpen) {
+-                                Icon(
+-                                    imageVector = Icons.Rounded.PlayArrow,
+-                                    contentDescription = stringResource(Res.string.action_play),
+-                                )
+-                            }
+-                        }
+-                    }
+-                    IconButton(onClick = onDelete) {
+-                        Icon(
+-                            imageVector = Icons.Rounded.Delete,
+-                            contentDescription = stringResource(Res.string.action_delete),
+-                        )
+-                    }
++    val colors = MaterialTheme.nuvio.colors
++    val action = when (item.status) {
++        DownloadStatus.Paused -> onResume
++        DownloadStatus.Failed -> onRetry
++        DownloadStatus.Completed -> onOpen
++        else -> onPause
++    }
++    Row(modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable(
++        enabled = item.status != DownloadStatus.Completed || item.isPlayable, onClick = action),
++        verticalAlignment = Alignment.CenterVertically) {
++        Box(Modifier.size(72.dp,108.dp)) {
++            DownloadPoster(item, Modifier.matchParentSize())
++            Box(Modifier.align(Alignment.Center).size(36.dp).background(Color.Black.copy(alpha = 0.66f), CircleShape),
++                contentAlignment = Alignment.Center) {
++                val (icon,label) = when(item.status) {
++                    DownloadStatus.Downloading, DownloadStatus.Queued -> Icons.Rounded.Pause to Res.string.compose_action_pause
++                    DownloadStatus.Failed -> Icons.Rounded.Refresh to Res.string.action_retry
++                    DownloadStatus.Paused -> Icons.Rounded.PlayArrow to Res.string.action_resume
++                    DownloadStatus.Completed -> Icons.Rounded.PlayArrow to Res.string.action_play
+                 }
++                Icon(icon, stringResource(label), tint = Color.White, modifier = Modifier.size(21.dp))
+             }
+-
+-            if (item.status == DownloadStatus.Queued && DetailDownloads.resolvingId.collectAsStateWithLifecycle().value == item.id) {
+-                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+-            }
+-            if (item.status == DownloadStatus.Downloading) {
+-                if (item.totalBytes != null && item.totalBytes > 0L) {
+-                    val ratio = androidx.compose.animation.core.animateFloatAsState(
+-                        targetValue = item.progressFraction, animationSpec = androidx.compose.animation.core.tween(320),
+-                        label = "downloadBytes"
+-                    )
+-                    LinearProgressIndicator(
+-                        progress = { ratio.value },
+-                        modifier = Modifier.fillMaxWidth(),
+-                    )
+-                } else {
+-                    LinearProgressIndicator(
+-                        modifier = Modifier.fillMaxWidth(),
+-                    )
++        }
++        Column(Modifier.weight(1f).padding(start = 14.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
++            Text(displayTitle, style = MaterialTheme.typography.titleSmall, color = colors.textPrimary,
++                fontWeight = FontWeight.SemiBold, maxLines = 3, overflow = TextOverflow.Ellipsis)
++            if (displaySubtitle.isNotBlank()) Text(displaySubtitle, style = MaterialTheme.typography.bodySmall,
++                color = colors.textSecondary, maxLines = 2, overflow = TextOverflow.Ellipsis)
++            val resolving = item.status == DownloadStatus.Queued &&
++                DetailDownloads.resolvingId.collectAsStateWithLifecycle().value == item.id
++            val line = Modifier.fillMaxWidth().height(4.dp).clip(CircleShape)
++            if (resolving || item.status == DownloadStatus.Downloading && (item.totalBytes ?: 0) <= 0L) {
++                LinearProgressIndicator(modifier = line, color = colors.textPrimary, trackColor = colors.surfaceElevated)
++            } else if (item.status == DownloadStatus.Downloading || item.status == DownloadStatus.Paused) {
++                val ratio = androidx.compose.animation.core.animateFloatAsState(item.progressFraction,
++                    animationSpec = androidx.compose.animation.core.tween(250), label = "downloadBytes")
++                Box(line.background(colors.surfaceElevated)) {
++                    Box(Modifier.fillMaxWidth(ratio.value).height(4.dp).background(colors.textPrimary))
+                 }
+             }
++            Text(if (item.isPlayable) formatBytes(item.totalBytes ?: item.downloadedBytes) else statusText(item),
++                style = MaterialTheme.typography.bodySmall, color = colors.textSecondary)
++        }
++        IconButton(onClick = onDelete) {
++            Icon(Icons.Rounded.Delete, stringResource(Res.string.action_delete), tint = colors.textMuted,
++                modifier = Modifier.size(20.dp))
+         }
+     }
+ }
+@@ -568,9 +597,9 @@ private fun downloadDisplaySubtitle(
+ private fun SectionTitle(title: String) {
+     Text(
+         text = title,
+-        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+-        style = MaterialTheme.typography.labelLarge,
+-        color = MaterialTheme.colorScheme.onSurfaceVariant,
++        modifier = Modifier.padding(top = 6.dp),
++        style = MaterialTheme.typography.titleLarge,
++        color = MaterialTheme.nuvio.colors.textPrimary,
+         fontWeight = FontWeight.SemiBold,
+     )
+ }
+diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/search/SearchScreen.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/search/SearchScreen.kt
+index 83a1431..7c5f7de 100644
+--- a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/search/SearchScreen.kt
++++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/search/SearchScreen.kt
+@@ -163,10 +163,10 @@ fun SearchScreen(
+             SearchRepository.clear()
+         } else {
+             lastRequestedQuery = null
+-            delay(180)
++            delay(if (normalizedQuery.length <= 2) 185 else 105)
+             if (addonManifestsLoading) {
+                 // Give pending manifests a chance to change the request set.
+-                delay(400)
++                delay(160)
+             }
+             lastRequestedQuery = normalizedQuery
+             SearchRepository.search(
+diff --git a/iosApp/Configuration/Version.xcconfig b/iosApp/Configuration/Version.xcconfig
+index 2859be9..e4fdbbf 100644
+--- a/iosApp/Configuration/Version.xcconfig
++++ b/iosApp/Configuration/Version.xcconfig
+@@ -1,2 +1,2 @@
+-CURRENT_PROJECT_VERSION=208
+-MARKETING_VERSION=1.0.49
++CURRENT_PROJECT_VERSION=209
++MARKETING_VERSION=1.0.50
