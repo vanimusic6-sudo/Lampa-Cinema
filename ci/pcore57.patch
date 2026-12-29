@@ -49,6 +49,30 @@ index 4b555c1..8b93dd3 100644
 +   check(run(f).isEmpty() && f.menus==1 && f.probes==0)
 + }
 +}
+diff --git a/composeApp/src/androidMain/kotlin/com/nuvio/app/features/details/BuiltinTrailer.android.kt b/composeApp/src/androidMain/kotlin/com/nuvio/app/features/details/BuiltinTrailer.android.kt
+index ea1d076..0cec0a3 100644
+--- a/composeApp/src/androidMain/kotlin/com/nuvio/app/features/details/BuiltinTrailer.android.kt
++++ b/composeApp/src/androidMain/kotlin/com/nuvio/app/features/details/BuiltinTrailer.android.kt
+@@ -10,12 +10,15 @@ internal actual suspend fun resolveBuiltinTrailer(meta: MetaDetails, excluded: S
+ internal actual suspend fun linkedTrailerKeys(meta: MetaDetails): List<String> =
+     com.nuvio.app.features.addons.capsuleSources?.trailerKeys(meta.type, meta.id, meta.imdbId).orEmpty()
+ 
+-internal actual suspend fun discussionPage(meta: MetaDetails, page: Int, forceRefresh: Boolean): com.nuvio.app.features.trakt.TraktCommentsPage {
+-    val result = com.nuvio.capsule.PublicDiscussion.get(meta.type, meta.id, meta.name, meta.releaseInfo,
+-        meta.imdbId, null, null, page, forceRefresh)
+-    val items = result.messages.map {
++internal actual suspend fun discussionPage(meta: MetaDetails, page: Int, forceRefresh: Boolean,
++    onFirst: ((List<com.nuvio.app.features.trakt.TraktCommentReview>) -> Unit)?): com.nuvio.app.features.trakt.TraktCommentsPage {
++    fun reviews(rows: List<com.nuvio.capsule.CubMessage>) = rows.map {
+         com.nuvio.app.features.trakt.TraktCommentReview(id = it.id, authorDisplayName = it.author,
+             comment = it.text, spoiler = it.spoiler, likes = it.likes)
+     }
++    val result = com.nuvio.capsule.PublicDiscussion.get(meta.type, meta.id, meta.name, meta.releaseInfo,
++        meta.imdbId, null, null, page, forceRefresh,
++        onFirst = onFirst?.let { callback -> { rows -> callback(reviews(rows)) } })
++    val items = reviews(result.messages)
+     return com.nuvio.app.features.trakt.TraktCommentsPage(items, page, if (result.next) page + 1 else page, items.size)
+ }
 diff --git a/composeApp/src/androidMain/kotlin/com/nuvio/app/features/downloads/AndroidHlsDownload.kt b/composeApp/src/androidMain/kotlin/com/nuvio/app/features/downloads/AndroidHlsDownload.kt
 index 4cbf3f8..d5a593f 100644
 --- a/composeApp/src/androidMain/kotlin/com/nuvio/app/features/downloads/AndroidHlsDownload.kt
@@ -162,7 +186,7 @@ index 391f44e..4e55314 100644
              "apple" -> 2552
              "netflix" -> 213
 diff --git a/composeApp/src/androidMain/kotlin/com/nuvio/capsule/PcoreDiscussion.kt b/composeApp/src/androidMain/kotlin/com/nuvio/capsule/PcoreDiscussion.kt
-index c16ee5b..196369c 100644
+index c16ee5b..8056b3a 100644
 --- a/composeApp/src/androidMain/kotlin/com/nuvio/capsule/PcoreDiscussion.kt
 +++ b/composeApp/src/androidMain/kotlin/com/nuvio/capsule/PcoreDiscussion.kt
 @@ -23,6 +23,7 @@ import okhttp3.Request
@@ -182,19 +206,39 @@ index c16ee5b..196369c 100644
          val nick = item.text("nickname").take(48).takeUnless { it.isBlank() || '@' in it } ?: "Зритель"
          messages += CubMessage(id,nick,body,item.text("liked").toIntOrNull() ?: 0,spoiler,reply)
          if (!reply) item.rows("replies").take(40).forEach { append(it,true,spoiler) }
-@@ -60,7 +61,9 @@ private object CubDiscussions {
+@@ -46,7 +47,7 @@ internal fun decodeDiscussion(payload: String, card: String, page: Int): CubThre
+ }
+ 
+ private object CubDiscussions {
+-    private val client by lazy { PublicContentClient() }
++    private val client by lazy { PublicContentClient(8L) }
+     private val pages = android.util.LruCache<String,Pair<Long,CubThread>>(18)
+     suspend fun get(type: String, id: String, page: Int, refresh: Boolean): CubThread = withContext(Dispatchers.IO) {
+         val movie = type.lowercase() in setOf("movie","film")
+@@ -58,9 +59,16 @@ private object CubDiscussions {
+         val key = "$card/$page"
+         val now = android.os.SystemClock.elapsedRealtime()
          if (!refresh) pages.get(key)?.let { if (now - it.first < 180000L) return@withContext it.second }
++        if (!refresh && page > 1) {
++            val prior = pages.get("$card/${page-1}")
++            if (prior != null && !prior.second.next && now - prior.first < 180000L)
++                return@withContext CubThread(emptyList(),false)
++        }
          for (host in listOf("cub.red","cub.black")) {
              try {
 -                val response = client.read(Request.Builder().url("https://$host/api/discuss/get/$key/ru"), 768 * 1024L)
-+                val response = withTimeoutOrNull(if (refresh) 2250L else 880L) {
++                val response = withTimeoutOrNull(if (refresh) 6200L else 5300L) {
 +                    client.read(Request.Builder().url("https://$host/api/discuss/get/$key/ru"), 768 * 1024L)
 +                } ?: continue
                  return@withContext decodeDiscussion(response,card,page).also { pages.put(key,now to it) }
              } catch (cancel: CancellationException) { throw cancel }
              catch (_: Exception) { /* try the other public CUB endpoint */ }
-@@ -82,6 +85,8 @@ internal object PublicDiscussion {
-     private val client by lazy { PublicContentClient() }
+@@ -79,9 +87,11 @@ internal fun DiscussionAction(label: String, modifier: Modifier = Modifier, clic
+ }
+ 
+ internal object PublicDiscussion {
+-    private val client by lazy { PublicContentClient() }
++    private val client by lazy { PublicContentClient(8L) }
      private val threads = android.util.LruCache<String, Pair<Long, List<CubMessage>>>(10)
      private val shows = android.util.LruCache<Int, JsonObject>(5)
 +    private val guards = Array(12) { kotlinx.coroutines.sync.Mutex() }
@@ -202,7 +246,7 @@ index c16ee5b..196369c 100644
      private val permits = kotlinx.coroutines.sync.Semaphore(2)
  
      private suspend fun rpc(method: String, params: JsonObject): JsonElement {
-@@ -98,6 +103,8 @@ internal object PublicDiscussion {
+@@ -98,6 +108,8 @@ internal object PublicDiscussion {
      }
  
      private suspend fun movieId(name: String, year: Int): Int? {
@@ -211,7 +255,7 @@ index c16ee5b..196369c 100644
          val results = rpc("movies.GetCatalog", buildJsonObject {
              putJsonObject("search") { put("query", name.take(150)); put("year", year) }
              put("page", 0)
-@@ -108,7 +115,7 @@ internal object PublicDiscussion {
+@@ -108,7 +120,7 @@ internal object PublicDiscussion {
          return results.mapNotNull { it.jsonObject["movie"] as? JsonObject }.filter {
              it.text("year").toIntOrNull() == year && (normalize(it.text("title")) == title ||
                  normalize(it.text("titleOriginal")) == title)
@@ -220,7 +264,7 @@ index c16ee5b..196369c 100644
      }
  
      private suspend fun episodeId(imdb: Int, season: Int, episode: Int): Int? {
-@@ -141,28 +148,34 @@ internal object PublicDiscussion {
+@@ -141,45 +153,65 @@ internal object PublicDiscussion {
          return parseMyShows(response, field, target, source)
      }
  
@@ -232,8 +276,10 @@ index c16ee5b..196369c 100644
          catch (_: Exception) { null }
  
      suspend fun get(type: String, id: String, name: String, date: String?, external: String?,
-         season: Int?, episode: Int?, page: Int, refresh: Boolean): CubThread = withContext(Dispatchers.IO) {
+-        season: Int?, episode: Int?, page: Int, refresh: Boolean): CubThread = withContext(Dispatchers.IO) {
 -        val key = "$type/$id/$season/$episode"
++        season: Int?, episode: Int?, page: Int, refresh: Boolean,
++        onFirst: ((List<CubMessage>) -> Unit)? = null): CubThread = withContext(Dispatchers.IO) {
 +        val key = "$type/$id/$season/$episode/$external/$date"
          val movie = type.lowercase() in setOf("movie", "film")
          val specific = !movie && season != null && episode != null
@@ -248,7 +294,7 @@ index c16ee5b..196369c 100644
 -            cached ?: optional {
 -                permits.withPermit { myShows(movie, name, year, imdb, season ?: 1, episode ?: 1) }
 -            }?.also { threads.put(key, now to it) }
-+            optional(if (refresh || specific) 5200L else 2450L) {
++            optional(if (movie) 12500L else 15500L) {
 +                guards[(key.hashCode() and Int.MAX_VALUE) % guards.size].withLock {
 +                    val cached = threads.get(key)
 +                    if (!refresh && cached != null && now - cached.first < 600000L) cached.second
@@ -257,13 +303,44 @@ index c16ee5b..196369c 100644
 +                }
 +            }
          }
-         var more = false
+-        var more = false
 -        val cub = if (specific) emptyList() else optional {
-+        val cub = if (specific) emptyList() else optional(if (refresh) 4800L else 1800L) {
-             val result = CubDiscussions.get(type, id, page, refresh)
-             more = result.next
-             result.messages.map { it.copy(author = it.author + " · CUB") }
-@@ -180,6 +193,8 @@ internal object PublicDiscussion {
+-            val result = CubDiscussions.get(type, id, page, refresh)
+-            more = result.next
+-            result.messages.map { it.copy(author = it.author + " · CUB") }
++        val other = async {
++            var more = false
++            val items = if (specific) emptyList() else optional(9800L) {
++                val result = CubDiscussions.get(type, id, page, refresh)
++                more = result.next
++                result.messages.map { it.copy(author = it.author + " · CUB") }
++            }
++            items to more
++        }
++        // Publish the first usable page without dropping the slower provider.
++        // Append its messages afterwards, preserving IDs and remote-control focus.
++        val myFirst = kotlinx.coroutines.selects.select<Boolean> {
++            my.onAwait { true }
++            other.onAwait { false }
++        }
++        if (onFirst != null && page == 1) {
++            val first = if (myFirst) my.await().orEmpty().take(20) else other.await().first.orEmpty()
++            if (first.isNotEmpty()) withContext(Dispatchers.Main.immediate) {
++                onFirst(first.distinctBy { it.text.trim().lowercase() })
++            }
+         }
+         val all = my.await()
++        val (cub,more) = other.await()
+         if (all == null && (specific || cub == null)) throw java.io.IOException("Комментарии временно недоступны")
+         val slice = all.orEmpty().drop((page - 1) * 20).take(20)
+-        val merged = buildList {
+-            for (i in 0 until maxOf(slice.size, cub.orEmpty().size)) {
+-                cub?.getOrNull(i)?.let { add(it) }
+-                slice.getOrNull(i)?.let { add(it) }
+-            }
+-        }
++        val merged = if (myFirst) slice + cub.orEmpty() else cub.orEmpty() + slice
+         CubThread(merged.distinctBy { it.text.trim().lowercase() }, more || all.orEmpty().size > page * 20)
      }
  }
  
@@ -272,7 +349,7 @@ index c16ee5b..196369c 100644
  internal fun parseMyShows(root: JsonObject, field: String, target: Int, source: String): List<CubMessage> =
      root.rows("comments").asSequence().filter { row ->
          row.text(field).toIntOrNull() == target && row.text("language") == "ru" &&
-@@ -192,8 +207,7 @@ internal fun parseMyShows(root: JsonObject, field: String, target: Int, source:
+@@ -192,8 +224,7 @@ internal fun parseMyShows(root: JsonObject, field: String, target: Int, source:
          if (raw.isBlank()) return@mapNotNull null
          val nick = (row["user"] as? JsonObject)?.text("login").orEmpty().take(40)
              .takeUnless { it.isBlank() || '@' in it } ?: "Зритель"
@@ -315,6 +392,25 @@ index 05f3696..df59e9d 100644
                  val fresh = measure(edition.http, current)
                  if (!live() || ticket!=generation || manual!=0 || !player.playWhenReady ||
                      player.playbackState!=Player.STATE_BUFFERING) return@launch
+diff --git a/composeApp/src/androidMain/kotlin/com/nuvio/capsule/PublicContentClient.kt b/composeApp/src/androidMain/kotlin/com/nuvio/capsule/PublicContentClient.kt
+index d1146e7..b297c71 100644
+--- a/composeApp/src/androidMain/kotlin/com/nuvio/capsule/PublicContentClient.kt
++++ b/composeApp/src/androidMain/kotlin/com/nuvio/capsule/PublicContentClient.kt
+@@ -16,12 +16,12 @@ import kotlin.coroutines.resume
+ import kotlin.coroutines.resumeWithException
+ 
+ /** Public metadata only. Uses neither the TMDB interceptor nor the Skaz credential store. */
+-internal class PublicContentClient {
++internal class PublicContentClient(timeoutSeconds: Long = 5L) {
+     private val http = OkHttpClient.Builder()
+         .dns(PublicDns)
+         .followRedirects(false)
+         .followSslRedirects(false)
+-        .callTimeout(5, TimeUnit.SECONDS)
++        .callTimeout(timeoutSeconds, TimeUnit.SECONDS)
+         .build()
+ 
+     suspend fun read(builder: Request.Builder, limit: Long = 1_048_576, sameHostRedirects: Boolean = false): String {
 diff --git a/composeApp/src/androidMain/kotlin/com/nuvio/capsule/SkazHttp.kt b/composeApp/src/androidMain/kotlin/com/nuvio/capsule/SkazHttp.kt
 index 605ab6e..50ebd36 100644
 --- a/composeApp/src/androidMain/kotlin/com/nuvio/capsule/SkazHttp.kt
@@ -729,8 +825,19 @@ index f415b7c..304df10 100644
              fontWeight = androidx.compose.ui.text.font.FontWeight.Bold, letterSpacing = (-0.4).sp,
              maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
      }
+diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/BuiltinTrailer.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/BuiltinTrailer.kt
+index ca13bc7..4a4916f 100644
+--- a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/BuiltinTrailer.kt
++++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/BuiltinTrailer.kt
+@@ -23,4 +23,5 @@ internal fun MetaDetails.withCapsuleTrailer(): MetaDetails {
+     )) + trailers)
+ }
+ 
+-internal expect suspend fun discussionPage(meta: MetaDetails, page: Int, forceRefresh: Boolean = false): com.nuvio.app.features.trakt.TraktCommentsPage
++internal expect suspend fun discussionPage(meta: MetaDetails, page: Int, forceRefresh: Boolean = false,
++    onFirst: ((List<com.nuvio.app.features.trakt.TraktCommentReview>) -> Unit)? = null): com.nuvio.app.features.trakt.TraktCommentsPage
 diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/MetaDetailsScreen.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/MetaDetailsScreen.kt
-index 4f05a3d..282c3ee 100644
+index 4f05a3d..2bcc713 100644
 --- a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/MetaDetailsScreen.kt
 +++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/MetaDetailsScreen.kt
 @@ -365,7 +365,7 @@ fun MetaDetailsScreen(
@@ -742,7 +849,7 @@ index 4f05a3d..282c3ee 100644
          if (displayedMeta == null || !shouldShowComments) {
              comments = emptyList()
              commentsCurrentPage = 0
-@@ -373,7 +373,6 @@ fun MetaDetailsScreen(
+@@ -373,18 +373,25 @@ fun MetaDetailsScreen(
              commentsError = null
              return@LaunchedEffect
          }
@@ -750,7 +857,13 @@ index 4f05a3d..282c3ee 100644
          isCommentsLoading = true
          commentsError = null
          try {
-@@ -381,10 +380,13 @@ fun MetaDetailsScreen(
+-            val result = discussionPage(displayedMeta, page = 1)
++            val result = discussionPage(displayedMeta, page = 1) { ready ->
++                comments = ready
++                commentsCurrentPage = 1
++                commentsPageCount = 1
++                isCommentsLoading = false
++            }
              comments = result.items
              commentsCurrentPage = result.currentPage
              commentsPageCount = result.pageCount
@@ -766,7 +879,7 @@ index 4f05a3d..282c3ee 100644
      }
  
      LaunchedEffect(
-@@ -531,11 +533,19 @@ fun MetaDetailsScreen(
+@@ -531,11 +538,19 @@ fun MetaDetailsScreen(
                  val discoveryRows = rememberPcoreDiscoveryRows(meta, watchedUiState.watchedKeys, fullyWatchedSeriesKeys)
  
                  var revealed by remember(meta.id) { mutableStateOf(false) }
@@ -789,6 +902,18 @@ index 4f05a3d..282c3ee 100644
                      NuvioLoadingIndicator(modifier = Modifier.align(Alignment.Center))
                      return@detailBody
                  }
+diff --git a/composeApp/src/iosMain/kotlin/com/nuvio/app/features/details/BuiltinTrailer.ios.kt b/composeApp/src/iosMain/kotlin/com/nuvio/app/features/details/BuiltinTrailer.ios.kt
+index 411c2be..0fd5684 100644
+--- a/composeApp/src/iosMain/kotlin/com/nuvio/app/features/details/BuiltinTrailer.ios.kt
++++ b/composeApp/src/iosMain/kotlin/com/nuvio/app/features/details/BuiltinTrailer.ios.kt
+@@ -8,5 +8,6 @@ internal actual suspend fun resolveBuiltinTrailer(meta: MetaDetails, excluded: S
+ 
+ internal actual suspend fun linkedTrailerKeys(meta: MetaDetails): List<String> = emptyList()
+ 
+-internal actual suspend fun discussionPage(meta: MetaDetails, page: Int, forceRefresh: Boolean): com.nuvio.app.features.trakt.TraktCommentsPage =
++internal actual suspend fun discussionPage(meta: MetaDetails, page: Int, forceRefresh: Boolean,
++    onFirst: ((List<com.nuvio.app.features.trakt.TraktCommentReview>) -> Unit)?): com.nuvio.app.features.trakt.TraktCommentsPage =
+     com.nuvio.app.features.trakt.TraktCommentsRepository.getCommentsPage(meta, page, forceRefresh)
 diff --git a/iosApp/Configuration/Version.xcconfig b/iosApp/Configuration/Version.xcconfig
 index fe183eb..429f682 100644
 --- a/iosApp/Configuration/Version.xcconfig
