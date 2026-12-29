@@ -1,6 +1,6 @@
 diff --git a/composeApp/src/androidHostTest/kotlin/com/nuvio/capsule/SourceOrderTest.kt b/composeApp/src/androidHostTest/kotlin/com/nuvio/capsule/SourceOrderTest.kt
 new file mode 100644
-index 0000000..40f70de
+index 0000000..aa91f8f
 --- /dev/null
 +++ b/composeApp/src/androidHostTest/kotlin/com/nuvio/capsule/SourceOrderTest.kt
 @@ -0,0 +1,48 @@
@@ -41,7 +41,7 @@ index 0000000..40f70de
 +        for(i in sources.indices) check(play(sources.drop(i).reversed(),false)==sources[i])
 +    }
 +    @Test fun uhdPriority()=runBlocking{
-+        val sources=listOf("MirKinoZ","Filmix","Alloha","Rezka","KinoPub","Vibix")
++        val sources=listOf("Alloha","Filmix","Rezka","KinoPub","Vibix","MirKinoZ")
 +        for(i in sources.indices) check(play(sources.drop(i).reversed(),false,true)==sources[i])
 +    }
 +    @Test fun adHistoryScope()=runBlocking{
@@ -66,7 +66,7 @@ index f3a36e5..1ad53a6 100644
 +    com.nuvio.capsule.PcoreDiscussion(meta.type,meta.id)
 +}
 diff --git a/composeApp/src/androidMain/kotlin/com/nuvio/app/features/player/PlayerEngine.android.kt b/composeApp/src/androidMain/kotlin/com/nuvio/app/features/player/PlayerEngine.android.kt
-index 06d4620..454eba8 100644
+index 06d4620..69ee368 100644
 --- a/composeApp/src/androidMain/kotlin/com/nuvio/app/features/player/PlayerEngine.android.kt
 +++ b/composeApp/src/androidMain/kotlin/com/nuvio/app/features/player/PlayerEngine.android.kt
 @@ -592,6 +592,21 @@ private fun ExoPlayerSurface(
@@ -91,13 +91,27 @@ index 06d4620..454eba8 100644
      fun dispatchExoPlayerSnapshot() {
          val snapshot = exoPlayer.snapshot()
          latestOnSnapshot.value(snapshot)
-@@ -3289,3 +3304,6 @@ private fun Format.exoBitDepth(): Int? {
+@@ -3289,3 +3304,20 @@ private fun Format.exoBitDepth(): Int? {
          else -> null
      }
  }
 +
 +@androidx.compose.runtime.Composable
-+internal actual fun PlayerQualityButton(url: String?) { com.nuvio.capsule.PcoreQuality.Button(url) }
++internal actual fun PlayerQualityButton(
++    current: PlayerCurrentStream?,
++    loading: Boolean,
++    streams: List<com.nuvio.app.features.streams.StreamItem>,
++    onSelect: (com.nuvio.app.features.streams.StreamItem) -> Unit,
++) {
++    val quality = com.nuvio.capsule.PcoreQuality
++    val options = streams.mapNotNull { stream ->
++        val url = stream.playableDirectUrl ?: return@mapNotNull null
++        val height = quality.declaredHeight(stream.name, stream.title, stream.description)
++        val source = stream.behaviorHints.bingeGroup?.substringBefore(" · ") ?: stream.addonName
++        com.nuvio.capsule.PcoreQuality.Option(url, height, source) { onSelect(stream) }
++    }
++    quality.Button(current?.url, quality.declaredHeight(current?.name, current?.description), loading, options)
++}
 diff --git a/composeApp/src/androidMain/kotlin/com/nuvio/app/features/settings/CapsuleMediaRows.android.kt b/composeApp/src/androidMain/kotlin/com/nuvio/app/features/settings/CapsuleMediaRows.android.kt
 index d4bd987..3ca9f22 100644
 --- a/composeApp/src/androidMain/kotlin/com/nuvio/app/features/settings/CapsuleMediaRows.android.kt
@@ -307,20 +321,21 @@ index 0000000..cc1b9e1
 +}
 diff --git a/composeApp/src/androidMain/kotlin/com/nuvio/capsule/PcoreLetterbox.kt b/composeApp/src/androidMain/kotlin/com/nuvio/capsule/PcoreLetterbox.kt
 new file mode 100644
-index 0000000..ff9d0fb
+index 0000000..b536735
 --- /dev/null
 +++ b/composeApp/src/androidMain/kotlin/com/nuvio/capsule/PcoreLetterbox.kt
-@@ -0,0 +1,122 @@
+@@ -0,0 +1,162 @@
 +package com.nuvio.capsule
 +
 +import android.graphics.Bitmap
 +import android.graphics.Color
++import android.graphics.Rect
++import android.graphics.drawable.ColorDrawable
 +import android.os.Handler
 +import android.os.Looper
 +import android.view.PixelCopy
 +import android.view.SurfaceView
 +import android.view.View
-+import android.widget.FrameLayout
 +import androidx.media3.ui.PlayerView
 +import kotlin.math.abs
 +
@@ -362,15 +377,12 @@ index 0000000..ff9d0fb
 +}
 +
 +@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
-+internal fun watchPcoreBand(view: PlayerView?, url:String): ()->Unit {
++internal fun watchPcoreBand(view: PlayerView?, url: String): ()->Unit {
 +    if (view==null || android.os.Build.VERSION.SDK_INT<24 || !PcoreQuality.isMir(url)) return {}
 +    val surface=view.videoSurfaceView as? SurfaceView ?: return {}
-+    val parent=surface.parent as? FrameLayout ?: return {}
-+    val handler=Handler(Looper.getMainLooper())
-+    val mask=View(view.context).apply {
-+        setBackgroundColor(Color.BLACK)
-+        importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO
-+    }
++    val handler = Handler(Looper.getMainLooper())
++    val mask = ColorDrawable(Color.BLACK)
++    var maskVisible = false
 +    val sample=Bitmap.createBitmap(PcoreBand.W,PcoreBand.H,Bitmap.Config.ARGB_8888)
 +    val pixels=IntArray(PcoreBand.W*PcoreBand.H)
 +    var closed=false
@@ -379,21 +391,66 @@ index 0000000..ff9d0fb
 +    var last:PcoreBand.Mark?=null
 +    var position=-1L
 +    var copies=0
-+    fun hide() { if (mask.parent===parent) parent.removeView(mask) }
++    var streamUrl: String? = null
++    fun hide() {
++        if (maskVisible) view.overlay.remove(mask)
++        maskVisible = false
++    }
++    fun show(mark: PcoreBand.Mark) {
++        val w = surface.width
++        val h = surface.height
++        if (w <= 0 || h <= 0 || view.width <= 0 || view.height <= 0) { hide(); return }
++        val host = IntArray(2).also(view::getLocationInWindow)
++        val video = IntArray(2).also(surface::getLocationInWindow)
++        val left = video[0] - host[0]
++        val top = video[1] - host[1]
++        val bounds = Rect(
++            left + mark.left * w / PcoreBand.W, top + mark.top * h / PcoreBand.H,
++            left + mark.right * w / PcoreBand.W, top + mark.bottom * h / PcoreBand.H,
++        )
++        if (!bounds.intersect(0, 0, view.width, view.height) ||
++            bounds.width() > view.width / 4 || bounds.height() > view.height / 6 ||
++            bounds.top < view.height * 2 / 3) { hide(); return }
++        mask.bounds = bounds
++        if (!maskVisible) view.overlay.add(mask)
++        maskVisible = true
++    }
 +    val task=object:Runnable {
 +        override fun run() {
 +            if (closed) return
 +            val player=view.player
-+            if (!surface.isAttachedToWindow || !surface.holder.surface.isValid || !surface.isShown ||
-+                player==null || !player.isPlaying || player.currentPosition==position) {
-+                if (++attempts<12 || mask.parent!=null) handler.postDelayed(this,1800)
++            val currentUrl = player?.currentMediaItem?.localConfiguration?.uri?.toString()
++            if (streamUrl != currentUrl) {
++                hide()
++                streamUrl = currentUrl
++                last = null
++                count = 0
++                copies = 0
++                attempts = 0
++                position = -1L
++            }
++            if (currentUrl == null || !PcoreQuality.isMir(currentUrl) || player == null ||
++                !surface.isAttachedToWindow || !surface.holder.surface.isValid || !surface.isShown) {
++                hide()
++                if (++attempts < 12) handler.postDelayed(this, 1800)
 +                return
 +            }
-+            if (surface.scaleX!=1f || surface.scaleY!=1f || surface.rotation!=0f) { hide(); return }
++            if (!player.isPlaying || player.currentPosition == position) {
++                if (++attempts < 12 || maskVisible) handler.postDelayed(this, 1800)
++                return
++            }
++            if (surface.scaleX != 1f || surface.scaleY != 1f || surface.rotation != 0f) { hide(); return }
++            attempts = 0
 +            position=player.currentPosition
 +            try {
 +                PixelCopy.request(surface,sample,{ status ->
 +                    if (!closed) {
++                        if (view.player !== player || player.currentMediaItem?.localConfiguration
++                                ?.uri?.toString() != currentUrl) {
++                            hide()
++                            handler.postDelayed(this, 1800)
++                            return@request
++                        }
 +                        if (status!=PixelCopy.SUCCESS) { hide(); return@request }
 +                        sample.getPixels(pixels,0,PcoreBand.W,0,0,PcoreBand.W,PcoreBand.H)
 +                        copies++
@@ -407,23 +464,20 @@ index 0000000..ff9d0fb
 +                        }
 +                        last=found
 +                        count++
-+                        if (count>=3) {
-+                            val x=surface.width.toFloat()/PcoreBand.W
-+                            val y=surface.height.toFloat()/PcoreBand.H
-+                            val lp=FrameLayout.LayoutParams(((found.right-found.left)*x).toInt(),((found.bottom-found.top)*y).toInt())
-+                            lp.gravity=android.view.Gravity.LEFT or android.view.Gravity.TOP
-+                            lp.leftMargin=surface.left+(found.left*x).toInt()
-+                            lp.topMargin=surface.top+(found.top*y).toInt()
-+                            if (mask.parent==null) parent.addView(mask,parent.indexOfChild(surface)+1,lp)
-+                            else mask.layoutParams=lp
-+                        }
++                        if (count >= 3) show(found)
 +                        if (count>=3 || copies<5) handler.postDelayed(this,if (count>=3) 8000L else 2100L)
 +                    }
 +                },handler)
 +            } catch (_: IllegalArgumentException) { hide() }
 +        }
 +    }
-+    val resized=View.OnLayoutChangeListener { _,_,_,_,_,_,_,_,_ -> hide() }
++    val resized = View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
++        hide()
++        last = null
++        count = 0
++        copies = 0
++        position = -1L
++    }
 +    surface.addOnLayoutChangeListener(resized)
 +    handler.postDelayed(task,2800)
 +    return {
@@ -435,15 +489,26 @@ index 0000000..ff9d0fb
 +}
 diff --git a/composeApp/src/androidMain/kotlin/com/nuvio/capsule/PcoreQuality.kt b/composeApp/src/androidMain/kotlin/com/nuvio/capsule/PcoreQuality.kt
 new file mode 100644
-index 0000000..3d4c027
+index 0000000..c7ecf5b
 --- /dev/null
 +++ b/composeApp/src/androidMain/kotlin/com/nuvio/capsule/PcoreQuality.kt
-@@ -0,0 +1,219 @@
+@@ -0,0 +1,283 @@
 +package com.nuvio.capsule
 +
 +import android.os.SystemClock
 +import androidx.compose.runtime.*
-+import androidx.compose.ui.platform.LocalContext
++import androidx.compose.foundation.background
++import androidx.compose.foundation.layout.*
++import androidx.compose.foundation.rememberScrollState
++import androidx.compose.foundation.shape.RoundedCornerShape
++import androidx.compose.foundation.text.BasicText
++import androidx.compose.foundation.verticalScroll
++import androidx.compose.ui.Modifier
++import androidx.compose.ui.graphics.Color
++import androidx.compose.ui.text.TextStyle
++import androidx.compose.ui.unit.dp
++import androidx.compose.ui.unit.sp
++import androidx.compose.ui.window.Dialog
 +import androidx.media3.common.C
 +import androidx.media3.common.Player
 +import androidx.media3.exoplayer.ExoPlayer
@@ -479,7 +544,21 @@ index 0000000..3d4c027
 +internal object PcoreQuality {
 +    private data class Edition(val files: List<VideoServer>,val http: SkazHttp,val bps: Long?,val at: Long)
 +    private val catalog = android.util.LruCache<String,Edition>(96)
-+    private val sessions = android.util.LruCache<String,WeakReference<Session>>(32)
++    private val sessions = mutableStateMapOf<String, WeakReference<Session>>()
++    private data class RequestedQuality(val height: Int, val expires: Long)
++    private val requested = android.util.LruCache<String, RequestedQuality>(8)
++
++    data class Option(val url: String, val height: Int, val source: String, val select: () -> Unit)
++
++    fun declaredHeight(vararg labels: String?): Int =
++        labels.firstNotNullOfOrNull { label ->
++            PcoreRates.height(StreamQuality.parse(label)).takeIf { it > 0 }
++        } ?: 0
++
++    private fun selectManually(option: Option) {
++        requested.put(option.url, RequestedQuality(option.height, SystemClock.elapsedRealtime() + 10_000L))
++        option.select()
++    }
 +    private fun VideoServer.height() = PcoreRates.height(quality)
 +    private fun label(height: Int) = if (height == 2160) "4K" else if (height > 0) "${height}p" else "Авто"
 +    private suspend fun measure(http: SkazHttp,file: VideoServer): Long? =
@@ -512,9 +591,10 @@ index 0000000..3d4c027
 +    } == true
 +
 +    fun bind(player: ExoPlayer, url: String, switch: (VideoServer,Long)->Unit): ()->Unit {
-+        val group = catalog.get(url)?.takeIf { SystemClock.elapsedRealtime()-it.at < 1_800_000L } ?: return {}
-+        val session = Session(player,url,group,switch)
-+        sessions.put(url,WeakReference(session))
++        val group = catalog.get(url)?.takeIf { SystemClock.elapsedRealtime() - it.at < 1_800_000L }
++        val fixed = requested.remove(url)?.takeIf { it.expires > SystemClock.elapsedRealtime() }?.height ?: 0
++        val session = Session(player, url, group, fixed, switch)
++        sessions[url] = WeakReference(session)
 +        player.addListener(session)
 +        player.addAnalyticsListener(session)
 +        return {
@@ -523,13 +603,17 @@ index 0000000..3d4c027
 +        }
 +    }
 +
-+    private class Session(val player: ExoPlayer, val original: String, val group: Edition,
-+        val switch: (VideoServer,Long)->Unit) : Player.Listener, AnalyticsListener {
-+        var file = group.files.firstOrNull { it.url == original } ?: group.files.first()
-+        var manual by mutableIntStateOf(0)
-+        var rate = group.bps
-+        var height by mutableIntStateOf(file.height())
-+        var levels by mutableStateOf(group.files.map { it.height() }.filter { it > 0 })
++    private class Session(val player: ExoPlayer, val original: String, val group: Edition?,
++        initialQuality: Int, val switch: (VideoServer, Long) -> Unit) : Player.Listener, AnalyticsListener {
++        private val files = group?.files.orEmpty()
++        private var file = files.firstOrNull { it.url == original }
++        var manual by mutableIntStateOf(initialQuality)
++        var rate = group?.bps
++        var height by mutableIntStateOf(file?.height() ?: 0)
++        private val fileLevels = files.map { it.height() }.filter { it > 0 }
++        private var trackLevels by mutableStateOf(emptyList<Int>())
++        val levels: List<Int> get() = (fileLevels + trackLevels).distinct()
++        private fun fileHeight(): Int = file?.height() ?: height
 +        private var since = SystemClock.elapsedRealtime()
 +        private var played = false
 +        private var generation = 0
@@ -541,7 +625,7 @@ index 0000000..3d4c027
 +        private var locked = false
 +        private fun now() = SystemClock.elapsedRealtime()
 +        private fun live() = !locked && player.playbackState != Player.STATE_IDLE &&
-+            player.currentMediaItem?.localConfiguration?.uri?.toString()?.let { it == original || it == file.url } != false
++            player.currentMediaItem?.localConfiguration?.uri?.toString()?.let { group == null || it == original || it == file?.url } != false
 +        fun close() {
 +            if (locked) return
 +            locked = true
@@ -552,16 +636,15 @@ index 0000000..3d4c027
 +        override fun onPlayerReleased(eventTime: AnalyticsListener.EventTime) {
 +            locked = true
 +            scope.cancel()
++            if (sessions[original]?.get() === this) sessions.remove(original)
 +        }
 +        override fun onTracksChanged(tracks: androidx.media3.common.Tracks) {
 +            val native = tracks.groups.filter { it.type==C.TRACK_TYPE_VIDEO }.flatMap { track ->
 +                (0 until track.length).filter { track.isTrackSupported(it) }.map { track.getTrackFormat(it).height }
-+            }.filter { it in 1..MediaNetworkSettings.preferredHeight }.distinct().sortedDescending()
-+            if (native.size > 1 && group.files.size==1) levels = native
-+            if (group.files.size==1 && manual==0) {
-+                player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
-+                    .setMaxVideoSize(Int.MAX_VALUE, MediaNetworkSettings.preferredHeight).build()
-+            }
++            }.filter { it > 0 }.distinct().sortedDescending()
++            trackLevels = if (native.size > 1) native else emptyList()
++            if (manual in trackLevels) applyTrackQuality(manual)
++            else if (manual == 0 && files.size <= 1 && group != null) applyTrackQuality(0)
 +        }
 +        override fun onVideoSizeChanged(videoSize: androidx.media3.common.VideoSize) {
 +            if (videoSize.height > 0) height = videoSize.height
@@ -582,9 +665,9 @@ index 0000000..3d4c027
 +            rate = received * 8000L / elapsed
 +            received = 0L
 +            elapsed = 0L
-+            if (manual!=0 || group.files.size<2 || !player.isPlaying || now()-since<35_000L) return
-+            val proposed = PcoreRates.select(levels,rate?.times(3)?.div(4))
-+            stable = if (proposed > file.height()) stable+1 else 0
++            if (manual!=0 || files.size < 2 || !player.isPlaying || now()-since<35_000L) return
++            val proposed = PcoreRates.select(fileLevels,rate?.times(3)?.div(4))
++            stable = if (proposed > fileHeight()) stable+1 else 0
 +            if (stable>=3 && player.totalBufferedDuration>12000L) {
 +                stable=0
 +                val ticket=generation
@@ -599,32 +682,39 @@ index 0000000..3d4c027
 +                delay(if (played) maxOf(1700L, 6500L - (now()-since)) else 5000L)
 +                if (!live() || !player.playWhenReady || player.playbackState!=Player.STATE_BUFFERING ||
 +                    ticket!=generation || manual!=0) return@launch
-+                val fresh=measure(group.http,file)
++                val edition = group ?: return@launch
++                val current = file ?: return@launch
++                if (files.size <= 1) return@launch
++                val fresh = measure(edition.http, current)
 +                if (!live() || ticket!=generation || manual!=0 || !player.playWhenReady ||
 +                    player.playbackState!=Player.STATE_BUFFERING) return@launch
 +                rate=fresh ?: rate
-+                // Native multi-rendition HLS is already adaptive in Media3.
-+                if (group.files.size>1) {
-+                    val lower=levels.filter { it<file.height() }
-+                    if (lower.isNotEmpty()) change(PcoreRates.select(lower,rate))
-+                }
++                val lower = fileLevels.filter { it < fileHeight() }
++                if (lower.isNotEmpty()) change(PcoreRates.select(lower, rate))
 +            }
 +        }
-+        fun choose(level:Int) {
++        private fun applyTrackQuality(level: Int) {
++            val parameters = player.trackSelectionParameters.buildUpon()
++                .setMinVideoSize(0, level)
++                .setMaxVideoSize(Int.MAX_VALUE, if (level > 0) level else MediaNetworkSettings.preferredHeight)
++                .setForceHighestSupportedBitrate(level > 0)
++                .build()
++            if (parameters != player.trackSelectionParameters) player.trackSelectionParameters = parameters
++        }
++        fun choose(level: Int) {
 +            if (!live()) return
 +            generation++
 +            stall?.cancel()
-+            manual=level
-+            if (group.files.size==1) {
-+                val max=level.takeIf { it>0 } ?: MediaNetworkSettings.preferredHeight
-+                player.trackSelectionParameters=player.trackSelectionParameters.buildUpon()
-+                    .setMinVideoSize(0,level).setMaxVideoSize(Int.MAX_VALUE,max)
-+                    .setForceHighestSupportedBitrate(level>0).build()
-+            } else change(if (level>0) level else PcoreRates.select(levels,rate))
++            manual = level
++            if (level == 0 || level in trackLevels) applyTrackQuality(level)
++            if (files.size > 1 && level !in trackLevels) {
++                change(if (level > 0) level else PcoreRates.select(fileLevels, rate))
++            }
 +        }
-+        private fun change(level:Int) {
-+            val target=group.files.firstOrNull { it.height()==level } ?: return
-+            if (target.url==file.url || !live()) return
++        private fun change(level: Int) {
++            val target = files.firstOrNull { it.height() == level } ?: return
++            if (target.url == file?.url || !live()) return
++            applyTrackQuality(0)
 +            val resume=player.currentPosition.coerceAtLeast(0L)
 +            val previous=file
 +            generation++
@@ -640,21 +730,49 @@ index 0000000..3d4c027
 +    }
 +
 +    @Composable
-+    fun Button(url: String?) {
-+        val session=url?.let { sessions.get(it)?.get() } ?: return
-+        if (session.levels.isEmpty()) return
-+        val context=LocalContext.current
-+        val current = if (session.manual>0) label(session.manual) else
-+            if (session.height>0) "Авто · " + label(session.height) else "Авто"
-+        DiscussionAction("Качество   $current") {
-+            val choices=listOf(0)+session.levels
-+            val options=choices.map { label(it) }.toTypedArray()
-+            android.app.AlertDialog.Builder(context,android.R.style.Theme_Material_Dialog_Alert)
-+                .setTitle("Качество видео")
-+                .setSingleChoiceItems(options,choices.indexOf(session.manual)) { dialog,index ->
-+                    session.choose(choices[index])
-+                    dialog.dismiss()
-+                }.setNegativeButton("Закрыть",null).show()
++    fun Button(url: String?, currentHeight: Int, loading: Boolean, options: List<Option>) {
++        val session = url?.let { sessions[it]?.get() }
++        var open by remember { mutableStateOf(false) }
++        val current = session?.manual?.takeIf { it > 0 }
++            ?: session?.height?.takeIf { it > 0 } ?: currentHeight
++        val title = if (current > 0) "Качество · " + label(current) else "Качество"
++        DiscussionAction(title) { open = true }
++        if (!open) return
++
++        val local = session?.levels.orEmpty()
++        val remote = options.filter { it.height > 0 && it.url != url }.groupBy { it.height }
++        val heights = (local + remote.keys + currentHeight).filter { it > 0 }.distinct().sortedDescending()
++        Dialog(onDismissRequest = { open = false }) {
++            Column(
++                Modifier.widthIn(max = 380.dp).fillMaxWidth().heightIn(max = 430.dp)
++                    .background(Color(0xFF17181C), RoundedCornerShape(20.dp))
++                    .verticalScroll(rememberScrollState()).padding(20.dp),
++                verticalArrangement = Arrangement.spacedBy(8.dp),
++            ) {
++                BasicText("Качество видео", style = TextStyle(color = Color.White, fontSize = 20.sp))
++                DiscussionAction(if (session?.manual == null || session.manual == 0) "✓  Авто" else "Авто") {
++                    session?.choose(0)
++                    open = false
++                }
++                for (level in heights) {
++                    val fallback = if (level in local || (session != null && level == currentHeight)) null
++                        else remote[level]?.firstOrNull()
++                    val source = fallback?.source?.takeIf { it.isNotBlank() }?.let { " · " + it }.orEmpty()
++                    val mark = if (session?.manual == level || (session == null && level == currentHeight)) "✓  " else ""
++                    DiscussionAction(mark + label(level) + source) {
++                        if (fallback != null) selectManually(fallback)
++                        else session?.choose(level)
++                        open = false
++                    }
++                }
++                if (loading || heights.isEmpty()) {
++                    BasicText(
++                        if (loading) "Ищем варианты в других источниках…" else "Разрешения для выбора пока недоступны",
++                        style = TextStyle(color = Color.LightGray, fontSize = 14.sp),
++                    )
++                }
++                DiscussionAction("Закрыть") { open = false }
++            }
 +        }
 +    }
 +}
@@ -738,9 +856,18 @@ index a141133..e8bf5fd 100644
                  }
                  start.startsWith("<MPD") || (start.startsWith("<?xml") && type == "application/dash+xml") -> "application/dash+xml"
 diff --git a/composeApp/src/androidMain/kotlin/com/nuvio/capsule/SkazPlayback.kt b/composeApp/src/androidMain/kotlin/com/nuvio/capsule/SkazPlayback.kt
-index d99fc63..d1ffcee 100644
+index d99fc63..419bac9 100644
 --- a/composeApp/src/androidMain/kotlin/com/nuvio/capsule/SkazPlayback.kt
 +++ b/composeApp/src/androidMain/kotlin/com/nuvio/capsule/SkazPlayback.kt
+@@ -51,7 +51,7 @@ internal class SkazPlayback constructor(
+         val account = secrets.account() ?: return emptyList()
+         val request = Resolver(
+             http, account, identity, kids,
+-            heightCap = preferredHeight,
++            heightCap = if (allSources && !downloadOnly) 0 else preferredHeight,
+             downloadOnly = downloadOnly,
+             origins = SkazRules.discoveryMirrors,
+             allSources = allSources && !downloadOnly,
 @@ -60,7 +60,8 @@ internal class SkazPlayback constructor(
          )
          val servers = share(listOf(account.uid, account.email, identity, kids, preferredHeight,
@@ -797,7 +924,7 @@ index d99fc63..d1ffcee 100644
          private val promotedMenus = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
          private fun JsonObject.adSignal(): Boolean =
              listOf("ads", "vast", "preroll", "midroll", "ad_url", "vast_url", "has_ads", "pre_roll", "mid_roll").any { key ->
-@@ -206,16 +220,34 @@ internal class SkazPlayback constructor(
+@@ -206,16 +220,29 @@ internal class SkazPlayback constructor(
                      (value is JsonObject && value.text("url","vast","src").isNotBlank() && value.text("enabled") !in setOf("false","0"))
              } || listOf("voice_name", "translate", "title", "name").any { text(it).contains("с рекламой", true) }
          private fun VideoServer.voiceOrder(): Int = pcoreVoiceRanks[id] ?: 50
@@ -808,7 +935,6 @@ index d99fc63..d1ffcee 100644
 +            ((identity.year == null || identity.year == 2026) && listOfNotNull(identity.title,identity.originalTitle)
 +                .any { it.trim().lowercase() in setOf("bait","наживка","байт","бэйт","бейт") }))
 +        private val families = java.util.concurrent.ConcurrentHashMap<String,String>()
-+        private val ultra = !series && targetRank >= StreamQuality.Q2160.rank
 +        private fun avoid(family: String, observed: Boolean = false): Boolean {
 +            if (bait && family == "alloha") return true
 +            return series && AdHistory.marked(Triple(identity.tmdbId,identity.season,family),seasonNow(),observed)
@@ -818,10 +944,6 @@ index d99fc63..d1ffcee 100644
 +        private fun VideoServer.order(): Int {
 +            val f = family()
 +            if (bait && f == "kinopub") return -4
-+            if (ultra && quality == StreamQuality.Q2160) {
-+                if (f == "mirkinoz") return -3
-+                if (f == "filmix") return -2
-+            }
 +            return SkazRules.priority(f,series)
 +        }
          private fun orderAutomatic(videos: List<VideoServer>): List<VideoServer> =
@@ -841,7 +963,7 @@ index d99fc63..d1ffcee 100644
  
          private fun seasonNow() = System.nanoTime() / 1_000_000L
  
-@@ -225,14 +257,12 @@ internal class SkazPlayback constructor(
+@@ -225,14 +252,12 @@ internal class SkazPlayback constructor(
              val raw = fast ?: findUncached()
              if (denied.get()) return emptyList()
              val result = if (allSources) raw else orderAutomatic(raw).let { ordered ->
@@ -862,16 +984,27 @@ index d99fc63..d1ffcee 100644
              }
              if (!allSources && !denied.get()) {
                  val provider = result.firstOrNull()?.let { seasonCandidateProviders[it.id] }
-@@ -322,7 +352,7 @@ internal class SkazPlayback constructor(
+@@ -312,9 +337,7 @@ internal class SkazPlayback constructor(
+                         if (denied.get()) emptyList() else sourceVideos(origin,source,6_000)
+                     }
+                     if (denied.get()) return emptyList()
+-                    if (result.isNotEmpty()) return result.distinctBy { Triple(it.name, it.quality, it.url) }.sortedWith(
+-                        compareBy<VideoServer> { it.voiceOrder() }.thenByDescending { it.quality.selectionRank() }
+-                    )
++                    if (result.isNotEmpty()) return orderAutomatic(result)
+                     continue
+                 }
+ 
+@@ -322,7 +345,7 @@ internal class SkazPlayback constructor(
                      val matches = progressive(origin, sources.values.toList()) { publish ->
                          if (pending) poll(6200L) {
                              publish(sources.values.toList())
 -                            denied.get() || listOf("alloha","hdrezka","filmix","kinopub").all { it in sources }
-+                            denied.get() || (SkazRules.hasPrimary(sources.keys,series) && (!ultra || "mirkinoz" in sources))
++                            denied.get() || SkazRules.hasPrimary(sources.keys,series)
                          }
                          // A ready:true update can contain the last and only usable source.
                          publish(sources.values.toList())
-@@ -432,29 +462,26 @@ internal class SkazPlayback constructor(
+@@ -432,29 +455,24 @@ internal class SkazPlayback constructor(
              val hardEnd = seasonNow() + 12_000L
              var deadline = hardEnd
              var firstUsableAt: Long? = null
@@ -882,8 +1015,6 @@ index d99fc63..d1ffcee 100644
 +            var bestOrder = Int.MAX_VALUE
 +            fun possible(f: String): Int = when {
 +                bait && f == "kinopub" -> -4
-+                ultra && f == "mirkinoz" -> -3
-+                ultra && f == "filmix" -> -2
 +                else -> SkazRules.priority(f,series)
 +            }
              fun start(sources: List<Source>) {
@@ -913,7 +1044,7 @@ index d99fc63..d1ffcee 100644
                              found = permits.withPermit {
                                  if (denied.get()) emptyList() else sourceVideos(origin,source,8200L)
                              }
-@@ -471,13 +498,13 @@ internal class SkazPlayback constructor(
+@@ -471,13 +489,13 @@ internal class SkazPlayback constructor(
                      finally { messages.trySend(Update()) }
                  }
                  while (!denied.get() && (active > 0 || listening)) {
@@ -928,11 +1059,11 @@ index d99fc63..d1ffcee 100644
 -                            listening && !kinoSeen -> first + 850L
 +                            bait && bestOrder > -4 && (better || listening) -> first + 2350L
 +                            better -> first + 1100L
-+                            listening && bestOrder > (if (ultra) -3 else 0) -> first + 650L
++                            listening && bestOrder > 0 -> first + 650L
                              else -> 0L
                          }
                      } ?: 0L
-@@ -489,18 +516,16 @@ internal class SkazPlayback constructor(
+@@ -489,18 +507,16 @@ internal class SkazPlayback constructor(
                      if (entries == null) { listening = false; continue }
                      active--
                      msg.source?.let { answers[it] = entries }
@@ -960,7 +1091,7 @@ index d99fc63..d1ffcee 100644
                      }
                      deadline = minOf(deadline, seasonNow() + grace)
                  }
-@@ -561,7 +586,7 @@ internal class SkazPlayback constructor(
+@@ -561,7 +577,7 @@ internal class SkazPlayback constructor(
                              val bestCandidate = hits.firstOrNull()?.first
                              when {
                                  allSources || bestCandidate == null || bestCandidate.url.toString() in adUrls -> null
@@ -969,7 +1100,7 @@ index d99fc63..d1ffcee 100644
                                  bestCandidate.voiceRank == batch.first().voiceRank -> 390L
                                  else -> null
                              }
-@@ -572,7 +597,7 @@ internal class SkazPlayback constructor(
+@@ -572,7 +588,7 @@ internal class SkazPlayback constructor(
                      for ((candidate, _) in playable) {
                          val link = candidate.url.toString()
                          if (source.ad || source.name in promotedMenus) adUrls.add(link)
@@ -978,7 +1109,7 @@ index d99fc63..d1ffcee 100644
                      }
                      val voice = playable.minWithOrNull(compareBy<Pair<Candidate,String>> {
                          it.first.voiceRank >= 90
-@@ -583,6 +608,7 @@ internal class SkazPlayback constructor(
+@@ -583,6 +599,7 @@ internal class SkazPlayback constructor(
                          }.thenBy { it.first.voiceRank }.thenByDescending { it.first.quality.selectionRank() })
                          .filter { it.first.voice.equals(voice, ignoreCase = true) }
                      selected.forEach { (video, _) ->
@@ -986,7 +1117,7 @@ index d99fc63..d1ffcee 100644
                          pcoreVoiceRanks[serverId(source,video)] = video.voiceRank
                      }
                      val entries = (if (allSources) selected.distinctBy { it.first.url } else selected.distinctBy { it.first.quality to it.first.hdr })
-@@ -601,6 +627,7 @@ internal class SkazPlayback constructor(
+@@ -601,6 +618,7 @@ internal class SkazPlayback constructor(
                  if (allSources) manualResults.toList() else orderAutomatic(manualResults)
              }
              val result = if (allSources) manualResults.distinctBy { Triple(it.name, it.quality, it.url) } else orderAutomatic(resolved.orEmpty() + manualResults)
@@ -1395,28 +1526,83 @@ index 53cfcdd..297127a 100644
 +
 +@androidx.compose.runtime.Composable
 +internal expect fun RussianDiscussion(meta: MetaDetails)
+diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/player/PlayerScreenRuntimeSourceActions.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/player/PlayerScreenRuntimeSourceActions.kt
+index 77488b5..8974354 100644
+--- a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/player/PlayerScreenRuntimeSourceActions.kt
++++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/player/PlayerScreenRuntimeSourceActions.kt
+@@ -532,13 +532,15 @@ internal fun PlayerScreenRuntime.playNextEpisode(automatic: Boolean = false, req
+ }
+ 
+ internal fun PlayerScreenRuntime.openSourcesPanel() {
+-    val vid = activeVideoId ?: return
+-    PlayerStreamsRepository.loadSources(
+-        type = contentType ?: parentMetaType,
+-        videoId = vid,
+-        season = activeSeasonNumber,
+-        episode = activeEpisodeNumber,
+-    )
++    activeVideoId?.let { vid ->
++        PlayerStreamsRepository.loadSources(
++            type = contentType ?: parentMetaType,
++            videoId = vid,
++            season = activeSeasonNumber,
++            episode = activeEpisodeNumber,
++            manualSelection = true,
++        )
++    }
+     showSourcesPanel = true
+     showEpisodesPanel = false
+     showChaptersPanel = false
+diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/player/PlayerScreenRuntimeUi.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/player/PlayerScreenRuntimeUi.kt
+index 33d8617..32f6472 100644
+--- a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/player/PlayerScreenRuntimeUi.kt
++++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/player/PlayerScreenRuntimeUi.kt
+@@ -439,7 +439,7 @@ private fun PlayerScreenRuntime.RenderPlayerControls(
+             } else {
+                 null
+             },
+-            onSourcesClick = if (activeVideoId != null) { { openSourcesPanel() } } else null,
++            onSourcesClick = { openSourcesPanel() },
+             onEpisodesClick = if (isSeries) { { openEpisodesPanel() } } else null,
+             chapters = chapters,
+             onChaptersClick = if (chapters.isNotEmpty()) { { openChaptersPanel() } } else null,
+@@ -755,6 +755,7 @@ private fun PlayerScreenRuntime.RenderPlayerModals(displayedPositionMs: Long) {
+                     season = activeSeasonNumber,
+                     episode = activeEpisodeNumber,
+                     forceRefresh = true,
++                    manualSelection = true,
+                 )
+             }
+         },
 diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/player/PlayerSourcesPanel.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/player/PlayerSourcesPanel.kt
-index bfb08cd..249edb2 100644
+index bfb08cd..0956d33 100644
 --- a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/player/PlayerSourcesPanel.kt
 +++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/player/PlayerSourcesPanel.kt
-@@ -68,7 +68,9 @@ fun PlayerSourcesPanel(
+@@ -68,7 +68,11 @@ fun PlayerSourcesPanel(
                  )
              }
  
 -            Spacer(Modifier.height(16.dp))
 +            Spacer(Modifier.height(12.dp))
-+            PlayerQualityButton(currentStream?.url)
++            PlayerQualityButton(
++                currentStream, streamsUiState.isAnyLoading, streamsUiState.groups.flatMap { it.streams }, onStreamSelected,
++            )
 +            Spacer(Modifier.height(8.dp))
  
              Text(
                  text = contentLabel,
-@@ -166,3 +168,6 @@ internal fun List<StreamItem>.currentPlayerStreamIndex(current: PlayerCurrentStr
+@@ -166,3 +170,11 @@ internal fun List<StreamItem>.currentPlayerStreamIndex(current: PlayerCurrentStr
  
      return -1
  }
 +
 +@Composable
-+internal expect fun PlayerQualityButton(url: String?)
++internal expect fun PlayerQualityButton(
++    current: PlayerCurrentStream?,
++    loading: Boolean,
++    streams: List<StreamItem>,
++    onSelect: (StreamItem) -> Unit,
++)
 diff --git a/composeApp/src/iosMain/kotlin/com/nuvio/app/features/details/BuiltinTrailer.ios.kt b/composeApp/src/iosMain/kotlin/com/nuvio/app/features/details/BuiltinTrailer.ios.kt
 index ce7b95c..37b7b87 100644
 --- a/composeApp/src/iosMain/kotlin/com/nuvio/app/features/details/BuiltinTrailer.ios.kt
@@ -1430,20 +1616,25 @@ index ce7b95c..37b7b87 100644
 +internal actual fun RussianDiscussion(meta: MetaDetails) {}
 diff --git a/composeApp/src/iosMain/kotlin/com/nuvio/app/features/player/Quality.ios.kt b/composeApp/src/iosMain/kotlin/com/nuvio/app/features/player/Quality.ios.kt
 new file mode 100644
-index 0000000..d2a29cb
+index 0000000..c20132d
 --- /dev/null
 +++ b/composeApp/src/iosMain/kotlin/com/nuvio/app/features/player/Quality.ios.kt
-@@ -0,0 +1,4 @@
+@@ -0,0 +1,9 @@
 +package com.nuvio.app.features.player
 +
 +@androidx.compose.runtime.Composable
-+internal actual fun PlayerQualityButton(url: String?) {}
++internal actual fun PlayerQualityButton(
++    current: PlayerCurrentStream?,
++    loading: Boolean,
++    streams: List<com.nuvio.app.features.streams.StreamItem>,
++    onSelect: (com.nuvio.app.features.streams.StreamItem) -> Unit,
++) {}
 diff --git a/iosApp/Configuration/Version.xcconfig b/iosApp/Configuration/Version.xcconfig
-index f78bf93..91f3034 100644
+index f78bf93..ca78046 100644
 --- a/iosApp/Configuration/Version.xcconfig
 +++ b/iosApp/Configuration/Version.xcconfig
 @@ -1,2 +1,2 @@
 -CURRENT_PROJECT_VERSION=211
 -MARKETING_VERSION=1.0.52
-+CURRENT_PROJECT_VERSION=213
-+MARKETING_VERSION=1.0.54
++CURRENT_PROJECT_VERSION=214
++MARKETING_VERSION=1.0.55
