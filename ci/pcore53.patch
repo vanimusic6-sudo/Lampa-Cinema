@@ -1,0 +1,1385 @@
+diff --git a/app/build.gradle.kts b/app/build.gradle.kts
+index 398b1d1..cf820f1 100644
+--- a/app/build.gradle.kts
++++ b/app/build.gradle.kts
+@@ -108,8 +108,8 @@ android {
+         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+         minSdk = 24
+         targetSdk = 36
+-        versionCode = 1131
+-        versionName = "1.1.52"
++        versionCode = 1132
++        versionName = "1.1.53"
+ 
+         buildConfigField("String", "PARENTAL_GUIDE_API_URL", "\"${localProperties.getProperty("PARENTAL_GUIDE_API_URL", "")}\"")
+         buildConfigField("String", "INTRODB_API_URL", "\"${localProperties.getProperty("INTRODB_API_URL", "https://api.introdb.app").ifBlank { "https://api.introdb.app" }}\"")
+diff --git a/app/src/main/java/com/nuvio/capsule/PcoreDiscussion.kt b/app/src/main/java/com/nuvio/capsule/PcoreDiscussion.kt
+new file mode 100644
+index 0000000..cc1b9e1
+--- /dev/null
++++ b/app/src/main/java/com/nuvio/capsule/PcoreDiscussion.kt
+@@ -0,0 +1,136 @@
++package com.nuvio.capsule
++
++import androidx.compose.foundation.*
++import androidx.compose.foundation.layout.*
++import androidx.compose.foundation.lazy.LazyColumn
++import androidx.compose.foundation.lazy.items
++import androidx.compose.foundation.shape.RoundedCornerShape
++import androidx.compose.foundation.text.BasicText
++import androidx.compose.runtime.*
++import androidx.compose.ui.Alignment
++import androidx.compose.ui.Modifier
++import androidx.compose.ui.draw.clip
++import androidx.compose.ui.focus.*
++import androidx.compose.ui.graphics.Color
++import androidx.compose.ui.text.TextStyle
++import androidx.compose.ui.text.font.FontWeight
++import androidx.compose.ui.unit.dp
++import androidx.compose.ui.unit.sp
++import androidx.compose.ui.window.Dialog
++import kotlinx.coroutines.*
++import kotlinx.serialization.json.*
++import okhttp3.Request
++
++internal data class CubMessage(val id: Long, val author: String, val text: String,
++    val likes: Int, val spoiler: Boolean, val reply: Boolean)
++internal data class CubThread(val messages: List<CubMessage>, val next: Boolean)
++internal fun decodeDiscussion(payload: String, card: String, page: Int): CubThread {
++    val root = Json.parseToJsonElement(payload).jsonObject
++    val rows = root["result"] as? JsonArray ?: error("Missing result")
++    val messages = mutableListOf<CubMessage>()
++    fun append(item: JsonObject, reply: Boolean, hidden: Boolean) {
++        if (item.text("card_id") != card || item.text("lang") != "ru" || item.flag("hidden")) return
++        val id = item.text("id").toLongOrNull() ?: return
++        val body = item.text("comment").trim().take(6000)
++        if (body.isEmpty()) return
++        val spoiler = hidden || item.flag("spoiler")
++        val nick = item.text("nickname").take(48).takeUnless { it.isBlank() || '@' in it } ?: "Зритель"
++        messages += CubMessage(id,nick,body,item.text("liked").toIntOrNull() ?: 0,spoiler,reply)
++        if (!reply) item.rows("replies").take(40).forEach { append(it,true,spoiler) }
++    }
++    rows.filterIsInstance<JsonObject>().take(40).forEach { append(it,false,false) }
++    return CubThread(messages.distinctBy { it.id }, rows.isNotEmpty() && (root.text("total_pages").toIntOrNull() ?: 1) > page)
++}
++
++private object CubDiscussions {
++    private val client by lazy { PublicContentClient() }
++    private val pages = android.util.LruCache<String,Pair<Long,CubThread>>(18)
++    suspend fun get(type: String, id: String, page: Int): CubThread = withContext(Dispatchers.IO) {
++        val movie = type.lowercase() in setOf("movie","film")
++        val numeric = id.removePrefix("tmdb:").toIntOrNull()
++            ?: CapsuleSources.franchiseNumeric(if (movie) "movie" else "series", id)
++            ?: return@withContext CubThread(emptyList(),false)
++        require(numeric > 0 && page > 0)
++        val card = (if (movie) "movie_" else "tv_") + numeric
++        val key = "$card/$page"
++        val now = android.os.SystemClock.elapsedRealtime()
++        pages.get(key)?.let { if (now - it.first < 180000L) return@withContext it.second }
++        for (host in listOf("cub.red","cub.black")) {
++            try {
++                val response = client.read(Request.Builder().url("https://$host/api/discuss/get/$key/ru"), 768 * 1024L)
++                return@withContext decodeDiscussion(response,card,page).also { pages.put(key,now to it) }
++            } catch (cancel: CancellationException) { throw cancel }
++            catch (_: Exception) { /* try the other public CUB endpoint */ }
++        }
++        error("Discussion unavailable")
++    }
++}
++
++@Composable
++internal fun DiscussionAction(label: String, modifier: Modifier = Modifier, click: () -> Unit) {
++    var focused by remember { mutableStateOf(false) }
++    Box(modifier.clip(RoundedCornerShape(15.dp)).background(if (focused) Color.White else Color(0xFF25262B))
++        .onFocusChanged { focused = it.isFocused }.clickable(onClick = click).padding(horizontal=18.dp,vertical=13.dp)) {
++        BasicText(label,style=TextStyle(color=if(focused) Color.Black else Color.White,fontWeight=FontWeight.SemiBold,fontSize=15.sp))
++    }
++}
++
++@Composable
++internal fun PcoreDiscussion(type: String, id: String) {
++    var open by remember(type,id) { mutableStateOf(false) }
++    DiscussionAction("Комментарии на русском  ·  CUB",Modifier.padding(vertical=14.dp)) { open = true }
++    if (!open) return
++    Dialog(onDismissRequest = { open = false }) {
++        var messages by remember { mutableStateOf<List<CubMessage>>(emptyList()) }
++        var page by remember { mutableIntStateOf(1) }
++        var retry by remember { mutableIntStateOf(0) }
++        var loading by remember { mutableStateOf(true) }
++        var more by remember { mutableStateOf(false) }
++        var error by remember { mutableStateOf(false) }
++        val close = remember { FocusRequester() }
++        LaunchedEffect(Unit) { close.requestFocus() }
++        LaunchedEffect(page,retry) {
++            loading = true
++            error = false
++            try {
++                val result = CubDiscussions.get(type,id,page)
++                messages = (messages + result.messages).distinctBy { it.id }
++                more = result.next
++            } catch (cancel: CancellationException) { throw cancel }
++            catch (_: Exception) { error = true }
++            finally { loading = false }
++        }
++        Column(Modifier.fillMaxWidth().fillMaxHeight(.84f).clip(RoundedCornerShape(22.dp))
++            .background(Color(0xFF111216)).padding(18.dp)) {
++            Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
++                BasicText("Комментарии",Modifier.weight(1f),style=TextStyle(color=Color.White,fontSize=19.sp,fontWeight=FontWeight.Bold))
++                DiscussionAction("Закрыть",Modifier.focusRequester(close)) { open = false }
++            }
++            BasicText("CUB  ·  На русском",Modifier.padding(bottom=10.dp),style=TextStyle(color=Color.LightGray,fontSize=13.sp))
++            LazyColumn(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(9.dp)) {
++                items(messages,key={it.id}) { msg ->
++                    var shown by remember(msg.id) { mutableStateOf(false) }
++                    var focused by remember { mutableStateOf(false) }
++                    val hidden = msg.spoiler && !shown
++                    Column(Modifier.padding(start=if(msg.reply) 20.dp else 0.dp).fillMaxWidth()
++                        .clip(RoundedCornerShape(14.dp)).background(if(focused) Color(0xFF393B43) else Color(0xFF202126))
++                        .onFocusChanged { focused=it.isFocused }.clickable { shown = !shown }.padding(14.dp)) {
++                        BasicText((if(msg.reply) "↳ " else "") + msg.author + (if(msg.likes>0) "   ♥ ${msg.likes}" else ""),
++                            style=TextStyle(color=Color.LightGray,fontSize=13.sp,fontWeight=FontWeight.SemiBold))
++                        BasicText(if(hidden) "Спойлер · Показать" else msg.text,Modifier.padding(top=5.dp),
++                            style=TextStyle(color=Color.White,fontSize=15.sp,lineHeight=21.sp),maxLines=if(shown) Int.MAX_VALUE else 5,
++                            overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis)
++                    }
++                }
++                item {
++                    when {
++                        loading -> BasicText("Загрузка…",style=TextStyle(color=Color.LightGray))
++                        error -> DiscussionAction("Не удалось загрузить · Повторить") { retry++ }
++                        more -> DiscussionAction("Ещё комментарии") { page++ }
++                        messages.isEmpty() -> BasicText("Пока нет комментариев на русском",style=TextStyle(color=Color.LightGray))
++                    }
++                }
++            }
++        }
++    }
++}
+diff --git a/app/src/main/java/com/nuvio/capsule/PcoreLetterbox.kt b/app/src/main/java/com/nuvio/capsule/PcoreLetterbox.kt
+new file mode 100644
+index 0000000..ff9d0fb
+--- /dev/null
++++ b/app/src/main/java/com/nuvio/capsule/PcoreLetterbox.kt
+@@ -0,0 +1,122 @@
++package com.nuvio.capsule
++
++import android.graphics.Bitmap
++import android.graphics.Color
++import android.os.Handler
++import android.os.Looper
++import android.view.PixelCopy
++import android.view.SurfaceView
++import android.view.View
++import android.widget.FrameLayout
++import androidx.media3.ui.PlayerView
++import kotlin.math.abs
++
++/** A small bright island must remain fixed inside a continuous black band.
++ * Coordinates refer to the decoded picture, never to the window or subtitles. */
++internal object PcoreBand {
++    const val W = 160
++    const val H = 90
++    data class Mark(val left:Int,val top:Int,val right:Int,val bottom:Int,val signature:Set<Int>) {
++        fun matches(other:Mark): Boolean =
++            abs(left-other.left)<=1 && abs(top-other.top)<=1 &&
++            abs(right-other.right)<=1 && abs(bottom-other.bottom)<=1 &&
++            signature.count { it in other.signature } * 4 >= 3 * maxOf(signature.size,other.signature.size)
++    }
++    fun detect(pixels:IntArray): Mark? {
++        if (pixels.size != W*H) return null
++        fun light(i:Int):Int {
++            val p=pixels[i]
++            return maxOf((p ushr 16) and 255,(p ushr 8) and 255,p and 255)
++        }
++        fun bright(y:Int)=(0 until W).count { light(y*W+it)>24 }
++        // Reject dark scenes, full-frame footage and asymmetric letterboxing.
++        val edge=(H-1 downTo H*2/3).firstOrNull { bright(it)>40 } ?: return null
++        val band=H-1-edge
++        if (band !in 5..23 || bright(edge-1)<40 || bright(edge-2)<40) return null
++        if ((0 until band-2).any { bright(it)>4 }) return null
++        if ((band..band+3).none { bright(it)>40 }) return null
++        val points=((edge+1)*W until W*H).filter { light(it)>48 }
++        if (points.size !in 6..130) return null
++        val l=points.minOf { it%W }; val r=points.maxOf { it%W }
++        val t=points.first()/W; val b=points.last()/W
++        if (t <= edge+2 || r-l !in 4..34 || b-t !in 1..9 || r-l < 2*(b-t)) return null
++        // Require a black margin around the proposed patch.
++        for (i in (edge+1)*W until W*H) {
++            if (light(i)>24 && (i%W !in l-1..r+1 || i/W !in t-1..b+1)) return null
++        }
++        return Mark((l-1).coerceAtLeast(0),t-1,(r+2).coerceAtMost(W),(b+2).coerceAtMost(H),points.toSet())
++    }
++}
++
++@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
++internal fun watchPcoreBand(view: PlayerView?, url:String): ()->Unit {
++    if (view==null || android.os.Build.VERSION.SDK_INT<24 || !PcoreQuality.isMir(url)) return {}
++    val surface=view.videoSurfaceView as? SurfaceView ?: return {}
++    val parent=surface.parent as? FrameLayout ?: return {}
++    val handler=Handler(Looper.getMainLooper())
++    val mask=View(view.context).apply {
++        setBackgroundColor(Color.BLACK)
++        importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO
++    }
++    val sample=Bitmap.createBitmap(PcoreBand.W,PcoreBand.H,Bitmap.Config.ARGB_8888)
++    val pixels=IntArray(PcoreBand.W*PcoreBand.H)
++    var closed=false
++    var attempts=0
++    var count=0
++    var last:PcoreBand.Mark?=null
++    var position=-1L
++    var copies=0
++    fun hide() { if (mask.parent===parent) parent.removeView(mask) }
++    val task=object:Runnable {
++        override fun run() {
++            if (closed) return
++            val player=view.player
++            if (!surface.isAttachedToWindow || !surface.holder.surface.isValid || !surface.isShown ||
++                player==null || !player.isPlaying || player.currentPosition==position) {
++                if (++attempts<12 || mask.parent!=null) handler.postDelayed(this,1800)
++                return
++            }
++            if (surface.scaleX!=1f || surface.scaleY!=1f || surface.rotation!=0f) { hide(); return }
++            position=player.currentPosition
++            try {
++                PixelCopy.request(surface,sample,{ status ->
++                    if (!closed) {
++                        if (status!=PixelCopy.SUCCESS) { hide(); return@request }
++                        sample.getPixels(pixels,0,PcoreBand.W,0,0,PcoreBand.W,PcoreBand.H)
++                        copies++
++                        val found=PcoreBand.detect(pixels)
++                        if (found==null || (last!=null && !found.matches(last!!))) {
++                            hide()
++                            last=null
++                            count=0
++                            if (copies<3) handler.postDelayed(this,2100)
++                            return@request
++                        }
++                        last=found
++                        count++
++                        if (count>=3) {
++                            val x=surface.width.toFloat()/PcoreBand.W
++                            val y=surface.height.toFloat()/PcoreBand.H
++                            val lp=FrameLayout.LayoutParams(((found.right-found.left)*x).toInt(),((found.bottom-found.top)*y).toInt())
++                            lp.gravity=android.view.Gravity.LEFT or android.view.Gravity.TOP
++                            lp.leftMargin=surface.left+(found.left*x).toInt()
++                            lp.topMargin=surface.top+(found.top*y).toInt()
++                            if (mask.parent==null) parent.addView(mask,parent.indexOfChild(surface)+1,lp)
++                            else mask.layoutParams=lp
++                        }
++                        if (count>=3 || copies<5) handler.postDelayed(this,if (count>=3) 8000L else 2100L)
++                    }
++                },handler)
++            } catch (_: IllegalArgumentException) { hide() }
++        }
++    }
++    val resized=View.OnLayoutChangeListener { _,_,_,_,_,_,_,_,_ -> hide() }
++    surface.addOnLayoutChangeListener(resized)
++    handler.postDelayed(task,2800)
++    return {
++        closed=true
++        handler.removeCallbacks(task)
++        surface.removeOnLayoutChangeListener(resized)
++        hide()
++    }
++}
+diff --git a/app/src/main/java/com/nuvio/capsule/PcoreQuality.kt b/app/src/main/java/com/nuvio/capsule/PcoreQuality.kt
+new file mode 100644
+index 0000000..cad3577
+--- /dev/null
++++ b/app/src/main/java/com/nuvio/capsule/PcoreQuality.kt
+@@ -0,0 +1,215 @@
++package com.nuvio.capsule
++
++import android.os.SystemClock
++import androidx.compose.runtime.*
++import androidx.compose.ui.platform.LocalContext
++import androidx.media3.common.C
++import androidx.media3.common.Player
++import androidx.media3.exoplayer.ExoPlayer
++import androidx.media3.exoplayer.analytics.AnalyticsListener
++import java.lang.ref.WeakReference
++import kotlinx.coroutines.*
++
++internal object PcoreRates {
++    fun height(quality: StreamQuality): Int = when (quality) {
++        StreamQuality.Q2160 -> 2160
++        StreamQuality.Q1440 -> 1440
++        StreamQuality.Q1080,StreamQuality.HD -> 1080
++        StreamQuality.Q720 -> 720
++        StreamQuality.Q480 -> 480
++        StreamQuality.Q360 -> 360
++        StreamQuality.UNKNOWN -> 0
++    }
++    fun select(available: List<Int>, bps: Long?): Int {
++        val limit = when {
++            bps == null || bps <= 0L -> 1080
++            bps >= 32_000_000 -> 2160
++            bps >= 18_000_000 -> 1440
++            bps >= 9_000_000 -> 1080
++            bps >= 4_200_000 -> 720
++            bps >= 1_900_000 -> 480
++            else -> 360
++        }
++        return available.filter { it in 1..limit }.maxOrNull() ?: available.filter { it>0 }.minOrNull() ?: 0
++    }
++}
++
++@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
++internal object PcoreQuality {
++    private data class Edition(val files: List<VideoServer>,val http: SkazHttp,val bps: Long?,val at: Long)
++    private val catalog = android.util.LruCache<String,Edition>(96)
++    private val sessions = android.util.LruCache<String,WeakReference<Session>>(32)
++    private fun VideoServer.height() = PcoreRates.height(quality)
++    private fun label(height: Int) = if (height == 2160) "4K" else if (height > 0) "${height}p" else "Авто"
++    private suspend fun measure(http: SkazHttp,file: VideoServer): Long? =
++        try { withTimeoutOrNull(520L) { http.sample(file) } }
++        catch (cancel: CancellationException) { throw cancel }
++        catch (_: Exception) { null }
++
++    suspend fun prepare(found: List<VideoServer>, http: SkazHttp, manual: Boolean): List<VideoServer> {
++        val choices = found.groupBy { it.name.removeSuffix(" · HDR") to it.headers }
++        var selected = found.first()
++        for (batch in choices.values) {
++            val files = batch.distinctBy { it.height() }.sortedByDescending { it.height() }
++            val rate = if (manual || selected !in batch) null else measure(http,files.first())
++            val edition = Edition(files,http,rate,SystemClock.elapsedRealtime())
++            batch.forEach { catalog.put(it.url,edition) }
++            if (!manual && selected in batch) {
++                val target = PcoreRates.select(files.map { it.height() },rate)
++                selected = files.firstOrNull { it.height()==target } ?: selected
++            }
++        }
++        return if (manual) found else listOf(selected)
++    }
++
++    fun isMir(url: String): Boolean = catalog.get(url)?.files?.any {
++        SkazRules.family(it.name.substringBefore(" · ")) == "mirkinoz"
++    } == true
++
++    fun bind(player: ExoPlayer, url: String, switch: (VideoServer,Long)->Unit): ()->Unit {
++        val group = catalog.get(url)?.takeIf { SystemClock.elapsedRealtime()-it.at < 1_800_000L } ?: return {}
++        val session = Session(player,url,group,switch)
++        sessions.put(url,WeakReference(session))
++        player.addListener(session)
++        player.addAnalyticsListener(session)
++        return {
++            session.close()
++            if (sessions.get(url)?.get() === session) sessions.remove(url)
++        }
++    }
++
++    private class Session(val player: ExoPlayer, val original: String, val group: Edition,
++        val switch: (VideoServer,Long)->Unit) : Player.Listener, AnalyticsListener {
++        var file = group.files.firstOrNull { it.url == original } ?: group.files.first()
++        var manual by mutableIntStateOf(0)
++        var rate = group.bps
++        var height by mutableIntStateOf(file.height())
++        var levels by mutableStateOf(group.files.map { it.height() }.filter { it > 0 })
++        private var since = SystemClock.elapsedRealtime()
++        private var played = false
++        private var generation = 0
++        private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
++        private var stall: Job? = null
++        private var stable = 0
++        private var received = 0L
++        private var elapsed = 0L
++        private var locked = false
++        private fun now() = SystemClock.elapsedRealtime()
++        private fun live() = !locked && player.playbackState != Player.STATE_IDLE &&
++            player.currentMediaItem?.localConfiguration?.uri?.toString()?.let { it == original || it == file.url } != false
++        fun close() {
++            if (locked) return
++            locked = true
++            scope.cancel()
++            player.removeListener(this)
++            player.removeAnalyticsListener(this)
++        }
++        override fun onPlayerReleased(eventTime: AnalyticsListener.EventTime) {
++            locked = true
++            scope.cancel()
++        }
++        override fun onTracksChanged(tracks: androidx.media3.common.Tracks) {
++            val native = tracks.groups.filter { it.type==C.TRACK_TYPE_VIDEO }.flatMap { track ->
++                (0 until track.length).filter { track.isTrackSupported(it) }.map { track.getTrackFormat(it).height }
++            }.filter { it in 1..MediaNetworkSettings.preferredHeight }.distinct().sortedDescending()
++            if (native.size > 1 && group.files.size==1) levels = native
++            if (group.files.size==1 && manual==0) {
++                player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
++                    .setMaxVideoSize(Int.MAX_VALUE, MediaNetworkSettings.preferredHeight).build()
++            }
++        }
++        override fun onVideoSizeChanged(videoSize: androidx.media3.common.VideoSize) {
++            if (videoSize.height > 0) height = videoSize.height
++        }
++        override fun onIsPlayingChanged(isPlaying: Boolean) { if (isPlaying) played=true }
++        override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo,newPosition: Player.PositionInfo,reason:Int) {
++            if (reason==Player.DISCONTINUITY_REASON_SEEK) {
++                since=now()
++                stall?.cancel()
++            }
++        }
++        override fun onBandwidthEstimate(eventTime: AnalyticsListener.EventTime,totalLoadTimeMs:Int,
++            totalBytesLoaded:Long,bitrateEstimate:Long) {
++            if (totalLoadTimeMs<=0 || totalBytesLoaded < 16384 || locked) return
++            received += totalBytesLoaded
++            elapsed += totalLoadTimeMs
++            if (elapsed < 350 || received < 100000L) return
++            rate = received * 8000L / elapsed
++            received = 0L
++            elapsed = 0L
++            if (manual!=0 || group.files.size<2 || !player.isPlaying || now()-since<35_000L) return
++            val proposed = PcoreRates.select(levels,rate?.times(3)?.div(4))
++            stable = if (proposed > file.height()) stable+1 else 0
++            if (stable>=3 && player.totalBufferedDuration>12000L) {
++                stable=0
++                val ticket=generation
++                scope.launch { yield(); if (ticket==generation && manual==0 && live()) change(proposed) }
++            }
++        }
++        override fun onPlaybackStateChanged(state:Int) {
++            stall?.cancel()
++            if (state!=Player.STATE_BUFFERING || manual!=0 || !player.playWhenReady || player.isCurrentMediaItemLive) return
++            val ticket=generation
++            stall=scope.launch {
++                delay(if (played) 1700L else 5000L)
++                if (!live() || !player.playWhenReady || player.playbackState!=Player.STATE_BUFFERING ||
++                    ticket!=generation || manual!=0 || (played && now()-since<6500L)) return@launch
++                val fresh=measure(group.http,file)
++                if (!live() || ticket!=generation || manual!=0 || !player.playWhenReady ||
++                    player.playbackState!=Player.STATE_BUFFERING) return@launch
++                rate=fresh ?: rate
++                // Native multi-rendition HLS is already adaptive in Media3.
++                if (group.files.size>1) {
++                    val lower=levels.filter { it<file.height() }
++                    if (lower.isNotEmpty()) change(PcoreRates.select(lower,rate))
++                }
++            }
++        }
++        fun choose(level:Int) {
++            if (!live()) return
++            generation++
++            stall?.cancel()
++            manual=level
++            if (group.files.size==1) {
++                val max=level.takeIf { it>0 } ?: MediaNetworkSettings.preferredHeight
++                player.trackSelectionParameters=player.trackSelectionParameters.buildUpon()
++                    .setMinVideoSize(0,level).setMaxVideoSize(Int.MAX_VALUE,max)
++                    .setForceHighestSupportedBitrate(level>0).build()
++            } else change(if (level>0) level else PcoreRates.select(levels,rate))
++        }
++        private fun change(level:Int) {
++            val target=group.files.firstOrNull { it.height()==level } ?: return
++            if (target.url==file.url || !live()) return
++            val resume=player.currentPosition.coerceAtLeast(0L)
++            val previous=file
++            generation++
++            since=now()
++            played=false
++            stable=0
++            file=target
++            try {
++                switch(target,resume)
++                height=level
++            } catch (_: IllegalStateException) { file=previous }
++        }
++    }
++
++    @Composable
++    fun Button(url: String?) {
++        val session=url?.let { sessions.get(it)?.get() } ?: return
++        if (session.levels.isEmpty()) return
++        val context=LocalContext.current
++        val current = if (session.manual>0) label(session.manual) else
++            if (session.height>0) "Авто · " + label(session.height) else "Авто"
++        DiscussionAction("Качество   $current") {
++            val choices=listOf(0)+session.levels
++            val options=choices.map { label(it) }.toTypedArray()
++            android.app.AlertDialog.Builder(context,android.R.style.Theme_Material_Dialog_Alert)
++                .setTitle("Качество видео")
++                .setSingleChoiceItems(options,choices.indexOf(session.manual)) { dialog,index ->
++                    session.choose(choices[index])
++                    dialog.dismiss()
++                }.setNegativeButton("Закрыть",null).show()
++        }
++    }
++}
+diff --git a/app/src/main/java/com/nuvio/capsule/SkazHttp.kt b/app/src/main/java/com/nuvio/capsule/SkazHttp.kt
+index a141133..133fd3a 100644
+--- a/app/src/main/java/com/nuvio/capsule/SkazHttp.kt
++++ b/app/src/main/java/com/nuvio/capsule/SkazHttp.kt
+@@ -4,6 +4,7 @@ import kotlinx.coroutines.suspendCancellableCoroutine
+ import okhttp3.Call
+ import okhttp3.Callback
+ import okhttp3.HttpUrl
++import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+ import okhttp3.OkHttpClient
+ import okhttp3.Request
+ import okhttp3.Response
+@@ -23,7 +24,9 @@ internal fun hasAdCue(playlist: String): Boolean = playlist.lineSequence().any {
+                 line.substringAfter("CLASS=", "").substringBefore(',').trim('"', ' ').lowercase() in
+                     setOf("ad", "ads", "ad-break", "advertisement", "preroll", "midroll") ||
+                  line.contains("com.apple.hls.interstitial"))) ||
+-        line.startsWith("#EXT-X-VMAP-AD-BREAK:")
++        line.startsWith("#EXT-X-VMAP-AD-BREAK:") ||
++        line.startsWith("#EXT-X-AD-CUE:") || line.startsWith("#EXT-X-SPLICEPOINT-SCTE35:") ||
++        (!line.startsWith("#") && listOf("/preroll/", "/midroll/", "/adbreak/", "/vast/").any { line.contains(it,true) })
+ }
+ 
+ internal interface SkazMediaTransport {
+@@ -60,6 +63,36 @@ internal class SkazHttp constructor(private val video: PublicVideoClient) : Skaz
+             is Reply.Redirect -> throw IOException("Unexpected video relay redirect")
+         }
+ 
++    // The manifest has already been fetched by inspect(). Measure media, not
++    // DNS / TLS or a third-party speed test. Never forward headers to a new host.
++    private val samples = object : LinkedHashMap<String,HttpUrl>(48,.75f,true) {
++        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String,HttpUrl>?) = size > 64
++    }
++    private fun rememberSegment(url: HttpUrl, body: String) {
++        if (!body.contains("#EXTINF:")) return
++        val raw = body.lineSequence().map { it.trim() }.firstOrNull { it.isNotBlank() && !it.startsWith('#') } ?: return
++        val next = url.resolve(raw)?.takeIf { isPublicVideoUrl(it) && it.host == url.host } ?: return
++        if (next.encodedPath.startsWith("/lite/") || next.encodedPath.startsWith("/lifeevents")) return
++        synchronized(samples) { samples[url.toString()] = next }
++    }
++    suspend fun sample(stream: VideoServer): Long? {
++        val target = synchronized(samples) { samples[stream.url] }
++            ?: if (stream.mimeType == "video/mp4") stream.url.toHttpUrlOrNull() else null
++        if (target == null || !isPublicVideoUrl(target)) return null
++        return try {
++            val started = System.nanoTime()
++            val reply = requestOnce(video.http,target,"*/*",stream.headers + ("Range" to "bytes=0-196607")) { r ->
++                val src = r.body?.source() ?: return@requestOnce null
++                if (r.header("Content-Type").orEmpty().startsWith("text/")) return@requestOnce null
++                src.request(196608)
++                val n = minOf(196608L,src.buffer.size)
++                val ms = ((System.nanoTime()-started)/1000000).coerceAtLeast(1)
++                if (n < 32768) null else n * 8000L / ms
++            }
++            when (reply) { is Reply.Data -> reply.value; is Reply.Redirect -> null }
++        } catch (io: IOException) { null }
++    }
++
+     override suspend fun probe(url: HttpUrl, headers: Map<String, String>): String? =
+         inspect(url, headers) {}
+ 
+@@ -75,7 +108,9 @@ internal class SkazHttp constructor(private val video: PublicVideoClient) : Skaz
+                 start.startsWith("#EXTM3U") -> {
+                     // Reuse the bounded probe. Do not request renditions or video segments.
+                     data.request(16384)
+-                    if (hasAdCue(start + data.readUtf8(minOf(16384L, data.buffer.size)))) onAd()
++                    val manifest = start + data.readUtf8(minOf(16384L, data.buffer.size))
++                    rememberSegment(url,manifest)
++                    if (hasAdCue(manifest)) onAd()
+                     "application/x-mpegURL"
+                 }
+                 start.startsWith("<MPD") || (start.startsWith("<?xml") && type == "application/dash+xml") -> "application/dash+xml"
+diff --git a/app/src/main/java/com/nuvio/capsule/SkazPlayback.kt b/app/src/main/java/com/nuvio/capsule/SkazPlayback.kt
+index aa3d8b9..1791a4c 100644
+--- a/app/src/main/java/com/nuvio/capsule/SkazPlayback.kt
++++ b/app/src/main/java/com/nuvio/capsule/SkazPlayback.kt
+@@ -59,7 +59,8 @@ internal class SkazPlayback constructor(
+         )
+         val servers = share(listOf(account.uid, account.email, identity, kids, preferredHeight,
+             allSources, seasonKey, request.downloadOnly)) {
+-            withTimeoutOrNull(38_000) { request.find() }.orEmpty()
++            val found = withTimeoutOrNull(38_000) { request.find() }.orEmpty()
++            if (request.downloadOnly || found.isEmpty()) found else PcoreQuality.prepare(found, http, allSources)
+         }
+         return if (!isCurrentAccount(account)) emptyList() else servers
+     }
+@@ -69,6 +70,19 @@ internal class SkazPlayback constructor(
+         return current.email == account.email && current.uid == account.uid
+     }
+ 
++    // A flag applies to one title, season and provider. Store neither links nor user IDs.
++    private object AdHistory {
++        private val recent = LinkedHashMap<Triple<Int,Int,String>,Long>()
++        @Synchronized fun marked(key: Triple<Int,Int,String>, now: Long, observed: Boolean): Boolean {
++            if (key.first <= 0) return observed
++            if (observed) {
++                recent[key] = now
++                while (recent.size > 128) recent.remove(recent.keys.first())
++            }
++            return recent[key]?.let { now - it in 0..1_800_000L } == true
++        }
++    }
++
+     internal class Resolver(
+         val http: SkazMediaTransport,
+         val account: CapsuleSecrets.Account,
+@@ -150,14 +164,15 @@ internal class SkazPlayback constructor(
+             if (!canIndex) return null
+             val key = playlistKey()
+             val saved = Playlists.get(key, seasonNow()) ?: return null
++            if (avoid(saved.indexes.first().source.family)) return null
+             // Reopen authenticated episode calls, never reuse a previous episode's signed media URL.
+             val found: List<Pair<MenuIndex,List<VideoServer>>> = PcoreCompletionRace.collect(saved.indexes, 90L) { index ->
+-                if (index.origin !in origins) return@collect emptyList()
++                if (index.origin !in origins || avoid(index.source.family)) return@collect emptyList()
+                 val tasks = index.forEpisode(identity.episode,fields)
+                 if (tasks.isEmpty()) return@collect emptyList()
+                 if (index !== saved.indexes.first()) delay(240L)
+                 val videos = sourceVideos(index.origin,index.source,4_200L,tasks)
+-                if (!denied.get() && videos.any { it.url !in adUrls && it.voiceOrder() <= saved.voice &&
++                if (!denied.get() && videos.any { !it.hasAds() && it.voiceOrder() <= saved.voice &&
+                     it.quality.selectionRank() >= saved.quality }) listOf(index to videos) else emptyList()
+             }
+             if (denied.get()) return null
+@@ -195,7 +210,6 @@ internal class SkazPlayback constructor(
+         private val seasonCandidateProviders = java.util.concurrent.ConcurrentHashMap<String,String>()
+         private val pcoreVoiceRanks = java.util.concurrent.ConcurrentHashMap<String,Int>()
+         private val adUrls = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+-        private val kinoUrls = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+         private val promotedMenus = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+         private fun JsonObject.adSignal(): Boolean =
+             listOf("ads", "vast", "preroll", "midroll", "ad_url", "vast_url", "has_ads", "pre_roll", "mid_roll").any { key ->
+@@ -205,16 +219,34 @@ internal class SkazPlayback constructor(
+                     (value is JsonObject && value.text("url","vast","src").isNotBlank() && value.text("enabled") !in setOf("false","0"))
+             } || listOf("voice_name", "translate", "title", "name").any { text(it).contains("с рекламой", true) }
+         private fun VideoServer.voiceOrder(): Int = pcoreVoiceRanks[id] ?: 50
+-        // Some upstream ad breaks have no cue tags. Prefer a verified KinoPub rendition
+-        // over an unmarked primary, but never promote marked or foreign-only media.
+-        private fun VideoServer.preferredKino() = url in kinoUrls && url !in adUrls && voiceOrder() < 90
++        private val bait = series && (identity.imdbId == "tt32252887" ||
++            ((identity.year == null || identity.year == 2026) && listOfNotNull(identity.title,identity.originalTitle)
++                .any { it.trim().lowercase() in setOf("bait","наживка","байт","бэйт","бейт") }))
++        private val families = java.util.concurrent.ConcurrentHashMap<String,String>()
++        private val ultra = !series && targetRank >= StreamQuality.Q2160.rank
++        private fun avoid(family: String, observed: Boolean = false): Boolean {
++            if (bait && family == "alloha") return true
++            return series && AdHistory.marked(Triple(identity.tmdbId,identity.season,family),seasonNow(),observed)
++        }
++        private fun VideoServer.family() = families[id] ?: SkazRules.family(name.substringBefore(" · "))
++        private fun VideoServer.hasAds() = url in adUrls || avoid(family())
++        private fun VideoServer.order(): Int {
++            val f = family()
++            if (bait && f == "kinopub") return -4
++            if (ultra && quality == StreamQuality.Q2160) {
++                if (f == "mirkinoz") return -3
++                if (f == "filmix") return -2
++            }
++            return SkazRules.priority(f,series)
++        }
+         private fun orderAutomatic(videos: List<VideoServer>): List<VideoServer> =
+-            videos.sortedWith(
+-                compareBy<VideoServer> { it.voiceOrder() >= 90 }
+-                    .thenBy { it.url in adUrls }
+-                    .thenBy { !it.preferredKino() }
+-                    .thenBy { it.voiceOrder() }.thenByDescending { it.quality.selectionRank() }
+-            ).distinctBy { it.url }
++            videos.sortedWith(compareBy<VideoServer> { it.voiceOrder() >= 90 }
++                .thenBy { it.hasAds() }
++                .thenBy { it.quality == StreamQuality.UNKNOWN && it.voiceOrder() == 50 }
++                .thenBy { !bait && it.voiceOrder() >= 50 }
++                .thenBy { it.order() }
++                .thenBy { it.voiceOrder() }
++                .thenByDescending { it.quality.selectionRank() }).distinctBy { it.url }
+ 
+         private fun seasonNow() = System.nanoTime() / 1_000_000L
+ 
+@@ -224,14 +256,12 @@ internal class SkazPlayback constructor(
+             val raw = fast ?: findUncached()
+             if (denied.get()) return emptyList()
+             val result = if (allSources) raw else orderAutomatic(raw).let { ordered ->
+-                val best = ordered.firstOrNull()?.voiceOrder()
+-                // Downstream quality pickers must not promote a marked 4K rendition
+-                // over the selected clean source. Keep a playable last resort.
+-                val sameVoice = ordered.filter { it.voiceOrder() == best }
+-                val clean = sameVoice.filterNot { it.url in adUrls }.ifEmpty { sameVoice }
+-                if (ordered.firstOrNull()?.preferredKino() == true)
+-                    clean.filter { it.url in kinoUrls }.ifEmpty { clean }
+-                else clean
++                val first = ordered.firstOrNull()
++                // Keep only this edition. A downstream highest-bitrate sorter must not
++                // re-select an ad-bearing alternative or a different translation.
++                ordered.filter { first != null && (!preferResolution || it.family() == first.family()) &&
++                    (if (preferResolution) it.name.removeSuffix(" · HDR") == first.name.removeSuffix(" · HDR") else it.voiceOrder() == first.voiceOrder()) &&
++                    it.hasAds() == first.hasAds() }
+             }
+             if (!allSources && !denied.get()) {
+                 val provider = result.firstOrNull()?.let { seasonCandidateProviders[it.id] }
+@@ -321,7 +351,7 @@ internal class SkazPlayback constructor(
+                     val matches = progressive(origin, sources.values.toList()) { publish ->
+                         if (pending) poll(6200L) {
+                             publish(sources.values.toList())
+-                            denied.get() || listOf("alloha","hdrezka","filmix","kinopub").all { it in sources }
++                            denied.get() || (SkazRules.hasPrimary(sources.keys,series) && (!ultra || "mirkinoz" in sources))
+                         }
+                         // A ready:true update can contain the last and only usable source.
+                         publish(sources.values.toList())
+@@ -431,29 +461,26 @@ internal class SkazPlayback constructor(
+             val hardEnd = seasonNow() + 12_000L
+             var deadline = hardEnd
+             var firstUsableAt: Long? = null
+-            var kinoActive = 0
+-            var kinoSeen = false
+-            var kinoReady = false
++            val running = mutableSetOf<Source>()
++            var bestOrder = Int.MAX_VALUE
++            fun possible(f: String): Int = when {
++                bait && f == "kinopub" -> -4
++                ultra && f == "mirkinoz" -> -3
++                ultra && f == "filmix" -> -2
++                else -> SkazRules.priority(f,series)
++            }
+             fun start(sources: List<Source>) {
+-                val ordered = sources.sortedBy {
+-                    when {
+-                        it.family == "kinopub" -> -2
+-                        it.name == preferred -> -1
+-                        else -> SkazRules.priority(it.family,series)
+-                    }
+-                }
++                val ordered = sources.sortedWith(compareBy<Source> { it.ad || avoid(it.family) }
++                    .thenBy { possible(it.family) }.thenBy { it.name != preferred })
+                 for (source in ordered) {
+                     if (tried.size >= 16 || !tried.add(source.family to source.path)) continue
+                     active++
+-                    if (source.family == "kinopub") {
+-                        kinoSeen = true
+-                        kinoActive++
+-                    }
++                    running.add(source)
+                     answers[source] = emptyList()
+                     workers += launch {
+                         var found = emptyList<VideoServer>()
+                         try {
+-                            if (source.family != "kinopub" && !SkazRules.isPrimary(source.family)) delay(260L)
++                            if (possible(source.family) >= 4 || avoid(source.family) || source.ad) delay(230L)
+                             found = permits.withPermit {
+                                 if (denied.get()) emptyList() else sourceVideos(origin,source,8200L)
+                             }
+@@ -470,13 +497,13 @@ internal class SkazPlayback constructor(
+                     finally { messages.trySend(Update()) }
+                 }
+                 while (!denied.get() && (active > 0 || listening)) {
+-                    // Give a late clean provider a bounded chance. Never delay an
+-                    // exhausted catalog or wait on a failed KinoPub a second time.
++                    // Wait only for a provider that could improve the current result.
+                     val graceEnd = firstUsableAt?.let { first ->
++                        val better = running.any { !it.ad && !avoid(it.family) && possible(it.family) < bestOrder }
+                         when {
+-                            kinoReady -> 0L
+-                            kinoActive > 0 -> first + 1650L
+-                            listening && !kinoSeen -> first + 850L
++                            bait && bestOrder > -4 && (better || listening) -> first + 2350L
++                            better -> first + 1100L
++                            listening && bestOrder > (if (ultra) -3 else 0) -> first + 650L
+                             else -> 0L
+                         }
+                     } ?: 0L
+@@ -488,18 +515,16 @@ internal class SkazPlayback constructor(
+                     if (entries == null) { listening = false; continue }
+                     active--
+                     msg.source?.let { answers[it] = entries }
+-                    if (msg.source?.family == "kinopub") kinoActive--
+-                    val usable = entries.filter { it.url !in adUrls }
+-                    if (usable.any { it.preferredKino() }) kinoReady = true
+-                    if (firstUsableAt == null && usable.any { it.voiceOrder() < 90 }) firstUsableAt = seasonNow()
++                    msg.source?.let { running.remove(it) }
++                    val usable = entries.filter { !it.hasAds() && it.voiceOrder() < 90 }
++                    if (usable.isEmpty()) continue
++                    if (firstUsableAt == null) firstUsableAt = seasonNow()
++                    bestOrder = minOf(bestOrder, usable.minOf { it.order() })
+                     val grace = when {
+-                        usable.any { it.voiceOrder() == 0 && it.rank() >= targetRank } -> 155L
+-                        usable.any { it.voiceOrder() == 0 && it.rank() >= StreamQuality.Q1080.rank } -> 340L
+-                        usable.any { it.voiceOrder() <= 6 && it.rank() >= targetRank } -> 390L
+-                        usable.any { it.voiceOrder() <= 7 } -> 750L
+-                        usable.any { it.voiceOrder() == 50 && it.rank() >= targetRank } -> 960L
+-                        usable.any { it.voiceOrder() == 50 } -> 1550L
+-                        else -> continue
++                        usable.all { it.voiceOrder() >= 50 } -> 680L
++                        bestOrder <= 0 -> 85L
++                        bestOrder < 4 -> 240L
++                        else -> 520L
+                     }
+                     deadline = minOf(deadline, seasonNow() + grace)
+                 }
+@@ -560,7 +585,7 @@ internal class SkazPlayback constructor(
+                             val bestCandidate = hits.firstOrNull()?.first
+                             when {
+                                 allSources || bestCandidate == null || bestCandidate.url.toString() in adUrls -> null
+-                                bestCandidate == batch.first() -> 85L
++                                bestCandidate == batch.first() -> 170L
+                                 bestCandidate.voiceRank == batch.first().voiceRank -> 390L
+                                 else -> null
+                             }
+@@ -571,7 +596,7 @@ internal class SkazPlayback constructor(
+                     for ((candidate, _) in playable) {
+                         val link = candidate.url.toString()
+                         if (source.ad || source.name in promotedMenus) adUrls.add(link)
+-                        if (source.family == "kinopub") kinoUrls.add(link)
++
+                     }
+                     val voice = playable.minWithOrNull(compareBy<Pair<Candidate,String>> {
+                         it.first.voiceRank >= 90
+@@ -582,6 +607,7 @@ internal class SkazPlayback constructor(
+                         }.thenBy { it.first.voiceRank }.thenByDescending { it.first.quality.selectionRank() })
+                         .filter { it.first.voice.equals(voice, ignoreCase = true) }
+                     selected.forEach { (video, _) ->
++                        families[serverId(source,video)] = source.family
+                         pcoreVoiceRanks[serverId(source,video)] = video.voiceRank
+                     }
+                     val entries = (if (allSources) selected.distinctBy { it.first.url } else selected.distinctBy { it.first.quality to it.first.hdr })
+@@ -600,6 +626,7 @@ internal class SkazPlayback constructor(
+                 if (allSources) manualResults.toList() else orderAutomatic(manualResults)
+             }
+             val result = if (allSources) manualResults.distinctBy { Triple(it.name, it.quality, it.url) } else orderAutomatic(resolved.orEmpty() + manualResults)
++            if (!allSources && result.isNotEmpty() && result.all { it.url in adUrls }) avoid(source.family,true)
+             if (canIndex) result.forEach { seasonCandidateProviders[it.id] = source.name }
+             return result
+         }
+diff --git a/app/src/main/java/com/nuvio/capsule/SkazRules.kt b/app/src/main/java/com/nuvio/capsule/SkazRules.kt
+index 1420dce..be71157 100644
+--- a/app/src/main/java/com/nuvio/capsule/SkazRules.kt
++++ b/app/src/main/java/com/nuvio/capsule/SkazRules.kt
+@@ -22,9 +22,9 @@ internal object SkazRules {
+     private val apiPath = Regex("/(?:lite/[A-Za-z0-9_-]+(?:/[A-Za-z0-9_-]+)*|lifeevents|externalids)")
+     private val apiMediaPath = Regex("^/(?:lite|lifeevents|lampa|externalids|rch)(?:/|$)", RegexOption.IGNORE_CASE)
+     private val nonPrintable = Regex("[\\p{Cc}\\p{Cf}]")
+-    private val movieOrder = listOf("alloha", "hdrezka", "filmix")
+-    private val seriesOrder = listOf("alloha", "hdrezka", "filmix")
+-    private val reserveOrder = listOf("vkvideo", "vibix", "skaztv", "kinopub", "mirkinoz")
++    private val movieOrder = listOf("alloha", "filmix", "hdrezka", "kinopub")
++    private val seriesOrder = listOf("alloha", "filmix", "kinopub", "hdrezka")
++    private val reserveOrder = listOf("vkvideo", "vibix", "skaztv", "mirkinoz")
+     private val voiceOrder = listOf("\\brhs\\b|red\\s*head\\s*sound|ред\\s*хед", "дубляж|дублирован|\\bdub(?:bed)?\\b", "lost\\s*film|лост\\s*фильм", "rezka|резка", "tv\\s*show|тв\\s*шоу", "кубик\\s*в\\s*кубе|kubik")
+         .map { Regex(it, RegexOption.IGNORE_CASE) }
+     private val explicit = Regex("18\\s*\\+|ненорматив|uncensored", RegexOption.IGNORE_CASE)
+diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/detail/MetaDetailsScreen.kt b/app/src/main/java/com/nuvio/tv/ui/screens/detail/MetaDetailsScreen.kt
+index 741d483..7d52063 100644
+--- a/app/src/main/java/com/nuvio/tv/ui/screens/detail/MetaDetailsScreen.kt
++++ b/app/src/main/java/com/nuvio/tv/ui/screens/detail/MetaDetailsScreen.kt
+@@ -3201,6 +3201,7 @@ private fun MetaDetailsContent(
+                 }
+             }
+ 
++            item(key = "pcore_discussion") { com.nuvio.capsule.PcoreDiscussion(meta.apiType,meta.id) }
+         }
+         }
+ 
+diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/player/PlayerRuntimeControllerInitialization.kt b/app/src/main/java/com/nuvio/tv/ui/screens/player/PlayerRuntimeControllerInitialization.kt
+index ee91052..1c4f6de 100644
+--- a/app/src/main/java/com/nuvio/tv/ui/screens/player/PlayerRuntimeControllerInitialization.kt
++++ b/app/src/main/java/com/nuvio/tv/ui/screens/player/PlayerRuntimeControllerInitialization.kt
+@@ -1140,6 +1140,26 @@ internal fun PlayerRuntimeController.initializePlayer(
+                     cacheKey = currentStreamCacheKey
+                 )
+ 
++                com.nuvio.capsule.PcoreQuality.bind(this,url) { option, position ->
++                    if (_exoPlayer === this) {
++                        val replacement = mediaSourceFactory.createMediaSource(
++                            context = context,
++                            url = option.url,
++                            headers = option.headers,
++                            subtitleConfigurations = startupSubtitleConfigurations,
++                            subtitleRoutes = subtitleRoutes(startupSubtitlePreparation.attachedSubtitles),
++                            filename = currentFilename,
++                            responseHeaders = currentStreamResponseHeaders,
++                            mimeTypeOverride = option.mimeType,
++                            audioDelayUsProvider = audioDelayUs::get,
++                            mediaMetadata = buildMediaSessionMetadata(),
++                            cacheKey = null
++                        )
++
++                        setMediaSource(replacement,position)
++                        prepare()
++                    }
++                }
+                 if (initialResumePosition > 0L) {
+                     setMediaSource(initialMediaSource, initialResumePosition)
+                     clearPendingInitialResumePosition()
+diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/player/PlayerScreen.kt b/app/src/main/java/com/nuvio/tv/ui/screens/player/PlayerScreen.kt
+index 1a85322..cae409c 100644
+--- a/app/src/main/java/com/nuvio/tv/ui/screens/player/PlayerScreen.kt
++++ b/app/src/main/java/com/nuvio/tv/ui/screens/player/PlayerScreen.kt
+@@ -2305,6 +2305,11 @@ private fun ExoPlayerSurface(
+         }
+     }
+ 
++    DisposableEffect(playerView,controller.currentStreamUrl) {
++        val stopMask = com.nuvio.capsule.watchPcoreBand(playerView,controller.currentStreamUrl)
++        onDispose { stopMask() }
++    }
++
+     DisposableEffect(playerView) {
+         controller.exoPlayerView = playerView
+         onDispose {
+diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/player/StreamSourcesSidePanel.kt b/app/src/main/java/com/nuvio/tv/ui/screens/player/StreamSourcesSidePanel.kt
+index 57b17a1..1a1e3c5 100644
+--- a/app/src/main/java/com/nuvio/tv/ui/screens/player/StreamSourcesSidePanel.kt
++++ b/app/src/main/java/com/nuvio/tv/ui/screens/player/StreamSourcesSidePanel.kt
+@@ -249,6 +249,7 @@ internal fun StreamSourcesSidePanel(
+                     color = NuvioTheme.colors.TextPrimary
+                 )
+ 
++                com.nuvio.capsule.PcoreQuality.Button(uiState.currentStreamUrl)
+                 DialogButton(
+                     text = stringResource(R.string.sources_close),
+                     onClick = onClose,
+diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/settings/CapsuleMediaRows.kt b/app/src/main/java/com/nuvio/tv/ui/screens/settings/CapsuleMediaRows.kt
+index e4bae16..0fc27aa 100644
+--- a/app/src/main/java/com/nuvio/tv/ui/screens/settings/CapsuleMediaRows.kt
++++ b/app/src/main/java/com/nuvio/tv/ui/screens/settings/CapsuleMediaRows.kt
+@@ -15,7 +15,7 @@ internal fun CapsuleQualityRow() {
+     val context = LocalContext.current
+     var height by remember { mutableStateOf(MediaNetworkSettings.preferredHeight) }
+     SettingsActionRow(
+-        title = "Предпочитаемое качество",
++        title = "Предел автоматического качества",
+         subtitle = "Capsule Online",
+         value = "До ${MediaNetworkSettings.qualityLabel(height)}",
+         onClick = { showQualityDialog(context) { height = it } },
+diff --git a/app/src/main/res/values-ru/strings.xml b/app/src/main/res/values-ru/strings.xml
+index 1836dfb..d47dc1b 100644
+--- a/app/src/main/res/values-ru/strings.xml
++++ b/app/src/main/res/values-ru/strings.xml
+@@ -751,7 +751,7 @@
+     <string name="animeskip_subtitle">Настройте свой Client ID от Anime Skip для пропуска интро/аутро</string>
+     <string name="animeskip_enable_title">Включить Anime Skip</string>
+     <string name="animeskip_enable_subtitle">Получать таймкоды пропусков с anime-skip.com</string>
+-    <string name="animeskip_client_id_title">Client ID</string>
++    <string name="animeskip_client_id_title">Идентификатор клиента</string>
+     <string name="animeskip_client_id_subtitle">Требуется для получения таймкодов с anime-skip.com</string>
+     <string name="animeskip_dialog_title">Client ID для Anime Skip</string>
+     <string name="animeskip_dialog_subtitle">Создайте свой Client ID на anime-skip.com/account/settings</string>
+@@ -809,7 +809,7 @@
+     <string name="trakt_watch_progress_dialog_title">Прогресс просмотра</string>
+     <string name="trakt_watch_progress_dialog_subtitle">Выберите, должен ли раздел \"Продолжить просмотр\" использовать Trakt или Nuvio Sync (скробблинг в Trakt останется активным).</string>
+     <string name="trakt_watch_progress_source_trakt">Trakt</string>
+-    <string name="trakt_watch_progress_source_nuvio">Nuvio Sync</string>
++    <string name="trakt_watch_progress_source_nuvio">Синхронизация Pcore</string>
+     <string name="trakt_setting_on">Вкл</string>
+     <string name="trakt_setting_off">Выкл</string>
+     <string name="trakt_watch_progress_trakt_selected">Источник прогресса просмотра установлен на Trakt</string>
+@@ -873,7 +873,7 @@
+     <string name="debug_section_account">Аккаунт</string>
+     <string name="debug_manual_signin_title">Ручной вход</string>
+     <string name="debug_manual_signin_subtitle">Вход с Email и паролем (Supabase auth)</string>
+-    <string name="debug_email_placeholder">Email</string>
++    <string name="debug_email_placeholder">Электронная почта</string>
+     <string name="debug_password_placeholder">Пароль</string>
+     <string name="debug_signing_in">Вход в систему\u2026</string>
+     <string name="debug_sign_in">Войти</string>
+@@ -1099,7 +1099,7 @@
+     <string name="stream_info_frame_rate">Частота кадров</string>
+     <string name="stream_info_bitrate">Битрейт</string>
+     <string name="stream_info_bitrate_file">Битрейт (файл)</string>
+-    <string name="stream_info_hud">HUD</string>
++    <string name="stream_info_hud">Индикаторы</string>
+     <string name="stream_info_channels">Каналы</string>
+     <string name="stream_info_sample_rate">Частота дискретизации</string>
+     <string name="stream_info_language">Язык</string>
+@@ -1297,7 +1297,7 @@
+     <string name="library_delete_subtitle">Это удалит список и все его элементы из Trakt.</string>
+     <string name="library_delete_confirm">Удалить</string>
+     <string name="library_source_local">ЛОКАЛЬНО</string>
+-    <string name="library_source_nuvio">NUVIO</string>
++    <string name="library_source_nuvio">PCORE</string>
+     <string name="library_source_trakt">TRAKT</string>
+     <string name="library_syncing_library">Синхронизация библиотеки\u2026</string>
+     <string name="library_type_all">Все</string>
+@@ -1658,7 +1658,7 @@
+     <string name="cd_preview">Предпросмотр</string>
+     <string name="cd_test">Тест</string>
+     <string name="cd_unlink">Отвязать</string>
+-    <string name="cd_nuvio_logo">NuvioTV</string>
++    <string name="cd_nuvio_logo">Pcore TV</string>
+     <string name="cd_trakt_logo">Логотип Trakt</string>
+     <string name="cd_trakt_qr">QR-код активации Trakt</string>
+     <string name="cd_imdb">IMDb</string>
+@@ -1670,7 +1670,7 @@
+     <string name="cd_expand">Развернуть %1$s</string>
+     <string name="cd_collapse">Свернуть %1$s</string>
+     <string name="cd_qr_login">QR-код входа</string>
+-    <string name="cd_nuvio">Nuvio</string>
++    <string name="cd_nuvio">Pcore</string>
+ 
+     <!-- Debug -->
+     <string name="debug_signin_success">Вход успешно выполнен</string>
+@@ -1879,7 +1879,7 @@
+     <string name="licenses_attributions_section_app">ЛИЦЕНЗИЯ ПРИЛОЖЕНИЯ</string>
+     <string name="licenses_attributions_section_data">ДАННЫЕ И СЕРВИСЫ</string>
+     <string name="licenses_attributions_section_playback">ЛИЦЕНЗИИ ВОСПРОИЗВЕДЕНИЯ ANDROID</string>
+-    <string name="licenses_attributions_nuvio_title">Nuvio TV</string>
++    <string name="licenses_attributions_nuvio_title">Pcore TV</string>
+     <string name="licenses_attributions_nuvio_body">Исходный код и условия лицензии доступны в репозитории проекта. Лицензировано под GNU General Public License v3.0.</string>
+     <string name="licenses_attributions_tmdb_title">The Movie Database (TMDB)</string>
+     <string name="licenses_attributions_tmdb_body">Nuvio использует API TMDB для метаданных фильмов и ТВ, иллюстраций, трейлеров, актёров, производственных деталей, коллекций и рекомендаций. Этот продукт использует API TMDB, но не одобрен и не сертифицирован TMDB.</string>
+@@ -1895,7 +1895,7 @@
+     <string name="licenses_attributions_mdblist_body">Nuvio использует MDBList для рейтингов и данных внешних провайдеров оценок. Nuvio не аффилирован с MDBList и не одобрен им.</string>
+     <string name="licenses_attributions_introdb_title">IntroDB</string>
+     <string name="licenses_attributions_introdb_body">Nuvio использует API IntroDB для предоставленных сообществом таймкодов вступлений, рекапов, титров и превью. Nuvio не аффилирован с IntroDB и не одобрен им.</string>
+-    <string name="licenses_attributions_imdb_title">IMDb Non-Commercial Datasets</string>
++    <string name="licenses_attributions_imdb_title">Некоммерческие данные IMDb</string>
+     <string name="licenses_attributions_imdb_body">Nuvio использует некоммерческие наборы данных IMDb, включая title.ratings.tsv.gz, для рейтингов и количества голосов. Информация предоставлена IMDb (https://www.imdb.com). Используется с разрешения для личного и некоммерческого использования.</string>
+     <string name="licenses_attributions_exoplayer_title">AndroidX Media3 ExoPlayer 1.8.0</string>
+     <string name="licenses_attributions_exoplayer_body">Используется как движок воспроизведения Android. Лицензировано под Apache License, Version 2.0.</string>
+@@ -2426,7 +2426,7 @@
+     <string name="cloud_library_type_all">Все</string>
+     <string name="cloud_library_type_torrents">Торренты</string>
+     <string name="cloud_library_type_usenet">Usenet</string>
+-    <string name="cloud_library_type_web">Web</string>
++    <string name="cloud_library_type_web">Веб</string>
+     <string name="cloud_library_type_files">Файлы</string>
+     <string name="cloud_library_error_provider_unavailable">Облачная библиотека недоступна для %1$s.</string>
+     <string name="cloud_library_error_disabled">Облачная библиотека отключена.</string>
+@@ -2515,7 +2515,7 @@
+     <string name="collections_editor_tmdb_default_list">Список TMDB</string>
+     <string name="collections_editor_tmdb_default_production">Производство TMDB</string>
+     <string name="collections_editor_tmdb_default_network">Сеть TMDB</string>
+-    <string name="collections_editor_tmdb_default_discover">TMDB Discover</string>
++    <string name="collections_editor_tmdb_default_discover">Обзор TMDB</string>
+     <string name="collections_editor_tmdb_movie_collection">Коллекция фильмов TMDB</string>
+     <string name="collections_editor_tmdb_mode_presets">Пресеты</string>
+     <string name="collections_editor_tmdb_mode_public_list">Публичный список</string>
+@@ -2652,12 +2652,12 @@
+     <string name="collection_editor_choice_both">Оба</string>
+     <string name="collection_editor_resolved_trakt_list">Найденный список Trakt</string>
+     <string name="collection_editor_trakt_search_placeholder">Поиск по названию, URL Trakt или ID списка</string>
+-    <string name="collection_editor_trakt_name_placeholder">Weekend Watch, Award Winners</string>
++    <string name="collection_editor_trakt_name_placeholder">Фильмы на выходные, лауреаты премий</string>
+     <string name="collection_editor_folder_count_one">%1$d элемент</string>
+     <string name="collection_editor_folder_count_other">%1$d элементов</string>
+     <string name="collections_editor_delete_folder_title">Удалить папку?</string>
+     <string name="collections_editor_delete_folder_subtitle">Это навсегда удалит \"%1$s\" и её содержимое.</string>
+-    <string name="collections_editor_tmdb_movie_title_placeholder">Marvel Movies, Netflix Originals, Pixar</string>
++    <string name="collections_editor_tmdb_movie_title_placeholder">Фильмы Marvel, оригиналы Netflix, Pixar</string>
+     <string name="collections_editor_tmdb_tv_title_placeholder">Лучшие боевики, Корейские дорамы, Аниме 2024</string>
+     <string name="collections_editor_tmdb_person_title_placeholder">Фильмы с Tom Hanks, Любимые актёры</string>
+     <string name="collections_editor_tmdb_director_title_placeholder">Фильмы Christopher Nolan, Любимые режиссёры</string>
+@@ -3426,4 +3426,277 @@
+ 
+     <string name="pcore_provider_count">Каталогов: %1$d</string>
+     <string name="pcore_personal_home">Моё</string>
++    <string name="playback_unavailable">Воспроизведение недоступно</string>
++    <string name="playback_unavailable_message">С текущими настройками этот материал недоступен.</string>
++    <string name="detail_more_like_this_powered_by_simkl">Данные Simkl</string>
++    <string name="theme_color_custom">Своя тема</string>
++    <string name="custom_theme_title">Свой градиент</string>
++    <string name="custom_theme_subtitle">Выберите три цвета темы. Нажмите на цвет, чтобы изменить его.</string>
++    <string name="custom_theme_solid_title">Свой цвет</string>
++    <string name="custom_theme_solid_subtitle">Выберите цвет темы.</string>
++    <string name="custom_theme_mode_gradient">Градиент</string>
++    <string name="custom_theme_mode_solid">Один цвет</string>
++    <string name="custom_theme_color_number">Цвет %1$d</string>
++    <string name="custom_theme_hue">Оттенок</string>
++    <string name="custom_theme_saturation">Насыщенность</string>
++    <string name="custom_theme_brightness">Яркость</string>
++    <string name="custom_theme_enter_hex">Ввести код цвета</string>
++    <string name="custom_theme_hex_title">Код цвета HEX</string>
++    <string name="custom_theme_hex_hint">Введите шесть символов (0–9, A–F). Первый символ заменит текущий код.</string>
++    <string name="custom_theme_hex_clear">Очистить</string>
++    <string name="custom_theme_hex_delete">Удалить</string>
++    <string name="custom_theme_use_color">Применить цвет</string>
++    <string name="custom_theme_save">Сохранить тему</string>
++    <string name="custom_theme_remote_hint">← → Изменить   ·   ↑ ↓ Перейти   ·   Удерживайте для ускорения</string>
++    <string name="custom_theme_preview">ПРЕДПРОСМОТР</string>
++    <string name="custom_theme_preview_ring">Элемент в фокусе</string>
++    <string name="appearance_startup_splash">Заставка при запуске</string>
++    <string name="appearance_startup_splash_subtitle">Показывать логотип и индикатор загрузки после выбора профиля</string>
++    <string name="ambient_mode_title">Режим заставки</string>
++    <string name="ambient_mode_subtitle">Показывать изображения из каталогов во время простоя телевизора</string>
++    <string name="ambient_mode_enabled_subtitle">Если пульт не используется, показывать фоновые изображения на весь экран</string>
++    <string name="ambient_mode_timeout">Задержка запуска</string>
++    <string name="ambient_mode_timeout_subtitle">Через какое время включать заставку</string>
++    <string name="ambient_mode_catalogs">Каталоги</string>
++    <string name="ambient_mode_catalogs_subtitle">Выберите до трёх каталогов с изображениями</string>
++    <string name="ambient_mode_catalogs_dialog_subtitle">Выберите до трёх каталогов</string>
++    <string name="ambient_mode_catalogs_default">Как на главном баннере</string>
++    <string name="about_update_auto_install_title">Устанавливать обновления автоматически</string>
++    <string name="about_update_auto_install_subtitle">Скачивать новые версии в фоне и устанавливать во время простоя</string>
++    <string name="about_update_auto_install_notice_title">Уведомлять об автообновлениях</string>
++    <string name="about_update_auto_install_notice_subtitle">Показывать уведомление при первом запуске после автоматического обновления</string>
++    <string name="licenses_attributions_section_ui">БИБЛИОТЕКИ ИНТЕРФЕЙСА</string>
++    <string name="licenses_attributions_haze_body">Размытие фона. Автор — Крис Бейнс. Лицензия Apache 2.0.</string>
++    <string name="tracking_simkl_anime_id_tvdb">В первую очередь использовать TVDB</string>
++    <string name="advanced_section_startup">Запуск и выход</string>
++    <string name="advanced_section_network_tests">Проверка сети</string>
++    <string name="playback_section_player_title">Плеер</string>
++    <string name="playback_section_player_title_desc">Плеер по умолчанию, движок и действия при ошибках.</string>
++    <string name="playback_section_stream_selection">Выбор потока</string>
++    <string name="playback_section_stream_selection_desc">Как выбирать поток при нажатии на кнопку просмотра.</string>
++    <string name="playback_section_up_next">Далее</string>
++    <string name="playback_section_up_next_desc">Автозапуск следующей серии и рекомендации после просмотра.</string>
++    <string name="playback_section_skip">Пропуск фрагментов</string>
++    <string name="playback_section_skip_desc">Пропускать заставки, краткое содержание и титры.</string>
++    <string name="playback_section_interface">Интерфейс плеера</string>
++    <string name="playback_section_interface_desc">Элементы управления, часы и сведения во время просмотра.</string>
++    <string name="playback_section_audio_only_desc">Языки, декодирование и вывод звука.</string>
++    <string name="playback_section_video_desc">Подстройка частоты кадров, Dolby Vision и HDR.</string>
++    <string name="playback_default_player">Плеер по умолчанию</string>
++    <string name="playback_external_player_label">Внешний плеер</string>
++    <string name="playback_afr_mode">Подстройка частоты кадров</string>
++    <string name="playback_dv_hdr_label">Dolby Vision и HDR</string>
++    <string name="playback_mpv_decoding_label">Декодирование MPV</string>
++    <string name="playback_network_label">Сеть</string>
++    <string name="sub_languages_label">Языки</string>
++    <string name="sub_style_label">Оформление</string>
++    <string name="autoplay_selected_count">Выбрано %1$d</string>
++    <string name="auto_skip_movie_credits">Финальные титры</string>
++    <string name="auto_skip_movie_credits_sub">Автоматически пропускать титры, сохраняя сцены после них.</string>
++    <string name="skip_movie_credits">Пропустить титры</string>
++    <string name="skip_to_post_credits">К сцене после титров</string>
++    <string name="playback_release_decoder_on_background">Освобождать декодер в фоне</string>
++    <string name="playback_release_decoder_on_background_sub">При сворачивании Pcore освобождать видеодекодер. Включите, если после возврата возникают ошибки воспроизведения.</string>
++    <string name="playback_true_black_letterbox">Чисто чёрные полосы</string>
++    <string name="playback_true_black_letterbox_sub">Не закрашивать поля вокруг видео для глубокого чёрного цвета в HDR. Отключите при появлении светлой рамки.</string>
++    <string name="playback_chapters_label">Главы</string>
++    <string name="playback_exo_chapters_title">Показывать главы в ExoPlayer</string>
++    <string name="playback_exo_chapters_sub">Читать главы из файлов MKV и отмечать их на шкале для быстрого перехода. Запуск может занять больше времени.</string>
++    <string name="audio_night_mode">Ночной режим</string>
++    <string name="audio_night_mode_sub">Усиливает речь и тихие звуки при низкой громкости</string>
++    <string name="audio_night_mode_desc">Усиливает тихие звуки без изменения громких сцен. Работает при декодировании звука в плеере.</string>
++    <string name="audio_night_mode_value">Ночной режим · %1$s</string>
++    <string name="audio_night_mode_off">Выкл.</string>
++    <string name="audio_night_mode_light">Слабый</string>
++    <string name="audio_night_mode_light_desc">Небольшое усиление до +6 дБ</string>
++    <string name="audio_night_mode_medium">Средний</string>
++    <string name="audio_night_mode_medium_desc">Заметное усиление речи до +10 дБ</string>
++    <string name="audio_night_mode_strong">Сильный</string>
++    <string name="audio_night_mode_strong_desc">До +15 дБ для просмотра ночью на низкой громкости</string>
++    <string name="sub_hdr_style">Отдельный стиль для HDR и Dolby Vision</string>
++    <string name="sub_hdr_style_sub">Использовать другой цвет и меньшую яркость субтитров в HDR и Dolby Vision</string>
++    <string name="sub_hdr_text_color">Цвет текста в HDR</string>
++    <string name="sub_hdr_brightness">Яркость в HDR</string>
++    <string name="sub_hdr_dim_player_controls">Приглушать интерфейс в HDR</string>
++    <string name="sub_hdr_dim_player_controls_sub">Применять яркость HDR к меню и кнопкам поверх видео HDR и Dolby Vision</string>
++    <string name="sub_libass_render_scale">Разрешение субтитров</string>
++    <string name="sub_libass_render_scale_sub">Снижение разрешения ускоряет вывод сложных субтитров за счёт чёткости</string>
++    <string name="sub_libass_render_mode">Вывод субтитров ASS</string>
++    <string name="sub_libass_render_mode_sub">Способ отображения субтитров ASS и SSA</string>
++    <string name="sub_libass_render_mode_tunneled_sub">В туннельном режиме видеоэффекты недоступны. Субтитры выводятся отдельным слоем.</string>
++    <string name="sub_libass_render_mode_video_effect">Видеоэффект</string>
++    <string name="sub_libass_render_mode_video_effect_sub">Наложение субтитров на каждый кадр для точной синхронизации. Возможны ограничения HDR.</string>
++    <string name="sub_libass_render_mode_overlay">Отдельный слой</string>
++    <string name="sub_libass_render_mode_overlay_sub">Сохраняет HDR. Возможна небольшая погрешность синхронизации.</string>
++    <string name="autoplay_preload_next_episode">Заранее искать следующую серию</string>
++    <string name="autoplay_preload_next_episode_sub">Искать источники в фоне до появления кнопки следующей серии.</string>
++    <string name="layout_section_sidebar">Боковая панель и навигация</string>
++    <string name="layout_section_sidebar_desc">Вид боковой панели и расположение раздела «Обзор».</string>
++    <string name="layout_section_card_depth_desc">Подсветка краёв и блики на карточках.</string>
++    <string name="layout_section_custom_poster_desc">Брать изображения из стороннего сервиса постеров.</string>
++    <string name="layout_trailer_play_in_background">Воспроизводить в фоне</string>
++    <string name="layout_trailer_play_in_background_sub">Показывать трейлер вместо обложки, пока открыта карточка.</string>
++    <string name="layout_trailer_pause_on_scroll">Пауза при прокрутке</string>
++    <string name="layout_trailer_pause_on_scroll_sub">Приостанавливать трейлер при прокрутке вниз и продолжать при возврате наверх.</string>
++    <string name="layout_trailer_4k">Трейлеры в 4K</string>
++    <string name="layout_trailer_4k_sub">Разрешить трейлеры выше 1080p. Требуется больше памяти.</string>
++    <string name="layout_detail_group_episodes">Серии</string>
++    <string name="layout_detail_group_trailers">Трейлеры</string>
++    <string name="layout_detail_group_metadata">Метаданные</string>
++    <string name="layout_custom_poster_title">Свой источник постеров</string>
++    <string name="layout_custom_poster_description">Укажите шаблон адреса стороннего сервиса. Если данных для подстановки нет, используется обычный постер.</string>
++    <string name="layout_custom_poster_clear">Очистить</string>
++    <string name="layout_custom_poster_active">✓ Свой источник постеров подключён</string>
++    <string name="layout_custom_poster_qr">Настроить с телефона</string>
++    <string name="custom_poster_qr_instruction">Сканируйте QR-код телефоном, чтобы вставить шаблон адреса постера</string>
++    <string name="layout_custom_poster_screen_home">Главная</string>
++    <string name="layout_custom_poster_screen_continue_watching">Продолжить просмотр</string>
++    <string name="layout_custom_poster_screen_collections">Подборки</string>
++    <string name="layout_custom_poster_screen_library">Медиатека</string>
++    <string name="layout_custom_poster_screen_search">Поиск</string>
++    <string name="layout_custom_poster_screen_details">Карточка</string>
++    <string name="layout_custom_poster_screen_tv_recommendations">Рекомендации на ТВ</string>
++    <string name="layout_always_show_landscape_clearlogo">Фон с логотипом для горизонтальных постеров</string>
++    <string name="layout_always_show_landscape_clearlogo_sub">Использовать фон с прозрачным логотипом вместо горизонтального постера дополнения.</string>
++    <string name="layout_hero_description_auto_scroll">Автопрокрутка описаний</string>
++    <string name="layout_hero_description_auto_scroll_sub">Медленно прокручивать длинные описания на главной.</string>
++    <string name="web_custom_poster_title">Свой источник постеров</string>
++    <string name="web_custom_poster_subtitle">Вставьте шаблон адреса постера и нажмите «Сохранить».</string>
++    <string name="web_custom_poster_label">Шаблон адреса</string>
++    <string name="web_custom_poster_save">Сохранить</string>
++    <string name="web_custom_poster_clear">Очистить</string>
++    <string name="web_custom_poster_saved">Сохранено</string>
++    <string name="web_custom_poster_cleared">Очищено</string>
++    <string name="web_custom_poster_error_empty">Введите шаблон адреса</string>
++    <string name="web_custom_poster_error_save">Не удалось сохранить</string>
++    <string name="web_custom_poster_error_clear">Не удалось очистить</string>
++    <string name="web_custom_poster_error_connection">Ошибка подключения</string>
++    <string name="web_custom_poster_current">Текущий шаблон</string>
++    <string name="web_custom_poster_none">Шаблон не задан</string>
++    <string name="web_custom_poster_loading">Загрузка…</string>
++    <string name="web_custom_poster_placeholders_info">Подстановки {id}, {imdb_id}, {tmdb_id}, {tvdb_id} и {kitsu_id} передают идентификаторы фильма или сериала.</string>
++    <string name="mdblist_tracking_description">Синхронизировать историю и позицию просмотра между устройствами</string>
++    <string name="mdblist_connected_as">Подключён аккаунт %1$s</string>
++    <string name="mdblist_account_fallback">Пользователь MDBList</string>
++    <string name="mdblist_insufficient_scope">MDBList не разрешил обновлять историю. Подключитесь снова и разрешите запись.</string>
++    <string name="mdblist_awaiting_instruction">Сканируйте QR-код или введите код по указанному адресу.</string>
++    <string name="mdblist_qr_description">QR-код для подключения MDBList</string>
++    <string name="mdblist_status_enter_code">Подтвердите подключение в аккаунте MDBList.</string>
++    <string name="mdblist_status_syncing">Синхронизация истории и позиции просмотра…</string>
++    <string name="mdblist_last_synced">Последняя синхронизация · %1$s</string>
++    <string name="mdblist_disconnect_title">Отключить MDBList?</string>
++    <string name="mdblist_disconnect_subtitle">Обновления из этого профиля больше не будут отправляться. История в MDBList сохранится.</string>
++    <string name="mdblist_missing_client">Подключение MDBList недоступно в этой сборке.</string>
++    <string name="mdblist_invalid_response">Неполный ответ MDBList. Повторите попытку.</string>
++    <string name="mdblist_code_expired">Срок действия кода истёк. Запросите новый.</string>
++    <string name="mdblist_access_denied">Подключение отклонено. Повторите попытку.</string>
++    <string name="mdblist_authorization_revoked">Доступ к MDBList истёк или отозван. Подключитесь снова.</string>
++    <string name="mdblist_unavailable">Не удалось синхронизировать MDBList. Повторите попытку.</string>
++    <string name="mdblist_rate_limited">Лимит запросов MDBList исчерпан. Синхронизация возобновится после его сброса.</string>
++    <string name="mdblist_revoke_failed">Устройство отключено. Для отзыва доступа удалите приложение в настройках MDBList.</string>
++    <string name="mdblist_ratings_credentials_subtitle">Используйте подключённый аккаунт MDBList или отдельный ключ API для рейтингов.</string>
++    <string name="mdblist_ratings_connected_account">Используется подключённый аккаунт</string>
++    <string name="mdblist_ratings_key_override_subtitle">Ключ API заменяет аккаунт для рейтингов. Очистите ключ для возврата к аккаунту.</string>
++    <string name="mdblist_show_on_hero_title">Рейтинги на баннере</string>
++    <string name="mdblist_show_on_hero_subtitle">Показывать рейтинги MDBList на главном баннере</string>
++    <string name="mdblist_rating_order_title">Порядок рейтингов</string>
++    <string name="mdblist_rating_order_subtitle">На новом баннере видны первые три доступных рейтинга. Меняйте порядок стрелками.</string>
++    <string name="mdblist_library_lists">Списки медиатеки</string>
++    <string name="mdblist_library_lists_description">Выберите списки MDBList для медиатеки. Список «Буду смотреть» доступен всегда.</string>
++    <string name="mdblist_library_lists_empty">Списков MDBList пока нет. Запустите синхронизацию.</string>
++    <string name="mdblist_library_lists_summary">Показано %1$d из %2$d</string>
++    <string name="tracking_mdblist_features_title">Возможности MDBList</string>
++    <string name="tracking_mdblist_features_subtitle">Настройки MDBList</string>
++    <string name="settings_stream_badges_in_player_title">Показывать в плеере</string>
++    <string name="settings_stream_badges_in_player_description">Показывать значки видео и звука под названием. Требуется набор значков.</string>
++    <string name="settings_stream_player_badges_title">Значки плеера</string>
++    <string name="settings_stream_player_badges_description">Выберите набор значков плеера.</string>
++    <string name="settings_stream_player_badges_same">Как у потоков</string>
++    <string name="youtube_resolving_stream">Загрузка видео YouTube</string>
++    <string name="youtube_resolution_failed">Не удалось загрузить видео YouTube.</string>
++    <string name="settings_p2p_profile_title">Профиль торрентов</string>
++    <string name="settings_p2p_profile_soft">Экономный</string>
++    <string name="settings_p2p_profile_balanced">Сбалансированный</string>
++    <string name="settings_p2p_profile_fast">Быстрый</string>
++    <string name="settings_p2p_profile_soft_description">Меньше соединений для экономии заряда и снижения нагрузки на сеть</string>
++    <string name="settings_p2p_profile_balanced_description">Оптимальное соотношение скорости запуска и стабильности</string>
++    <string name="settings_p2p_profile_fast_description">Больше соединений для сложных раздач и высокого битрейта</string>
++    <string name="settings_p2p_cache_size_title">Размер кеша торрентов</string>
++    <string name="settings_p2p_cache_size_description">Хранить загруженные данные на устройстве для быстрого повторного просмотра</string>
++    <string name="settings_p2p_cache_none">Без постоянного кеша</string>
++    <string name="settings_p2p_clear_cache_title">Очистить кеш торрентов</string>
++    <string name="settings_p2p_clear_cache_usage">Занято %1$s</string>
++    <string name="settings_p2p_clear_cache_usage_pending">Объём рассчитывается после запуска P2P. Нажмите для очистки.</string>
++    <string name="settings_p2p_clear_cache_clearing">Очистка неиспользуемых данных…</string>
++    <string name="settings_p2p_clear_cache_playback_active">Остановите воспроизведение P2P перед очисткой</string>
++    <string name="settings_p2p_clear_cache_done">Освобождено %1$s</string>
++    <string name="settings_p2p_clear_cache_failed">Не удалось очистить кеш торрентов</string>
++    <string name="player_engine_switch_title">Переключиться на %1$s?</string>
++    <string name="player_engine_switch_message">Видео продолжится с текущей позиции.</string>
++    <string name="player_switch_to_mpv">Перейти на MPV</string>
++    <string name="audio_downmix_lfe_level">Уровень сабвуфера при сведении</string>
++    <string name="audio_downmix_lfe_level_sub">Подмешивать низкочастотный канал LFE в другие динамики при сведении.</string>
++    <string name="audio_downmix_lfe_level_desc">Для схем без канала LFE. Применяется со следующего запуска.</string>
++    <string name="audio_downmix_lfe_level_off">Выкл.</string>
++    <string name="subtitle_style_text_color_hdr">Цвет текста в HDR</string>
++    <string name="subtitle_style_text_opacity_hdr">Непрозрачность текста в HDR</string>
++    <string name="subtitle_style_brightness_hdr">Яркость в HDR</string>
++    <string name="library_sort_released_desc">Дата выхода ↓</string>
++    <string name="library_sort_released_asc">Дата выхода ↑</string>
++    <string name="library_error_sort_failed">Не удалось загрузить сортировку. Используется порядок источника.</string>
++    <string name="update_installed_automatically">Приложение обновлено во время простоя</string>
++    <string name="player_chapter_number">Глава %1$d</string>
++    <string name="player_chapters">Главы</string>
++    <string name="player_chapters_title">Главы (%1$d)</string>
++    <string name="player_chapter_remaining">Осталось %1$s</string>
++    <string name="cd_enable_scraper">Включить %1$s</string>
++    <string name="cd_enable_addon">Включить %1$s</string>
++    <string name="cd_color_swatch">Цвет %1$s</string>
++    <string name="cd_emoji_option">Эмодзи %1$s</string>
++    <string name="cd_trailer_controls">Управление трейлером</string>
++    <string name="cd_seek_bar">Шкала воспроизведения</string>
++    <string name="collections_editor_catalog_missing">Каталог недоступен</string>
++    <string name="player_torrent_fetching_metadata">Загрузка данных торрента…</string>
++    <string name="player_torrent_preparing_stream">Подготовка потока…</string>
++    <string name="player_torrent_loading_status">Загружено %1$s · %2$s · %3$s</string>
++    <string name="torrent_error_start_timeout">Поток не запустился за %1$d с</string>
++    <string name="playback_cache_write_warning">На встроенном накопителе постоянная запись может ускорить износ.</string>
++    <string name="diag_label_last_convert">Последнее преобразование</string>
++    <string name="diag_label_disk_cache">Дисковый кеш</string>
++    <string name="diag_label_disk_cache_usage">Занято на диске</string>
++    <string name="diag_value_disk_cache_unavailable">Недоступно</string>
++    <string name="diag_value_disk_cache_not_used">Выкл. для этого потока</string>
++    <string name="diag_value_disk_cache_usage">Прочитано %1$s, удалено %2$s</string>
++    <string name="random_episode_title">Случайный порядок</string>
++    <string name="layout_random_episode_sub">Перемешивать серии любого сериала. При отключении порядок сохраняется.</string>
++    <string name="random_episode_unwatched">Непросмотренные серии</string>
++    <string name="random_episode_include_watched">Все серии</string>
++    <string name="random_episode_empty_subtitle">Нет серий для случайного воспроизведения.</string>
++    <string name="random_episode_caught_up">Все серии просмотрены. Выберите «Все серии» для повтора.</string>
++    <string name="random_episode_loading">Загрузка серий…</string>
++    <string name="shuffle_starting">Выбор случайной серии…</string>
++    <string name="shuffle_choose_episodes">Выберите серии для перемешивания.</string>
++    <string name="shuffle_preview_title">Ваша серия</string>
++    <string name="shuffle_play_episode">Смотреть серию</string>
++    <string name="shuffle_again">Выбрать другую</string>
++    <string name="shuffle_only_episode">В подборке только одна серия.</string>
++    <string name="shuffle_artwork_hidden">Обложка скрыта из-за спойлеров</string>
++    <string name="shuffle_stop">Остановить перемешивание</string>
++    <string name="shuffle_enabled_all">Случайный порядок · Все серии</string>
++    <string name="shuffle_enabled_unwatched">Случайный порядок · Непросмотренные</string>
++    <string name="shuffle_disabled">Случайный порядок выключен</string>
++    <string name="shuffle_save_failed">Не удалось изменить порядок. Повторите попытку.</string>
++    <string name="shuffle_change_selection">Выбрать серии</string>
++    <string name="shuffle_badge">Случайный порядок включён</string>
++    <string name="autosync_setting_title">Автосинхронизация субтитров</string>
++    <string name="autosync_setting_description">Подгонять время выбранных субтитров под встроенные в видео.</string>
++    <string name="autosync_tolerance_title">Допустимое расхождение</string>
++    <string name="autosync_tolerance_description">Не менять время, если поправка не превышает порог.</string>
++    <string name="autosync_tolerance_off">Выкл.</string>
++    <string name="autosync_thorough_title">Точная синхронизация</string>
++    <string name="autosync_thorough_description">Сравнивать больше дорожек для точного совпадения. Это занимает больше времени.</string>
++    <string name="autosync_toast_no_fit">Субтитры не подходят к этой версии видео.</string>
++    <string name="autosync_label_synced">Время синхронизировано</string>
++    <string name="stream_resume_from_time">Продолжить с %1$s</string>
++    <string name="stream_resume_from_percent">Продолжить с %1$d%%</string>
+ </resources>
+diff --git a/app/src/test/java/com/nuvio/capsule/SkazPlaybackTest.kt b/app/src/test/java/com/nuvio/capsule/SkazPlaybackTest.kt
+index ce32999..cb4168d 100644
+--- a/app/src/test/java/com/nuvio/capsule/SkazPlaybackTest.kt
++++ b/app/src/test/java/com/nuvio/capsule/SkazPlaybackTest.kt
+@@ -67,7 +67,7 @@ class SkazPlaybackTest {
+         assertEquals("https://online3.skaz.tv/sd.m3u8", result.first().url)
+     }
+ 
+-    @Test fun `higher priority voice wins even against 4K`() = runBlocking {
++    @Test fun `an eligible MirKinoZ 4K dub takes priority for movies`() = runBlocking {
+         val fixture = Fixture(mapOf(
+             "/lite/events" to """[{"name":"Alloha","url":"/lite/alloha"},{"name":"MirKinoZ","url":"/lite/mirkino"}]""",
+             "/lite/alloha" to """{"method":"play","voice_name":"RHS","quality":{"1080p":"/fullhd.m3u8"}}""",
+@@ -77,8 +77,8 @@ class SkazPlaybackTest {
+             fixture, account, MediaIdentity(123, "movie", title = "Film"), kids = false, heightCap = 0, preferResolution = true
+         ).find()
+ 
+-        assertEquals(StreamQuality.Q1080, result.first().quality)
+-        assertEquals("https://online3.skaz.tv/fullhd.m3u8", result.first().url)
++        assertEquals(StreamQuality.Q2160, result.first().quality)
++        assertEquals("https://online3.skaz.tv/four-k.m3u8", result.first().url)
+     }
+ 
+     @Test fun `4K wins from a lower priority provider for the same voice`() = runBlocking {
+@@ -327,11 +327,11 @@ class SkazPlaybackTest {
+         val fixture = Fixture(mapOf(
+             "/lite/events" to """{"life":true,"memkey":"progress","online":[{"name":"Alloha","url":"/lite/alloha"}]}""",
+             "/lifeevents" to """{"ready":true,"online":[{"name":"КиноПаб","balanser":"kpu","url":"/lite/kpu"}]}""",
+-            "/lite/alloha" to """{"method":"play","voice_name":"Дубляж","quality":{"2160p":"/primary.m3u8"}}""",
+-            "/lite/kpu" to """{"method":"play","voice_name":"Дубляж","quality":{"1080p":"/clean.m3u8"}}"""
++            "/lite/alloha" to """{"s":1,"e":1,"method":"play","voice_name":"Дубляж","quality":{"2160p":"/primary.m3u8"}}""",
++            "/lite/kpu" to """{"s":1,"e":1,"method":"play","voice_name":"Дубляж","quality":{"1080p":"/clean.m3u8"}}"""
+         ), delays = mapOf("/lifeevents" to 350L, "/lite/kpu" to 400L))
+         val result = withTimeout(2500L) {
+-            SkazPlayback.Resolver(fixture,account,MediaIdentity(123,"movie",title="BAIT"),
++            SkazPlayback.Resolver(fixture,account,MediaIdentity(123,"tv",title="Наживка",originalTitle="BAIT",year=2026),
+                 kids=false,heightCap=2160,preferResolution=true,origins=SkazRules.mirrors.take(1)).find()
+         }
+         assertEquals(listOf("https://online3.skaz.tv/clean.m3u8"),result.map { it.url })
+diff --git a/app/src/test/java/com/nuvio/capsule/SkazRulesTest.kt b/app/src/test/java/com/nuvio/capsule/SkazRulesTest.kt
+index 58d6d80..2174d3e 100644
+--- a/app/src/test/java/com/nuvio/capsule/SkazRulesTest.kt
++++ b/app/src/test/java/com/nuvio/capsule/SkazRulesTest.kt
+@@ -15,8 +15,8 @@ class SkazRulesTest {
+ 
+     @Test fun `provider ranking and quality keep the film and series priorities`() {
+         val sources = listOf("Filmix", "Vibix", "Rezka", "МирКино Z", "Alloha").map(SkazRules::family)
+-        assertEquals(listOf("alloha", "hdrezka", "filmix", "vibix", "mirkinoz"), sources.sortedBy { SkazRules.priority(it, series = false) })
+-        assertEquals(listOf("alloha", "hdrezka", "filmix", "vibix", "mirkinoz"), sources.sortedBy { SkazRules.priority(it, series = true) })
++        assertEquals(listOf("alloha", "filmix", "hdrezka", "vibix", "mirkinoz"), sources.sortedBy { SkazRules.priority(it, series = false) })
++        assertEquals(listOf("alloha", "filmix", "hdrezka", "vibix", "mirkinoz"), sources.sortedBy { SkazRules.priority(it, series = true) })
+         assertEquals(StreamQuality.Q2160, SkazRules.quality("4К HDR"))
+         assertTrue(SkazRules.voiceRank("RHS") < SkazRules.voiceRank("LostFilm"))
+         assertTrue(SkazRules.voiceRank("Rezka") < SkazRules.voiceRank("Rezka 18+"))
