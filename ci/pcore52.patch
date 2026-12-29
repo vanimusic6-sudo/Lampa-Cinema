@@ -1,0 +1,331 @@
+diff --git a/composeApp/src/androidMain/kotlin/com/nuvio/capsule/CapsuleTrailer.kt b/composeApp/src/androidMain/kotlin/com/nuvio/capsule/CapsuleTrailer.kt
+index 5e63c0e..e794b2d 100644
+--- a/composeApp/src/androidMain/kotlin/com/nuvio/capsule/CapsuleTrailer.kt
++++ b/composeApp/src/androidMain/kotlin/com/nuvio/capsule/CapsuleTrailer.kt
+@@ -104,7 +104,7 @@ internal class CapsuleTrailer constructor(
+     private val ready = android.util.LruCache<String, Pair<Long,TrailerStream>>(16)
+     private val resolving = Array(32) { Mutex() }
+     suspend fun findPlayable(details: AnimeDetailsDto, excluded: Set<String> = emptySet()): TrailerStream? {
+-        val key = listOf(details.id, details.movieTitle, details.tvName, details.date).joinToString("|")
++        val key = listOf(details.id, details.movieTitle, details.tvName, details.date.take(4)).joinToString("|")
+         return resolving[Math.floorMod(key.hashCode(), resolving.size)].withLock {
+             ready.get(key)?.let { (time, clip) ->
+                 if (android.os.SystemClock.elapsedRealtime() - time < 90000L &&
+@@ -128,7 +128,7 @@ internal class CapsuleTrailer constructor(
+         if (queries.isEmpty()) return@withContext null
+         val failedProviders = failed.map { it.first }.toSet()
+         val providers = TrailerProvider.entries.filterNot { it in failedProviders }.ifEmpty { TrailerProvider.entries.toList() }
+-        val results = PcoreCompletionRace.collect(providers, 720L) { provider ->
++        val results = PcoreCompletionRace.collect(providers, 340L) { provider ->
+             val search: suspend (String) -> List<Candidate> = when (provider) {
+                 TrailerProvider.OK -> ::okSearch
+                 TrailerProvider.DZEN -> ::dzenSearch
+@@ -153,6 +153,7 @@ internal class CapsuleTrailer constructor(
+                     }.take(3)) {
+                         // A second cut can be better, but never stall a verified result for it.
+                         val improving = winner != null
++                        if (improving && (winner?.first?.height ?: 0) >= 720) break
+                         val resolved = withTimeoutOrNull(if (improving) 450L else 3_900L) { safely { resolve(candidate.first) } }.orEmpty()
+                         android.util.Log.d("PcoreTrailer", "Resolve " + provider.name + " candidates=" + resolved.size)
+                         val distinct = resolved.filter { playbackScore(it.height, it.mime, candidate.second) > (winner?.second ?: 0) }
+@@ -170,7 +171,7 @@ internal class CapsuleTrailer constructor(
+                                 TrailerHttpPolicy.Decision.STOP -> { denied = true; break }
+                             }
+                         }
+-                        if (denied || (winner?.first?.height ?: 0) >= 2160 &&
++                        if (denied || (winner?.first?.height ?: 0) >= 1080 &&
+                             languageBonus(clean(candidate.first.title), candidate.first.audio) == 42) break
+                     }
+                     if (winner != null || denied) break
+diff --git a/composeApp/src/androidMain/kotlin/com/nuvio/capsule/SkazPlayback.kt b/composeApp/src/androidMain/kotlin/com/nuvio/capsule/SkazPlayback.kt
+index be9efdf..d99fc63 100644
+--- a/composeApp/src/androidMain/kotlin/com/nuvio/capsule/SkazPlayback.kt
++++ b/composeApp/src/androidMain/kotlin/com/nuvio/capsule/SkazPlayback.kt
+@@ -197,22 +197,25 @@ internal class SkazPlayback constructor(
+         private val pcoreVoiceRanks = java.util.concurrent.ConcurrentHashMap<String,Int>()
+         private val adUrls = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+         private val kinoUrls = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+-        private val advertisedAds = AtomicBoolean()
++        private val promotedMenus = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+         private fun JsonObject.adSignal(): Boolean =
+-            listOf("ads", "vast", "preroll", "midroll", "ad_url", "vast_url").any { key ->
+-                flag(key) || text(key).trim().startsWith("https://") || text(key).trim().startsWith("http://")
+-            } || text("voice_name", "translate", "title", "name").contains("с рекламой", true)
++            listOf("ads", "vast", "preroll", "midroll", "ad_url", "vast_url", "has_ads", "pre_roll", "mid_roll").any { key ->
++                val value = this[key]
++                flag(key) || text(key).trim().startsWith("https://") || text(key).trim().startsWith("http://") ||
++                    (value is JsonArray && value.isNotEmpty()) ||
++                    (value is JsonObject && value.text("url","vast","src").isNotBlank() && value.text("enabled") !in setOf("false","0"))
++            } || listOf("voice_name", "translate", "title", "name").any { text(it).contains("с рекламой", true) }
+         private fun VideoServer.voiceOrder(): Int = pcoreVoiceRanks[id] ?: 50
+-        private fun orderAutomatic(videos: List<VideoServer>): List<VideoServer> {
+-            val avoidAds = advertisedAds.get() || adUrls.isNotEmpty()
+-            return videos.sortedWith(
++        // Some upstream ad breaks have no cue tags. Prefer a verified KinoPub rendition
++        // over an unmarked primary, but never promote marked or foreign-only media.
++        private fun VideoServer.preferredKino() = url in kinoUrls && url !in adUrls && voiceOrder() < 90
++        private fun orderAutomatic(videos: List<VideoServer>): List<VideoServer> =
++            videos.sortedWith(
+                 compareBy<VideoServer> { it.voiceOrder() >= 90 }
+                     .thenBy { it.url in adUrls }
+-                    .thenBy { avoidAds && it.url !in kinoUrls && it.voiceOrder() <= 50 }
++                    .thenBy { !it.preferredKino() }
+                     .thenBy { it.voiceOrder() }.thenByDescending { it.quality.selectionRank() }
+-                    .thenBy { it.url !in kinoUrls }
+             ).distinctBy { it.url }
+-        }
+ 
+         private fun seasonNow() = System.nanoTime() / 1_000_000L
+ 
+@@ -227,7 +230,7 @@ internal class SkazPlayback constructor(
+                 // over the selected clean source. Keep a playable last resort.
+                 val sameVoice = ordered.filter { it.voiceOrder() == best }
+                 val clean = sameVoice.filterNot { it.url in adUrls }.ifEmpty { sameVoice }
+-                if (ordered.firstOrNull()?.let { it.url in kinoUrls } == true && (advertisedAds.get() || adUrls.isNotEmpty()))
++                if (ordered.firstOrNull()?.preferredKino() == true)
+                     clean.filter { it.url in kinoUrls }.ifEmpty { clean }
+                 else clean
+             }
+@@ -267,7 +270,8 @@ internal class SkazPlayback constructor(
+                         val path = SkazRules.route(origin, row.text("url")) ?: continue
+                         if (!path.encodedPath.startsWith("/lite/")) continue
+                         val name = SkazRules.label(row.text("name", "balanser"))
+-                        val family = SkazRules.family(row.text("balanser").ifBlank { name })
++                        val rawFamily = SkazRules.family(row.text("balanser").ifBlank { name })
++                        val family = if (rawFamily !in setOf("kpuapi","kinopubtv","kinopubapi","kinopabtv")) rawFamily else "kinopub"
+                         if (SkazRules.allowed(family) && name.isNotEmpty()) sources[family] = Source(name, path, family, row.adSignal())
+                     }
+                 }
+@@ -425,7 +429,12 @@ internal class SkazPlayback constructor(
+             val answers = linkedMapOf<Source,List<VideoServer>>()
+             var active = 0
+             var listening = true
+-            var deadline = seasonNow() + 12_000L
++            val hardEnd = seasonNow() + 12_000L
++            var deadline = hardEnd
++            var firstUsableAt: Long? = null
++            var kinoActive = 0
++            var kinoSeen = false
++            var kinoReady = false
+             fun start(sources: List<Source>) {
+                 val ordered = sources.sortedBy {
+                     when {
+@@ -437,6 +446,10 @@ internal class SkazPlayback constructor(
+                 for (source in ordered) {
+                     if (tried.size >= 16 || !tried.add(source.family to source.path)) continue
+                     active++
++                    if (source.family == "kinopub") {
++                        kinoSeen = true
++                        kinoActive++
++                    }
+                     answers[source] = emptyList()
+                     workers += launch {
+                         var found = emptyList<VideoServer>()
+@@ -458,7 +471,17 @@ internal class SkazPlayback constructor(
+                     finally { messages.trySend(Update()) }
+                 }
+                 while (!denied.get() && (active > 0 || listening)) {
+-                    val left = deadline - seasonNow()
++                    // Give a late clean provider a bounded chance. Never delay an
++                    // exhausted catalog or wait on a failed KinoPub a second time.
++                    val graceEnd = firstUsableAt?.let { first ->
++                        when {
++                            kinoReady -> 0L
++                            kinoActive > 0 -> first + 1650L
++                            listening && !kinoSeen -> first + 850L
++                            else -> 0L
++                        }
++                    } ?: 0L
++                    val left = minOf(hardEnd, maxOf(deadline, graceEnd)) - seasonNow()
+                     if (left <= 0) break
+                     val msg = withTimeoutOrNull(left) { messages.receive() } ?: break
+                     if (msg.sources != null) { start(msg.sources); continue }
+@@ -466,7 +489,10 @@ internal class SkazPlayback constructor(
+                     if (entries == null) { listening = false; continue }
+                     active--
+                     msg.source?.let { answers[it] = entries }
++                    if (msg.source?.family == "kinopub") kinoActive--
+                     val usable = entries.filter { it.url !in adUrls }
++                    if (usable.any { it.preferredKino() }) kinoReady = true
++                    if (firstUsableAt == null && usable.any { it.voiceOrder() < 90 }) firstUsableAt = seasonNow()
+                     val grace = when {
+                         usable.any { it.voiceOrder() == 0 && it.rank() >= targetRank } -> 155L
+                         usable.any { it.voiceOrder() == 0 && it.rank() >= StreamQuality.Q1080.rank } -> 340L
+@@ -545,7 +571,7 @@ internal class SkazPlayback constructor(
+                     }
+                     for ((candidate, _) in playable) {
+                         val link = candidate.url.toString()
+-                        if (source.ad) adUrls.add(link)
++                        if (source.ad || source.name in promotedMenus) adUrls.add(link)
+                         if (source.family == "kinopub") kinoUrls.add(link)
+                     }
+                     val voice = playable.minWithOrNull(compareBy<Pair<Candidate,String>> {
+@@ -615,6 +641,7 @@ internal class SkazPlayback constructor(
+                     denied.set(true)
+                     continue
+                 }
++                if (objectMenu?.adSignal() == true && objectMenu["data"] is JsonArray) promotedMenus.add(source.name)
+                 val relayUrl = objectMenu?.text("fv")?.let { SkazRules.relay(it, task.url, account) }
+                 if (relayUrl != null && (!series || task.matched)) {
+                     val payload = withTimeoutOrNull(3500) {
+@@ -699,7 +726,6 @@ internal class SkazPlayback constructor(
+ 
+         private fun addMedia(origin: HttpUrl, row: JsonObject, voice: String, out: MutableList<Candidate>) {
+             if (row.flag("ads") || row.flag("vast")) {
+-                advertisedAds.set(true)
+                 return
+             }
+             val ad = row.adSignal() || voice.contains("с рекламой", true)
+diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/MetaDetailsScreen.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/MetaDetailsScreen.kt
+index 083d0c7..d3901ab 100644
+--- a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/MetaDetailsScreen.kt
++++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/MetaDetailsScreen.kt
+@@ -814,15 +814,18 @@ fun MetaDetailsScreen(
+                         heroTrailerPlaybackSource = resolvedSource
+                     }
+                 }
+-                // Prime the same short-lived resolver used by autoplay, without a player
+-                // or audio session. Manual requests can use this result from the resolver cache.
+-                LaunchedEffect(meta.id, deferredMetaWorkAllowed, heroTrailerPlaybackEnabled, inAppTrailerPlaybackEnabled) {
++                // Retain a verified source for the button without mounting the hero player.
++                var preparedTrailer by remember(meta.id, meta.type) { mutableStateOf<TrailerPlaybackSource?>(null) }
++                LaunchedEffect(meta.id, meta.type, deferredMetaWorkAllowed, heroTrailerPlaybackEnabled, inAppTrailerPlaybackEnabled) {
++                    preparedTrailer = null
+                     if (deferredMetaWorkAllowed && inAppTrailerPlaybackEnabled && !heroTrailerPlaybackEnabled) {
+-                        kotlinx.coroutines.delay(1100L)
+                         if (selectedTrailer == null && !isLeavingDetails) {
+-                            try { kotlinx.coroutines.withTimeoutOrNull(18000L) { resolveBuiltinTrailer(meta) } }
+-                            catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+-                            catch (_: Exception) { /* A click retries the normal chain. */ }
++                            preparedTrailer = try {
++                                kotlinx.coroutines.withTimeoutOrNull(19_500L) { resolveBuiltinTrailer(meta) }
++                            } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
++                            catch (_: Exception) { null }
++                            kotlinx.coroutines.delay(65_000L)
++                            preparedTrailer = null
+                         }
+                     }
+                 }
+@@ -847,14 +850,18 @@ fun MetaDetailsScreen(
+                         if (!inAppTrailerPlaybackEnabled) {
+                             runCatching { uriHandler.openUri(youtubeUrl) }
+                         } else {
++                            val ready = (preparedTrailer ?: heroTrailerPlaybackSource)?.takeIf {
++                                trailer.site == "Capsule" && it.publicTrailer && it.videoUrl !in invalidTrailerLinks
++                            }
+                             selectedTrailer = trailer
+-                            trailerPlaybackSource = null
++                            trailerPlaybackSource = ready
+                             trailerErrorMessage = null
+-                            trailerLoading = true
++                            trailerLoading = ready == null
+                             trailerRequestToken += 1
+                             val currentRequestToken = trailerRequestToken
+                             trailerLookup?.cancel()
+-                            trailerLookup = trailerScope.launch {
++                            currentVideoKey = null
++                            trailerLookup = if (ready != null) null else trailerScope.launch {
+                                 suspend fun attempt(ms: Long, block: suspend () -> TrailerPlaybackSource?): TrailerPlaybackSource? =
+                                     try { kotlinx.coroutines.withTimeoutOrNull(ms) { block() } }
+                                     catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+@@ -896,7 +903,7 @@ fun MetaDetailsScreen(
+                                         return null
+                                     }
+                                     val alternate = async {
+-                                        if (trailer.site == "Capsule" && clipKeys.isEmpty()) kotlinx.coroutines.delay(150L)
++                                        if (trailer.site == "Capsule" && invalidTrailerLinks.isEmpty()) kotlinx.coroutines.delay(700L)
+                                         official()
+                                     }
+                                     try {
+@@ -908,7 +915,7 @@ fun MetaDetailsScreen(
+                                         }
+                                         if (first) primary.await() ?: reserve.await()
+                                         else reserve.await()?.let { candidate ->
+-                                            kotlinx.coroutines.withTimeoutOrNull(400L) { primary.await() } ?: candidate
++                                            kotlinx.coroutines.withTimeoutOrNull(if (trailer.site == "Capsule") 1500L else 400L) { primary.await() } ?: candidate
+                                         } ?: primary.await()
+                                     } finally {
+                                         alternate.cancel()
+@@ -1164,7 +1171,7 @@ fun MetaDetailsScreen(
+                 }
+                 val heroTrailerSourceUrl = heroTrailerPlaybackSource
+                     ?.videoUrl
+-                    ?.takeIf { it.isNotBlank() && heroTrailerPlaybackEnabled && !heroTrailerFinished && !isLeavingDetails }
++                    ?.takeIf { it.isNotBlank() && heroTrailerPlaybackEnabled && !heroTrailerFinished && !isLeavingDetails && selectedTrailer == null }
+                 val heroTrailerSourceAudioUrl = heroTrailerPlaybackSource
+                     ?.audioUrl
+                     ?.takeIf { heroTrailerSourceUrl != null && it.isNotBlank() }
+@@ -1334,7 +1341,7 @@ fun MetaDetailsScreen(
+                                                             onWatchedClick = toggleWatched,
+                                                             onSaveClick = toggleSaved,
+                                                             onSaveLongClick = openLibraryListPicker,
+-                                                            onTrailer = (meta.trailers.firstOrNull { it.site == "Capsule" } ?: selectHeroTrailer(meta.trailers))?.let { clip ->
++                                                            onTrailer = meta.buttonTrailer()?.let { clip ->
+                                                                 { resolveTrailer(clip) }
+                                                             },
+                                                             onDownloadClick = openDownloadsAction,
+@@ -1697,6 +1704,8 @@ fun MetaDetailsScreen(
+                                     val current = selectedTrailer
+                                     if (current != null && trailerPlaybackSource?.videoUrl == failedUrl &&
+                                         invalidTrailerLinks.size < 2 && invalidTrailerLinks.add(failedUrl)) {
++                                        if (preparedTrailer?.videoUrl == failedUrl) preparedTrailer = null
++                                        if (heroTrailerPlaybackSource?.videoUrl == failedUrl) heroTrailerPlaybackSource = null
+                                         currentVideoKey?.let { failedKeys.add(it) }
+                                         resolveTrailer(meta.trailers.firstOrNull { it.site == "Capsule" } ?: current)
+                                     }
+@@ -2634,7 +2643,7 @@ private fun ConfiguredMetaSections(
+                     onWatchedClick = onWatchedClick,
+                     onSaveClick = onSaveClick,
+                     onSaveLongClick = onSaveLongClick,
+-                    onTrailer = (meta.trailers.firstOrNull { it.site == "Capsule" } ?: selectHeroTrailer(meta.trailers))?.let { clip ->
++                    onTrailer = meta.buttonTrailer()?.let { clip ->
+                         { onTrailerClick(clip) }
+                     },
+                     onDownloadClick = onDownloadClick,
+@@ -2880,3 +2889,11 @@ private fun Color.blendTowards(target: Color, fraction: Float): Color {
+         alpha = alpha + (target.alpha - alpha) * clamped,
+     )
+ }
++
++
++private fun MetaDetails.buttonTrailer(): MetaTrailer? =
++    if (AppFeaturePolicy.trailerPlaybackMode == TrailerPlaybackMode.IN_APP && name.isNotBlank())
++        trailers.firstOrNull { it.site == "Capsule" } ?: MetaTrailer(
++            id = "capsule:$id", key = id, name = name, site = "Capsule"
++        )
++    else selectHeroTrailer(trailers)
+diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/components/TrailerPlayerPopup.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/components/TrailerPlayerPopup.kt
+index 2c10d7a..f74758a 100644
+--- a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/components/TrailerPlayerPopup.kt
++++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/components/TrailerPlayerPopup.kt
+@@ -45,10 +45,20 @@ fun TrailerPlayerPopup(
+         stringResource(Res.string.detail_tab_trailer) else trailerType.trim()
+     val title = contentTitle.ifBlank { trailerTitle }.ifBlank { headerType }
+     val playbackState = remember(playbackSource) { TrailerPlaybackState() }
++    // Bound initial buffering only. A pause, seek or a later rebuffer must
++    // never swap out a clip that has already started playing.
++    LaunchedEffect(playbackSource, isLoading, playbackState.playWhenReady) {
++        if (playbackSource != null && !isLoading && playbackState.playWhenReady) {
++            kotlinx.coroutines.delay(12_000L)
++            val status = playbackState.snapshot
++            if (status.positionMs == 0L && !status.isPlaying && !status.isEnded &&
++                status.isLoading && playbackState.error == null) playbackState.error = "FIRST_FRAME_TIMEOUT"
++        }
++    }
+     androidx.compose.runtime.LaunchedEffect(playbackSource, playbackState.error) {
+         val problem = playbackState.error.orEmpty()
+         if (playbackSource != null &&
+-            listOf("HTTP 4", "HTTP 5", "HTTP_4", "HTTP_5", "BAD_HTTP_STATUS", "IO_NETWORK", "ERROR_CODE_DECOD", "ERROR_CODE_PARSING", "ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT").any { problem.contains(it, true) }) {
++            listOf("FIRST_FRAME_TIMEOUT", "ERROR_CODE_IO_", "HTTP 4", "HTTP 5", "HTTP_4", "HTTP_5", "BAD_HTTP_STATUS", "IO_NETWORK", "ERROR_CODE_DECOD", "ERROR_CODE_PARSING", "ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT").any { problem.contains(it, true) }) {
+             onInvalidLink?.invoke(playbackSource.videoUrl)
+         }
+     }
+diff --git a/iosApp/Configuration/Version.xcconfig b/iosApp/Configuration/Version.xcconfig
+index 1cfd22d..f78bf93 100644
+--- a/iosApp/Configuration/Version.xcconfig
++++ b/iosApp/Configuration/Version.xcconfig
+@@ -1,2 +1,2 @@
+-CURRENT_PROJECT_VERSION=210
+-MARKETING_VERSION=1.0.51
++CURRENT_PROJECT_VERSION=211
++MARKETING_VERSION=1.0.52
