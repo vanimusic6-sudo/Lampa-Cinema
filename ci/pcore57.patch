@@ -1,5 +1,5 @@
 diff --git a/app/build.gradle.kts b/app/build.gradle.kts
-index a07b7eb..666a79f 100644
+index a07b7eb..8e04a27 100644
 --- a/app/build.gradle.kts
 +++ b/app/build.gradle.kts
 @@ -108,8 +108,8 @@ android {
@@ -8,8 +8,8 @@ index a07b7eb..666a79f 100644
          targetSdk = 36
 -        versionCode = 1135
 -        versionName = "1.1.56"
-+        versionCode = 1136
-+        versionName = "1.1.57"
++        versionCode = 1137
++        versionName = "1.1.58"
  
          buildConfigField("String", "PARENTAL_GUIDE_API_URL", "\"${localProperties.getProperty("PARENTAL_GUIDE_API_URL", "")}\"")
          buildConfigField("String", "INTRODB_API_URL", "\"${localProperties.getProperty("INTRODB_API_URL", "https://api.introdb.app").ifBlank { "https://api.introdb.app" }}\"")
@@ -469,11 +469,197 @@ index 27056b1..526b401 100644
                      if (url.encodedPath in setOf("/lite/events", "/lifeevents") && body.trimStart().startsWith('<')) {
                          unrecognizedCatalog.set(true)
                          null
+diff --git a/app/src/main/java/com/nuvio/tv/ui/components/StartupSplashScreen.kt b/app/src/main/java/com/nuvio/tv/ui/components/StartupSplashScreen.kt
+index 2520289..34b67b5 100644
+--- a/app/src/main/java/com/nuvio/tv/ui/components/StartupSplashScreen.kt
++++ b/app/src/main/java/com/nuvio/tv/ui/components/StartupSplashScreen.kt
+@@ -1,31 +1,24 @@
+ package com.nuvio.tv.ui.components
++import androidx.compose.animation.core.LinearEasing
++import androidx.compose.animation.core.animateFloat
++import androidx.compose.animation.core.infiniteRepeatable
++import androidx.compose.animation.core.rememberInfiniteTransition
++import androidx.compose.animation.core.tween
++import androidx.compose.ui.graphics.drawscope.rotate
++import androidx.compose.ui.graphics.Color
++import androidx.compose.ui.graphics.Brush
+ 
+ import androidx.compose.foundation.background
+-import androidx.compose.foundation.layout.Arrangement
+ import androidx.compose.foundation.layout.Box
+-import androidx.compose.foundation.layout.Column
+-import androidx.compose.foundation.layout.Spacer
+ import androidx.compose.foundation.layout.fillMaxSize
+-import androidx.compose.foundation.layout.height
+ import androidx.compose.foundation.layout.size
+ import androidx.compose.runtime.Composable
+ import androidx.compose.runtime.remember
+ import androidx.compose.ui.Alignment
+ import androidx.compose.ui.Modifier
+-import androidx.compose.ui.graphics.Brush
+-import androidx.compose.ui.graphics.Color
+-import androidx.compose.ui.graphics.graphicsLayer
+-import androidx.compose.ui.graphics.lerp
+-import androidx.compose.ui.layout.ContentScale
+-import androidx.compose.ui.platform.LocalContext
+ import androidx.compose.ui.res.stringResource
+ import androidx.compose.ui.unit.dp
+-import coil3.compose.AsyncImage
+-import coil3.request.ImageRequest
+-import coil3.request.crossfade
+ import com.nuvio.tv.R
+-import com.nuvio.tv.ui.theme.NuvioPrimitives
+-import com.nuvio.tv.ui.theme.NuvioTheme
+ 
+ @Composable
+ fun StartupSplashScreen(
+@@ -39,27 +32,114 @@ fun StartupSplashScreen(
+     val matte = remember { Brush.linearGradient(listOf(
+         Color(0xFF23252A), Color(0xFF0B0C10), Color(0xFF030406)
+     )) }
+-    val entrance = remember { androidx.compose.animation.core.Animatable(0f) }
+-    androidx.compose.runtime.LaunchedEffect(Unit) {
+-        entrance.animateTo(1f, androidx.compose.animation.core.tween(390))
++    Box(modifier = modifier.fillMaxSize().background(matte), contentAlignment = Alignment.Center) {
++        LaunchMark(stringResource(R.string.cd_nuvio_logo), Modifier.size(108.dp))
++    }
++}
++
++// Same 256-unit outline as app_logo_wordmark. The two contours retain
++// their winding throughout, so the counter of the P becomes the ring's hole.
++private class LaunchOutline {
++    val path = androidx.compose.ui.graphics.Path().apply {
++        fillType = androidx.compose.ui.graphics.PathFillType.EvenOdd
++    }
++    private val letter = floatArrayOf(
++        47f,21f,
++        80f,21f, 114f,21f, 147f,21f,
++        195f,21f, 219f,57.75f, 219f,94.5f,
++        219f,131.25f, 195f,168f, 147f,168f,
++        128f,168f, 109f,168f, 90f,168f,
++        90f,188f, 90f,209f, 90f,229f,
++        90f,233.67f, 87.67f,236f, 83f,236f,
++        70f,236f, 57f,236f, 44f,236f,
++        39.33f,236f, 37f,233.67f, 37f,229f,
++        37f,163f, 37f,97f, 37f,31f,
++        37f,24.33f, 40.33f,21f, 47f,21f,
++        90f,64f,
++        105f,64f, 121f,64f, 137f,64f,
++        155.5f,64f, 164.75f,78.75f, 164.75f,93.5f,
++        164.75f,108.25f, 155.5f,123f, 137f,123f,
++        121f,123f, 105f,123f, 90f,123f,
++        90f,103f, 90f,84f, 90f,64f
++    )
++    private val ring = FloatArray(letter.size)
++    private val points = FloatArray(letter.size)
++    init {
++        circle(0, 98.0, intArrayOf(-125,-87,0,65,93,108,120,141,152,211,235))
++        circle(62, 75.0, intArrayOf(-135,-90,0,90,135,225))
++    }
++    // Cubic controls for each corresponding arc, computed once per launch.
++    private fun circle(start: Int, radius: Double, degrees: IntArray) {
++        var i = start
++        var a = degrees[0] * kotlin.math.PI / 180.0
++        ring[i++] = (128 + radius * kotlin.math.cos(a)).toFloat()
++        ring[i++] = (128 + radius * kotlin.math.sin(a)).toFloat()
++        for (j in 1 until degrees.size) {
++            val b = degrees[j] * kotlin.math.PI / 180.0
++            val k = radius * 4 / 3 * kotlin.math.tan((b - a) / 4)
++            ring[i] = ring[i-2] - (k * kotlin.math.sin(a)).toFloat()
++            ring[i+1] = ring[i-1] + (k * kotlin.math.cos(a)).toFloat()
++            val x = (128 + radius * kotlin.math.cos(b)).toFloat()
++            val y = (128 + radius * kotlin.math.sin(b)).toFloat()
++            ring[i+2] = x + (k * kotlin.math.sin(b)).toFloat()
++            ring[i+3] = y - (k * kotlin.math.cos(b)).toFloat()
++            ring[i+4] = x
++            ring[i+5] = y
++            i += 6
++            a = b
++        }
++    }
++    private var last = -1f
++    private var lastScale = -1f
++    fun update(amount: Float, scale: Float) {
++        if (amount == last && scale == lastScale) return
++        last = amount
++        lastScale = scale
++        for (i in points.indices) points[i] = (letter[i] + amount * (ring[i] - letter[i])) * scale
++        path.reset()
++        contour(0,62)
++        contour(62,points.size)
+     }
+-    Box(modifier = modifier.fillMaxSize().background(matte)) {
+-        Column(
+-            modifier = Modifier.fillMaxSize(),
+-            horizontalAlignment = Alignment.CenterHorizontally,
+-            verticalArrangement = Arrangement.Center
+-        ) {
+-            BrandWordmark(
+-                modifier = Modifier.size(108.dp).graphicsLayer {
+-                    alpha = .35f + .65f * entrance.value
+-                    scaleX = .92f + .08f * entrance.value
+-                    scaleY = scaleX
+-                },
+-                contentDescription = stringResource(R.string.cd_nuvio_logo),
+-                drawableOverride = brandWordmarkRes
+-            )
+-            Spacer(modifier = Modifier.height(NuvioTheme.spacing.xxl))
+-            LoadingIndicator(modifier = Modifier.size(26.dp), color = Color(0xBFF6F0E8))
++    private fun contour(start: Int, end: Int) {
++        val p = points
++        path.moveTo(p[start],p[start+1])
++        var i = start+2
++        while (i < end) {
++            path.cubicTo(p[i],p[i+1],p[i+2],p[i+3],p[i+4],p[i+5])
++            i += 6
++        }
++        path.close()
++    }
++}
++
++private fun launchEase(value: Float): Float {
++    val x = value.coerceIn(0f,1f)
++    return x*x*(3f - 2f*x)
++}
++
++@Composable
++private fun LaunchMark(label: String, modifier: Modifier) {
++    val outline = remember { LaunchOutline() }
++    val ivory = Color(0xFFF6F0E8)
++    val trail = remember { Brush.sweepGradient(listOf(ivory.copy(alpha = 0.08f), ivory.copy(alpha = 0.38f), ivory)) }
++    val loop = rememberInfiniteTransition(label = "Pcore")
++    val phase = loop.animateFloat(
++        initialValue = 0f, targetValue = 1f,
++        animationSpec = infiniteRepeatable(animation = tween(2440, easing = LinearEasing)),
++        label = "Launch"
++    )
++    androidx.compose.foundation.Canvas(modifier = modifier, contentDescription = label) {
++        // Reading the clock only here invalidates just this small draw node.
++        val t = phase.value
++        val amount = launchEase(minOf((t - .065f) / .27f, (.935f - t) / .27f))
++        outline.update(amount, size.minDimension / 256f)
++        val spin = ((t - .335f) / .33f).coerceIn(0f, 1f)
++        if (spin > 0f && spin < 1f) {
++            val highlight = launchEase(minOf(spin, 1f-spin) * 5f)
++            rotate(360f * spin - 90f) { drawPath(outline.path, trail) }
++            if (highlight < 1f) drawPath(outline.path, ivory, alpha = 1f - highlight)
++        } else {
++            drawPath(outline.path, ivory)
+         }
+     }
+ }
 diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/collection/SmartCollectionsScreen.kt b/app/src/main/java/com/nuvio/tv/ui/screens/collection/SmartCollectionsScreen.kt
-index d5877a6..531d67b 100644
+index d5877a6..c6d2cbc 100644
 --- a/app/src/main/java/com/nuvio/tv/ui/screens/collection/SmartCollectionsScreen.kt
 +++ b/app/src/main/java/com/nuvio/tv/ui/screens/collection/SmartCollectionsScreen.kt
-@@ -47,7 +47,6 @@ private data class ShelfReturn(
+@@ -1,5 +1,6 @@
+ package com.nuvio.tv.ui.screens.collection
+ 
++import androidx.compose.ui.graphics.asImageBitmap
+ import kotlinx.coroutines.launch
+ import androidx.compose.runtime.rememberCoroutineScope
+ import androidx.compose.foundation.layout.*
+@@ -47,7 +48,6 @@ private data class ShelfReturn(
      val watched: Set<String>
  )
  private val shelfPages = SmartPreviewCache<Pair<Int,String>,ProviderPage>()
@@ -481,7 +667,7 @@ index d5877a6..531d67b 100644
  private val shelfReturns = linkedMapOf<Long,ShelfReturn>()
  private fun MetaPreview.returnKey() = type.toString() + ":" + id
  
-@@ -76,11 +75,7 @@ internal fun SmartCollectionsScreen(
+@@ -76,11 +76,7 @@ internal fun SmartCollectionsScreen(
          if (androidx.compose.ui.platform.LocalConfiguration.current.locales[0].language == "ru") it.ru else it.en
      }
      val collectionBackground = MaterialTheme.colorScheme.background
@@ -493,7 +679,7 @@ index d5877a6..531d67b 100644
  
      val goBack: () -> Unit = { if (selected != null) selected = null else onBack() }
  
-@@ -156,7 +151,7 @@ internal fun SmartCollectionsScreen(
+@@ -156,7 +152,7 @@ internal fun SmartCollectionsScreen(
          resultsListState.layoutInfo.totalItemsCount
      } }
      LaunchedEffect(active?.key, next, loading, failed, lastVisible, totalRows, recap) {
@@ -502,7 +688,7 @@ index d5877a6..531d67b 100644
              kotlinx.coroutines.delay(45)
              if (!loading && !failed) request++
          }
-@@ -165,18 +160,13 @@ internal fun SmartCollectionsScreen(
+@@ -165,18 +161,13 @@ internal fun SmartCollectionsScreen(
          val shelf = active ?: return@LaunchedEffect
          val offset = next ?: return@LaunchedEffect
          if (restored != null && request == 0 && offset > 0) return@LaunchedEffect
@@ -522,7 +708,7 @@ index d5877a6..531d67b 100644
              }
              val existing = hits.map { it.type to it.id }.toSet()
              val fresh = page.items.distinctBy { it.type to it.id }.filterNot { (it.type to it.id) in existing }
-@@ -204,7 +194,7 @@ internal fun SmartCollectionsScreen(
+@@ -204,7 +195,7 @@ internal fun SmartCollectionsScreen(
                  color = MaterialTheme.colorScheme.onBackground, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
              if (active != null) {
                  Button(onClick = { recap = !recap }) {
@@ -531,7 +717,7 @@ index d5877a6..531d67b 100644
                  }
              }
          }
-@@ -235,30 +225,7 @@ internal fun SmartCollectionsScreen(
+@@ -235,30 +226,7 @@ internal fun SmartCollectionsScreen(
                          items(entries.chunked(columns), key = { "shelf:"+it.first().key }) { row ->
                              Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                  row.forEach { entry ->
@@ -563,7 +749,7 @@ index d5877a6..531d67b 100644
                                          selected = entry.key
                                      }
                                  }
-@@ -281,7 +248,7 @@ internal fun SmartCollectionsScreen(
+@@ -281,7 +249,7 @@ internal fun SmartCollectionsScreen(
                  when {
                      loading -> item { Text(stringResource(R.string.pcore_curated_loading)) }
                      failed -> item { Button(onClick = { request++ }) { Text(stringResource(R.string.pcore_curated_retry)) } }
@@ -572,7 +758,7 @@ index d5877a6..531d67b 100644
                  }
                  when {
                      loading || failed -> Unit
-@@ -305,30 +272,22 @@ private fun ProviderPoster(item: MetaPreview, focus: androidx.compose.ui.focus.F
+@@ -305,44 +273,70 @@ private fun ProviderPoster(item: MetaPreview, focus: androidx.compose.ui.focus.F
  
  
  
@@ -604,19 +790,46 @@ index d5877a6..531d67b 100644
 -            kotlinx.coroutines.delay(1200)
 -            retried = true
 -            cover = 0
--        }
 +private fun ShelfArt(entry: ProviderShelf, modifier: Modifier, onClick: () -> Unit) {
-+    val url = remember(entry.key) {
++    val movie = entry.type == "movie"
++    val asset = remember(entry.catalogKey, entry.type, entry.title, entry.genre) {
 +        val name = entry.catalogKey.removePrefix("cub-").removePrefix("studio-")
-+        val kind = if (entry.type == "movie") "movie" else "series"
-+        val asset = "$name-$kind".takeIf { it in illustratedShelves } ?: "general-movie"
-+        "file:///android_asset/pcore_shelves/$asset.webp"
++        val kind = if (movie) "movie" else "series"
++        val exact = "$name-$kind"
++        if (exact in illustratedShelves) exact else {
++            val text = (entry.genre ?: entry.title).lowercase()
++            val base = when {
++                "документ" in text || "documentary" in text -> "documentary"
++                "детектив" in text || "mystery" in text -> if (movie) "detective" else "mystery"
++                "комед" in text || "comedy" in text -> "comedy"
++                "драм" in text || "drama" in text -> "drama"
++                "фантаст" in text || "sci-fi" in text || "science fiction" in text -> "scifi"
++                "мульт" in text || "animation" in text -> "animation"
++                "аниме" in text || "anime" in text -> "anime"
++                "ужас" in text || "horror" in text -> "horror"
++                "приключ" in text || "adventure" in text -> "adventure"
++                "семейн" in text || "family" in text -> "family"
++                "боевик" in text || "action" in text -> "action"
++                "криминал" in text || "crime" in text -> "crime"
++                "популяр" in text || "popular" in text -> "popular"
++                "новин" in text || "latest" in text -> "new"
++                else -> "general"
++            }
++            when {
++                "$base-$kind" in illustratedShelves -> "$base-$kind"
++                "$base-series" in illustratedShelves -> "$base-series"
++                else -> "$base-movie"
++            }
+         }
      }
 -    val url = urls.getOrNull(cover)
-     val context = androidx.compose.ui.platform.LocalContext.current
-     val imageModel = remember(context, url) { coil3.request.ImageRequest.Builder(context).data(url).size(540,300).build() }
+-    val context = androidx.compose.ui.platform.LocalContext.current
+-    val imageModel = remember(context, url) { coil3.request.ImageRequest.Builder(context).data(url).size(540,300).build() }
++    val studio = entry.catalogKey.startsWith("cub-studio-") && asset != "general-movie"
++    val bitmap = shelfBitmap(asset)
      val shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp)
-@@ -336,13 +295,13 @@ private fun ShelfArt(entry: ProviderShelf, urls: List<String>, modifier: Modifie
+-    val shelfBackground = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.10f)
++    val shelfBackground = remember { Brush.linearGradient(listOf(Color(0xFF30395B), Color(0xFF131321))) }
      val leaf = remember(entry.key) { androidx.compose.ui.focus.FocusRequester() }
      var focused by remember(entry.key) { mutableStateOf(false) }
      val lift = androidx.compose.animation.core.animateFloatAsState(
@@ -626,14 +839,24 @@ index d5877a6..531d67b 100644
          label = "shelfLift"
      )
 -    val heading = entry.title
-+    val heading = entry.title.replace(" · ", "  ·  ")
-     val scrim = remember { Brush.verticalGradient(0f to Color.Transparent,
+-    val scrim = remember { Brush.verticalGradient(0f to Color.Transparent,
 -        0.35f to Color.Black.copy(alpha = 0.07f), 1f to Color.Black.copy(alpha = 0.88f)) }
-+        0.38f to Color.Black.copy(alpha = 0.03f), 1f to Color.Black.copy(alpha = 0.84f)) }
++    val heading = when {
++        studio && bitmap != null -> if (movie) "Фильмы" else "Сериалы"
++        entry.genre != null -> entry.title + " · " + entry.genre
++        asset == "mystery-series" -> "Детективные сериалы"
++        asset == "detective-movie" -> "Детективные фильмы"
++        asset == "comedy-series" -> "Комедийные сериалы"
++        asset == "drama-series" -> "Драматические сериалы"
++        asset == "documentary-movie" -> "Документальное кино"
++        else -> entry.title
++    }
++    val scrim = remember(studio) { Brush.verticalGradient(
++        (if (studio) 0.65f else 0.26f) to Color.Transparent, 1f to Color(0xD908080D)) }
  
      Box(
          modifier.aspectRatio(1.94f)
-@@ -362,47 +321,10 @@ private fun ShelfArt(entry: ProviderShelf, urls: List<String>, modifier: Modifie
+@@ -362,52 +356,57 @@ private fun ShelfArt(entry: ProviderShelf, urls: List<String>, modifier: Modifie
              .onFocusChanged { focused = it.isFocused }
              .clickable(onClick = onClick)
      ) {
@@ -677,14 +900,62 @@ index d5877a6..531d67b 100644
 -                    onError = { if (urls.getOrNull(cover) == url) cover++ }
 -                )
 -            }
--        }
-+        coil3.compose.AsyncImage(
-+            model = imageModel, contentDescription = null,
-+            modifier = Modifier.matchParentSize(), contentScale = ContentScale.Crop
-+        )
++        if (bitmap != null) {
++            androidx.compose.foundation.Image(
++                bitmap = bitmap, contentDescription = if (studio) entry.title.substringBefore(" · ") else null,
++                modifier = Modifier.matchParentSize(), contentScale = ContentScale.Crop
++            )
+         }
          Box(Modifier.matchParentSize().background(scrim))
          Text(heading, modifier = Modifier.align(androidx.compose.ui.Alignment.BottomStart)
-             .fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
+-            .fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
+-            color = Color.White, fontSize = 19.sp, lineHeight = 22.sp,
++            .fillMaxWidth().padding(horizontal = 14.dp, vertical = 9.dp),
++            color = Color.White, fontSize = if (studio) 15.sp else 18.sp, lineHeight = if (studio) 17.sp else 21.sp,
+             fontWeight = androidx.compose.ui.text.font.FontWeight.Bold, letterSpacing = (-0.4).sp,
+             maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+     }
+ }
++
++// Keep tiny, local first frames independent of the network image loader.
++// Only visible shelves request full artwork. Limit concurrent decodes on TV.
++private object ShelfBitmaps {
++    private val permits = kotlinx.coroutines.sync.Semaphore(2)
++    private val previews = android.util.LruCache<String, androidx.compose.ui.graphics.ImageBitmap>(40)
++    private val full = object : android.util.LruCache<String, androidx.compose.ui.graphics.ImageBitmap>(8 * 1024 * 1024) {
++        override fun sizeOf(key: String, value: androidx.compose.ui.graphics.ImageBitmap) =
++            value.width * value.height * 4
++    }
++
++    private fun decode(assets: android.content.res.AssetManager, path: String) = try {
++        assets.open("pcore_shelves/$path.webp").use { android.graphics.BitmapFactory.decodeStream(it)?.asImageBitmap() }
++    } catch (_: java.io.IOException) { null }
++
++    fun initial(assets: android.content.res.AssetManager, name: String) =
++        full.get(name) ?: previews.get(name) ?: decode(assets, "preview/$name")?.also { previews.put(name, it) }
++
++    suspend fun load(assets: android.content.res.AssetManager, name: String) =
++        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
++            permits.withPermit {
++                full.get(name) ?: decode(assets, name)?.also {
++                    it.prepareToDraw()
++                    full.put(name, it)
++                }
++            }
++        }
++}
++
++@androidx.compose.runtime.Composable
++private fun shelfBitmap(name: String): androidx.compose.ui.graphics.ImageBitmap? {
++    val assets = androidx.compose.ui.platform.LocalContext.current.assets
++    val image = androidx.compose.runtime.remember(assets, name) {
++        androidx.compose.runtime.mutableStateOf(ShelfBitmaps.initial(assets, name))
++    }
++    androidx.compose.runtime.LaunchedEffect(assets, name) {
++        ShelfBitmaps.load(assets, name)?.let { image.value = it }
++    }
++    return image.value
++}
 diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/detail/MetaDetailsScreen.kt b/app/src/main/java/com/nuvio/tv/ui/screens/detail/MetaDetailsScreen.kt
 index 741d483..2b7fb4d 100644
 --- a/app/src/main/java/com/nuvio/tv/ui/screens/detail/MetaDetailsScreen.kt

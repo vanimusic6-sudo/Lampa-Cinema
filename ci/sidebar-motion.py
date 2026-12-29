@@ -239,3 +239,16 @@ with zipfile.ZipFile(io.BytesIO(payload)) as art:
         if not asset.startswith(("pcore_shelves/", "pcore_studios/")) or ".." in asset:
             raise ValueError("Unexpected studio asset")
         art.extract(asset, Path(sys.argv[1]) / "app/src/main/assets")
+
+payload = b"".join(changes.with_name(f"banners58.zip.part{i:02d}").read_bytes() for i in range(2))
+if hashlib.sha256(payload).hexdigest() != "1a6e79eefb585139313331d00b131bae0b876941f1b2151e26f074006db8924a":
+    raise RuntimeError("Incomplete Pcore banner assets")
+assets = Path(sys.argv[1]) / "app/src/main/assets"
+with zipfile.ZipFile(io.BytesIO(payload)) as art:
+    for asset in art.namelist():
+        if not asset.startswith("pcore_shelves/") or ".." in asset:
+            raise ValueError(asset)
+        art.extract(asset, assets)
+shelves = assets / "pcore_shelves"
+if len(list(shelves.glob("*.webp"))) != 40 or any(not (shelves / "preview" / p.name).is_file() for p in shelves.glob("*.webp")):
+    raise RuntimeError("Incomplete shelf previews")
