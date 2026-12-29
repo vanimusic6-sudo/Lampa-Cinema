@@ -1,0 +1,714 @@
+diff --git a/app/build.gradle.kts b/app/build.gradle.kts
+index a07b7eb..666a79f 100644
+--- a/app/build.gradle.kts
++++ b/app/build.gradle.kts
+@@ -108,8 +108,8 @@ android {
+         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+         minSdk = 24
+         targetSdk = 36
+-        versionCode = 1135
+-        versionName = "1.1.56"
++        versionCode = 1136
++        versionName = "1.1.57"
+ 
+         buildConfigField("String", "PARENTAL_GUIDE_API_URL", "\"${localProperties.getProperty("PARENTAL_GUIDE_API_URL", "")}\"")
+         buildConfigField("String", "INTRODB_API_URL", "\"${localProperties.getProperty("INTRODB_API_URL", "https://api.introdb.app").ifBlank { "https://api.introdb.app" }}\"")
+diff --git a/app/src/main/java/com/nuvio/capsule/CapsuleSources.kt b/app/src/main/java/com/nuvio/capsule/CapsuleSources.kt
+index a932e9e..72b4a9b 100644
+--- a/app/src/main/java/com/nuvio/capsule/CapsuleSources.kt
++++ b/app/src/main/java/com/nuvio/capsule/CapsuleSources.kt
+@@ -135,6 +135,7 @@ internal class CapsuleSources private constructor(context: Context, private val
+         Shelf("series", "cub-studio-apple", "Apple TV+ · Сериалы"),
+         Shelf("movie", "cub-studio-apple", "Apple TV+ · Фильмы"),
+         Shelf("series", "cub-studio-ivi", "Иви · Сериалы"),
++        Shelf("movie", "cub-studio-ivi", "Иви · Фильмы"),
+         Shelf("series", "cub-studio-netflix", "Netflix · Сериалы"),
+         Shelf("movie", "cub-studio-netflix", "Netflix · Фильмы"),
+         Shelf("series", "cub-studio-hbo", "HBO · Сериалы"),
+@@ -197,7 +198,24 @@ internal class CapsuleSources private constructor(context: Context, private val
+ 
+     private val studioCache = context.getSharedPreferences("pcore_studios_51", Context.MODE_PRIVATE)
+ 
++    private val studioAssets = context.applicationContext.assets
++
++    // File per page. Browsing the next twenty titles does not deserialize the full index.
++    private suspend fun localStudioPage(id: String, type: String, page: Int): List<AnimeDto>? =
++        withContext(Dispatchers.IO) {
++            try {
++                val prefix = "pcore_studios/$id-$type"
++                val count = studioAssets.open("$prefix/count").bufferedReader().use { it.readText().trim().toInt() }
++                if (page !in 1..count) return@withContext emptyList<AnimeDto>()
++                studioAssets.open("$prefix/$page.jsonl").bufferedReader().useLines { rows ->
++                    rows.map { json.decodeFromString(AnimeDto.serializer(), it) }
++                        .filter { it.mediaType == type && it.id > 0 && it.adult != true }.toList()
++                }
++            } catch (_: IOException) { null }
++        }
++
+     private suspend fun studioTitles(id: String, type: String, page: Int): List<AnimeDto> {
++        localStudioPage(id, type, page)?.let { return it.also(cub::remember) }
+         val network = when (id) {
+             "apple" -> 2552
+             "netflix" -> 213
+diff --git a/app/src/main/java/com/nuvio/capsule/PcoreDiscussion.kt b/app/src/main/java/com/nuvio/capsule/PcoreDiscussion.kt
+index c16ee5b..196369c 100644
+--- a/app/src/main/java/com/nuvio/capsule/PcoreDiscussion.kt
++++ b/app/src/main/java/com/nuvio/capsule/PcoreDiscussion.kt
+@@ -23,6 +23,7 @@ import okhttp3.Request
+ import okhttp3.MediaType.Companion.toMediaType
+ import okhttp3.RequestBody.Companion.toRequestBody
+ import kotlinx.coroutines.sync.withPermit
++import kotlinx.coroutines.sync.withLock
+ 
+ internal data class CubMessage(val id: Long, val author: String, val text: String,
+     val likes: Int, val spoiler: Boolean, val reply: Boolean)
+@@ -36,7 +37,7 @@ internal fun decodeDiscussion(payload: String, card: String, page: Int): CubThre
+         val id = item.text("id").toLongOrNull() ?: return
+         val body = item.text("comment").trim().take(6000)
+         if (body.isEmpty()) return
+-        val spoiler = hidden || item.flag("spoiler")
++        val spoiler = hidden || item.flag("spoiler") || spoilerMarkup.containsMatchIn(body)
+         val nick = item.text("nickname").take(48).takeUnless { it.isBlank() || '@' in it } ?: "Зритель"
+         messages += CubMessage(id,nick,body,item.text("liked").toIntOrNull() ?: 0,spoiler,reply)
+         if (!reply) item.rows("replies").take(40).forEach { append(it,true,spoiler) }
+@@ -60,7 +61,9 @@ private object CubDiscussions {
+         if (!refresh) pages.get(key)?.let { if (now - it.first < 180000L) return@withContext it.second }
+         for (host in listOf("cub.red","cub.black")) {
+             try {
+-                val response = client.read(Request.Builder().url("https://$host/api/discuss/get/$key/ru"), 768 * 1024L)
++                val response = withTimeoutOrNull(if (refresh) 2250L else 880L) {
++                    client.read(Request.Builder().url("https://$host/api/discuss/get/$key/ru"), 768 * 1024L)
++                } ?: continue
+                 return@withContext decodeDiscussion(response,card,page).also { pages.put(key,now to it) }
+             } catch (cancel: CancellationException) { throw cancel }
+             catch (_: Exception) { /* try the other public CUB endpoint */ }
+@@ -82,6 +85,8 @@ internal object PublicDiscussion {
+     private val client by lazy { PublicContentClient() }
+     private val threads = android.util.LruCache<String, Pair<Long, List<CubMessage>>>(10)
+     private val shows = android.util.LruCache<Int, JsonObject>(5)
++    private val guards = Array(12) { kotlinx.coroutines.sync.Mutex() }
++    private val filmIds = android.util.LruCache<Pair<String, Int>, Int>(128)
+     private val permits = kotlinx.coroutines.sync.Semaphore(2)
+ 
+     private suspend fun rpc(method: String, params: JsonObject): JsonElement {
+@@ -98,6 +103,8 @@ internal object PublicDiscussion {
+     }
+ 
+     private suspend fun movieId(name: String, year: Int): Int? {
++        val key = name to year
++        filmIds.get(key)?.let { return it }
+         val results = rpc("movies.GetCatalog", buildJsonObject {
+             putJsonObject("search") { put("query", name.take(150)); put("year", year) }
+             put("page", 0)
+@@ -108,7 +115,7 @@ internal object PublicDiscussion {
+         return results.mapNotNull { it.jsonObject["movie"] as? JsonObject }.filter {
+             it.text("year").toIntOrNull() == year && (normalize(it.text("title")) == title ||
+                 normalize(it.text("titleOriginal")) == title)
+-        }.singleOrNull()?.text("id")?.toIntOrNull()
++        }.singleOrNull()?.text("id")?.toIntOrNull()?.also { filmIds.put(key, it) }
+     }
+ 
+     private suspend fun episodeId(imdb: Int, season: Int, episode: Int): Int? {
+@@ -141,28 +148,34 @@ internal object PublicDiscussion {
+         return parseMyShows(response, field, target, source)
+     }
+ 
+-    private suspend fun optional(block: suspend () -> List<CubMessage>): List<CubMessage>? =
+-        try { withTimeoutOrNull(5900L) { block() } }
++    private suspend fun optional(limit: Long, block: suspend () -> List<CubMessage>): List<CubMessage>? =
++        try { withTimeoutOrNull(limit) { block() } }
+         catch (e: CancellationException) { throw e }
+         catch (_: Exception) { null }
+ 
+     suspend fun get(type: String, id: String, name: String, date: String?, external: String?,
+         season: Int?, episode: Int?, page: Int, refresh: Boolean): CubThread = withContext(Dispatchers.IO) {
+-        val key = "$type/$id/$season/$episode"
++        val key = "$type/$id/$season/$episode/$external/$date"
+         val movie = type.lowercase() in setOf("movie", "film")
+         val specific = !movie && season != null && episode != null
+         val year = date?.take(4)?.toIntOrNull()
+         val imdb = (external ?: id.takeIf { it.startsWith("tt") } ?: CapsuleSources.discussionImdb(type, id))
+             ?.removePrefix("tt")?.toIntOrNull()
+         val now = android.os.SystemClock.elapsedRealtime()
+-        val cached = threads.get(key)?.takeIf { !refresh && now - it.first < 300000L }?.second
++        // Cold requests run together. Coalesce concurrent opens of the same title,
++        // and never put a failed/partial response into the discussion cache.
+         val my = async {
+-            cached ?: optional {
+-                permits.withPermit { myShows(movie, name, year, imdb, season ?: 1, episode ?: 1) }
+-            }?.also { threads.put(key, now to it) }
++            optional(if (refresh || specific) 5200L else 2450L) {
++                guards[(key.hashCode() and Int.MAX_VALUE) % guards.size].withLock {
++                    val cached = threads.get(key)
++                    if (!refresh && cached != null && now - cached.first < 600000L) cached.second
++                    else permits.withPermit { myShows(movie, name, year, imdb, season ?: 1, episode ?: 1) }
++                        .also { if (it.isNotEmpty()) threads.put(key, now to it) }
++                }
++            }
+         }
+         var more = false
+-        val cub = if (specific) emptyList() else optional {
++        val cub = if (specific) emptyList() else optional(if (refresh) 4800L else 1800L) {
+             val result = CubDiscussions.get(type, id, page, refresh)
+             more = result.next
+             result.messages.map { it.copy(author = it.author + " · CUB") }
+@@ -180,6 +193,8 @@ internal object PublicDiscussion {
+     }
+ }
+ 
++private val spoilerMarkup = Regex("""(?iu)\[spoiler(?:=[^\]]*)?]|<spoiler(?:\s|>)|class=["']spoiler["']|>![\s\S]+?!<|(?:^|\n)\s*(?:спойлер|spoiler)\s*[:!]""")
++
+ internal fun parseMyShows(root: JsonObject, field: String, target: Int, source: String): List<CubMessage> =
+     root.rows("comments").asSequence().filter { row ->
+         row.text(field).toIntOrNull() == target && row.text("language") == "ru" &&
+@@ -192,8 +207,7 @@ internal fun parseMyShows(root: JsonObject, field: String, target: Int, source:
+         if (raw.isBlank()) return@mapNotNull null
+         val nick = (row["user"] as? JsonObject)?.text("login").orEmpty().take(40)
+             .takeUnless { it.isBlank() || '@' in it } ?: "Зритель"
+-        val spoiler = field == "episodeId" || row.flag("spoiler") || raw.contains("spoiler", true) ||
+-            raw.contains("спойлер", true) || raw.contains(">!")
++        val spoiler = row.flag("spoiler") || row.flag("isSpoiler") || spoilerMarkup.containsMatchIn(raw)
+         val text = if ('<' in raw) org.jsoup.Jsoup.parse(raw).text() else raw
+         CubMessage(-id, "$nick · $source", text, row.text("rating").toIntOrNull()?.coerceAtLeast(0) ?: 0,
+             spoiler, (row.text("parentId").toLongOrNull() ?: 0L) > 0L)
+diff --git a/app/src/main/java/com/nuvio/capsule/PcoreQuality.kt b/app/src/main/java/com/nuvio/capsule/PcoreQuality.kt
+index 05f3696..df59e9d 100644
+--- a/app/src/main/java/com/nuvio/capsule/PcoreQuality.kt
++++ b/app/src/main/java/com/nuvio/capsule/PcoreQuality.kt
+@@ -75,8 +75,10 @@ internal object PcoreQuality {
+     private suspend fun measure(http: SkazHttp,file: VideoServer): Long? =
+         try {
+             // A full timeout is a slow start. Unsupported probes return no estimate.
+-            val observed = withTimeoutOrNull(520L) { http.sample(file) ?: -1L } ?: 1_000_000L
+-            observed.takeIf { it > 0L }
++            val observed = withTimeoutOrNull(360L) { http.sample(file) ?: -1L } ?: 1_000_000L
++            observed.takeIf { it > 0L }?.also { bps ->
++                android.net.Uri.parse(file.url).host?.let { rates.put(it, SystemClock.elapsedRealtime() to bps) }
++            }
+         }
+         catch (cancel: CancellationException) { throw cancel }
+         catch (_: Exception) { null }
+@@ -196,12 +198,14 @@ internal object PcoreQuality {
+             if (state!=Player.STATE_BUFFERING || manual!=0 || !player.playWhenReady || player.isCurrentMediaItemLive) return
+             val ticket=generation
+             stall=scope.launch {
+-                delay(if (played) maxOf(1700L, 6500L - (now()-since)) else 5000L)
++                delay(if (played) maxOf(1300L, 5000L - (now()-since)) else 3400L)
+                 if (!live() || !player.playWhenReady || player.playbackState!=Player.STATE_BUFFERING ||
+                     ticket!=generation || manual!=0) return@launch
+                 val edition = group ?: return@launch
+                 val current = file ?: return@launch
+                 if (files.size <= 1) return@launch
++                // A rebuffer invalidates a recent fast estimate from this host.
++                android.net.Uri.parse(current.url).host?.let { rates.remove(it) }
+                 val fresh = measure(edition.http, current)
+                 if (!live() || ticket!=generation || manual!=0 || !player.playWhenReady ||
+                     player.playbackState!=Player.STATE_BUFFERING) return@launch
+diff --git a/app/src/main/java/com/nuvio/capsule/SkazHttp.kt b/app/src/main/java/com/nuvio/capsule/SkazHttp.kt
+index 605ab6e..50ebd36 100644
+--- a/app/src/main/java/com/nuvio/capsule/SkazHttp.kt
++++ b/app/src/main/java/com/nuvio/capsule/SkazHttp.kt
+@@ -83,15 +83,15 @@ internal class SkazHttp constructor(private val video: PublicVideoClient) : Skaz
+         if (target == null || !isPublicVideoUrl(target)) return null
+         return try {
+             val started = System.nanoTime()
+-            val reply = requestOnce(video.http,target,"*/*",stream.headers + ("Range" to "bytes=0-196607")) { r ->
++            val reply = requestOnce(video.http,target,"*/*",stream.headers + ("Range" to "bytes=0-98303")) { r ->
+                 val src = r.body?.source() ?: return@requestOnce null
+                 if (r.header("Content-Type").orEmpty().startsWith("text/")) return@requestOnce null
+                 // Stop on time as well as size. Slow lines rarely deliver
+                 // the full range within the start budget.
+                 var n = 0L
+                 val sink = okio.Buffer()
+-                while (n < 196608L && (n == 0L || System.nanoTime()-started < 265_000_000L)) {
+-                    val read = src.read(sink, minOf(8192L,196608L-n))
++                while (n < 98304L && (n == 0L || System.nanoTime()-started < 190_000_000L)) {
++                    val read = src.read(sink, minOf(8192L,98304L-n))
+                     if (read <= 0L) break
+                     n += read
+                     sink.clear()
+@@ -119,7 +119,8 @@ internal class SkazHttp constructor(private val video: PublicVideoClient) : Skaz
+                     // Reuse the bounded probe. Do not request renditions or video segments.
+                     // Inspect the bounded prefix already in flight. A live playlist
+                     // can remain open long after its first complete segment.
+-                    if (data.buffer.size < 1024L) data.request(1024L)
++                    // Never wait for another network packet just to classify a valid playlist.
++                    // Inspect the bytes returned with its signature, capped below.
+                     val manifest = start + data.readUtf8(minOf(16384L, data.buffer.size))
+                     rememberSegment(url,manifest)
+                     if (hasAdCue(manifest)) onAd()
+diff --git a/app/src/main/java/com/nuvio/capsule/SkazPlayback.kt b/app/src/main/java/com/nuvio/capsule/SkazPlayback.kt
+index 27056b1..526b401 100644
+--- a/app/src/main/java/com/nuvio/capsule/SkazPlayback.kt
++++ b/app/src/main/java/com/nuvio/capsule/SkazPlayback.kt
+@@ -170,10 +170,10 @@ internal class SkazPlayback constructor(
+                 if (index.origin !in origins || avoid(index.source.family)) return@collect emptyList()
+                 val tasks = index.forEpisode(identity.episode,fields)
+                 if (tasks.isEmpty()) return@collect emptyList()
+-                if (index !== saved.indexes.first()) delay(240L)
++                if (index !== saved.indexes.first()) delay(130L)
+                 val videos = sourceVideos(index.origin,index.source,4_200L,tasks)
+                 if (!denied.get() && videos.any { !it.hasAds() && it.voiceOrder() <= saved.voice &&
+-                    it.quality.selectionRank() >= saved.quality }) listOf(index to videos) else emptyList()
++                    (it.quality.selectionRank() >= saved.quality || it.quality.selectionRank() >= StreamQuality.Q720.rank) }) listOf(index to videos) else emptyList()
+             }
+             if (denied.get()) return null
+             found.firstOrNull()?.let { (index, videos) ->
+@@ -241,6 +241,9 @@ internal class SkazPlayback constructor(
+         private data class StreamPackage(val key: EditionKey, val files: List<VideoServer>,
+             val voice: Int, val preference: Int, val slow: Boolean)
+ 
++        // Bound concurrent CDN requests across all menus. Keep capacity for another
++        // provider even if the first one offers many variants of the same dub.
++        private val checks = kotlinx.coroutines.sync.Semaphore(5)
+         private val responseTimes = java.util.concurrent.ConcurrentHashMap<String, Long>()
+ 
+         private fun orderAutomatic(videos: List<VideoServer>): List<VideoServer> {
+@@ -417,7 +420,7 @@ internal class SkazPlayback constructor(
+             val replies = Channel<Pair<HttpUrl, JsonElement>?>(mirrors.size)
+             val calls = mirrors.mapIndexed { index, origin ->
+                 launch {
+-                    if (index > 0) delay(220)
++                    if (index > 0) delay(105L)
+                     val payload = request(origin, "/lite/events", fields + ("life" to "true"), 6500)
+                     val usable = when (payload) {
+                         is JsonArray -> true
+@@ -502,7 +505,7 @@ internal class SkazPlayback constructor(
+                             found = permits.withPermit {
+                                 if (denied.get()) emptyList() else {
+                                     val started = seasonNow()
+-                                    sourceVideos(origin, source, 7600L).also {
++                                    sourceVideos(origin, source, 9100L).also {
+                                         if (it.isNotEmpty()) responseTimes[source.family] = seasonNow() - started
+                                     }
+                                 }
+@@ -525,8 +528,8 @@ internal class SkazPlayback constructor(
+                         val better = running.any { !it.ad && !avoid(it.family) && possible(it.family) < bestOrder }
+                         when {
+                             bait && bestOrder > -4 && (better || listening) -> first + 2350L
+-                            better -> first + 720L
+-                            listening && bestOrder > 0 -> first + 460L
++                            better -> first + 380L
++                            listening && bestOrder > 0 -> first + 260L
+                             else -> 0L
+                         }
+                     } ?: 0L
+@@ -544,10 +547,10 @@ internal class SkazPlayback constructor(
+                     if (firstUsableAt == null) firstUsableAt = seasonNow()
+                     bestOrder = minOf(bestOrder, usable.minOf { it.order() })
+                     val grace = when {
+-                        usable.all { it.voiceOrder() >= 50 } -> 680L
+-                        usable.none { it.voiceOrder() <= 1 } -> 325L
+-                        bestOrder <= 0 -> 60L
+-                        bestOrder < 4 -> 160L
++                        usable.all { it.voiceOrder() >= 50 } -> 350L
++                        usable.none { it.voiceOrder() <= 1 } -> 190L
++                        bestOrder <= 0 -> 35L
++                        bestOrder < 4 -> 100L
+                         else -> 520L
+                     }
+                     deadline = minOf(deadline, seasonNow() + grace)
+@@ -569,8 +572,14 @@ internal class SkazPlayback constructor(
+             val resolved = withTimeoutOrNull(timeout) {
+                 val checked = mutableMapOf<HttpUrl, String?>()
+                 suspend fun inspect(candidate: Candidate): String? {
+-                    val mime = withTimeoutOrNull(2300L) {
+-                        io { http.inspect(candidate.url, candidate.headers) { adUrls.add(candidate.url.toString()) } }
++                    val mime = checks.withPermit {
++                        withTimeoutOrNull(3900L) {
++                            io {
++                                transientRead {
++                                    http.inspect(candidate.url, candidate.headers) { adUrls.add(candidate.url.toString()) }
++                                }
++                            }
++                        }
+                     }
+                     return mime?.takeIf { !downloadOnly || isDownloadableMime(it) }
+                 }
+@@ -597,20 +606,28 @@ internal class SkazPlayback constructor(
+                     .distinctBy { it.url }
+                     .take(12)
+                     .toList()
+-                for (batch in ranked.chunked(4)) {
++                // Start a low-bandwidth option alongside the top rendition.
++                // Do not spend the entire first probe window on 4K and 1440p.
++                val leader = ranked.firstOrNull()
++                val safe = if (leader == null || allSources || downloadOnly) null else ranked.firstOrNull {
++                    it.voice == leader.voice && it.quality in setOf(StreamQuality.Q720, StreamQuality.Q480, StreamQuality.Q360)
++                }
++                val queue = if (safe == null || leader == null || safe == leader) ranked
++                    else listOf(leader, safe) + ranked.filter { it != leader && it != safe }
++                for (batch in queue.chunked(4)) {
+                     if (!allSources && manualResults.isNotEmpty()) {
+                         val best = orderAutomatic(manualResults).first()
+                         val next = batch.first()
+                         if (best.url !in adUrls && (next.voiceRank > best.voiceOrder() ||
+                             (next.voiceRank == best.voiceOrder() && next.quality.selectionRank() <= best.rank()))) break
+                     }
+-                    val playable = PcoreCompletionRace.collectUntilDeadline(batch, 2450L, 4,
++                    val playable = PcoreCompletionRace.collectUntilDeadline(batch, 4200L, if (allSources) 3 else 2,
+                         grace = { hits: List<Pair<Candidate,String>> ->
+                             val bestCandidate = hits.firstOrNull()?.first
+                             when {
+                                 allSources || bestCandidate == null || bestCandidate.url.toString() in adUrls -> null
+-                                bestCandidate == batch.first() -> 115L
+-                                bestCandidate.voiceRank == batch.first().voiceRank -> 390L
++                                bestCandidate == batch.first() -> 90L
++                                bestCandidate.voiceRank == batch.first().voiceRank -> 220L
+                                 else -> null
+                             }
+                         }) { candidate ->
+@@ -683,7 +700,7 @@ internal class SkazPlayback constructor(
+                 val task = queue.minByOrNull { priority(it.voice) } ?: break
+                 queue.remove(task)
+                 if (!seen.add(task)) continue
+-                val menu = request(origin, task.url.toString(), task.fields, 2700) ?: continue
++                val menu = request(origin, task.url.toString(), task.fields, 3900) ?: continue
+                 val objectMenu = menu as? JsonObject
+                 if (objectMenu != null && (objectMenu.flag("rch") || "rch" in objectMenu && objectMenu["rch"] is JsonObject)) {
+                     bridge.set(true)
+@@ -806,6 +823,20 @@ internal class SkazPlayback constructor(
+             }
+         }
+ 
++        // Retry only an interrupted, idempotent read. Never retry a rejected
++        // login, an expired URL or a cancellation. The outer timeout covers both calls.
++        private suspend fun <T> transientRead(read: suspend () -> T): T {
++            try {
++                return read()
++            } catch (e: IOException) {
++                if (e is SkazHttpError && e.status !in setOf(408, 502, 503, 504)) throw e
++                if (e is javax.net.ssl.SSLException || e is java.net.ProtocolException || denied.get()) throw e
++                delay(140L)
++                if (denied.get()) throw e
++                return read()
++            }
++        }
++
+         private suspend fun request(origin: HttpUrl, raw: String, args: Map<String, String>, timeout: Long): JsonElement? {
+             val route = SkazRules.route(origin, raw) ?: return null
+             val url = route.newBuilder().apply {
+@@ -815,7 +846,7 @@ internal class SkazPlayback constructor(
+             }.build()
+             return withTimeoutOrNull(timeout) {
+                 try {
+-                    val body = http.menu(url)
++                    val body = transientRead { http.menu(url) }
+                     if (url.encodedPath in setOf("/lite/events", "/lifeevents") && body.trimStart().startsWith('<')) {
+                         unrecognizedCatalog.set(true)
+                         null
+diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/collection/SmartCollectionsScreen.kt b/app/src/main/java/com/nuvio/tv/ui/screens/collection/SmartCollectionsScreen.kt
+index d5877a6..531d67b 100644
+--- a/app/src/main/java/com/nuvio/tv/ui/screens/collection/SmartCollectionsScreen.kt
++++ b/app/src/main/java/com/nuvio/tv/ui/screens/collection/SmartCollectionsScreen.kt
+@@ -47,7 +47,6 @@ private data class ShelfReturn(
+     val watched: Set<String>
+ )
+ private val shelfPages = SmartPreviewCache<Pair<Int,String>,ProviderPage>()
+-private val shelfCovers = SmartPreviewCache<Pair<Int,String>,List<String>>()
+ private val shelfReturns = linkedMapOf<Long,ShelfReturn>()
+ private fun MetaPreview.returnKey() = type.toString() + ":" + id
+ 
+@@ -76,11 +75,7 @@ internal fun SmartCollectionsScreen(
+         if (androidx.compose.ui.platform.LocalConfiguration.current.locales[0].language == "ru") it.ru else it.en
+     }
+     val collectionBackground = MaterialTheme.colorScheme.background
+-    val previewPages = remember(profile) { linkedMapOf<String,ProviderPage>() }
+-    val painted = remember(profile) { linkedMapOf<String,androidx.compose.ui.graphics.painter.Painter>() }
+     // Artwork outlives the bounded cache of heavy first pages.
+-    val covers = remember(profile) { mutableStateMapOf<String,List<String>>() }
+-    val previewGate = remember { kotlinx.coroutines.sync.Semaphore(2) }
+ 
+     val goBack: () -> Unit = { if (selected != null) selected = null else onBack() }
+ 
+@@ -156,7 +151,7 @@ internal fun SmartCollectionsScreen(
+         resultsListState.layoutInfo.totalItemsCount
+     } }
+     LaunchedEffect(active?.key, next, loading, failed, lastVisible, totalRows, recap) {
+-        if (active != null && (!active.catalogKey.startsWith("cub-studio-") || lastVisible >= totalRows - 3) && (!recap || (visible.isNotEmpty() && totalRows > 8 && lastVisible > 0)) && providerShouldPrefetch(next,hits.size,lastVisible,totalRows,loading,failed)) {
++        if (active != null && (!active.catalogKey.startsWith("cub-studio-") || lastVisible >= totalRows - 5) && (!recap || (visible.isNotEmpty() && totalRows > 8 && lastVisible > 0)) && providerShouldPrefetch(next,hits.size,lastVisible,totalRows,loading,failed)) {
+             kotlinx.coroutines.delay(45)
+             if (!loading && !failed) request++
+         }
+@@ -165,18 +160,13 @@ internal fun SmartCollectionsScreen(
+         val shelf = active ?: return@LaunchedEffect
+         val offset = next ?: return@LaunchedEffect
+         if (restored != null && request == 0 && offset > 0) return@LaunchedEffect
+-        if (offset == 0 && failed) previewPages.remove(shelf.key)
+         loading = true
+         failed = false
+         try {
+-            val page = (if (offset == 0 && request == 0) previewPages[shelf.key] ?: shelfPages.get(profile to shelf.key) else null)
++            val page = (if (offset == 0 && request == 0) shelfPages.get(profile to shelf.key) else null)
+                 ?: withTimeoutOrNull(15_000) { shelf.load(offset) } ?: error("CATALOG_TIMEOUT")
+             if (offset == 0 && page.items.isNotEmpty()) {
+                 shelfPages.put(profile to shelf.key, page)
+-                if (covers[shelf.key].isNullOrEmpty()) {
+-                    covers[shelf.key] = coverUrls(shelf,page)
+-                    shelfCovers.put(profile to shelf.key, covers[shelf.key].orEmpty())
+-                }
+             }
+             val existing = hits.map { it.type to it.id }.toSet()
+             val fresh = page.items.distinctBy { it.type to it.id }.filterNot { (it.type to it.id) in existing }
+@@ -204,7 +194,7 @@ internal fun SmartCollectionsScreen(
+                 color = MaterialTheme.colorScheme.onBackground, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+             if (active != null) {
+                 Button(onClick = { recap = !recap }) {
+-                    Text(if (recap) "К подборке  ·  " + split.second.size else "Recap  ·  " + split.first.size)
++                    Text(if (recap) "К подборке  ·  " + split.second.size else "Просмотрено  ·  " + split.first.size)
+                 }
+             }
+         }
+@@ -235,30 +225,7 @@ internal fun SmartCollectionsScreen(
+                         items(entries.chunked(columns), key = { "shelf:"+it.first().key }) { row ->
+                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                 row.forEach { entry ->
+-                                    LaunchedEffect(profile, entry.key) {
+-                                        if (entry.catalogKey.startsWith("cub-studio-")) return@LaunchedEffect
+-                                        if (covers[entry.key].isNullOrEmpty()) {
+-                                            shelfCovers.get(profile to entry.key)?.let { covers[entry.key] = it }
+-                                        }
+-                                        if (covers[entry.key].isNullOrEmpty()) {
+-                                            kotlinx.coroutines.delay(75)
+-                                            previewGate.withPermit {
+-                                                if (covers[entry.key].isNullOrEmpty()) {
+-                                                    val page = try { withTimeoutOrNull(8100L) { entry.load(0) } }
+-                                                    catch (cancelled: CancellationException) { throw cancelled }
+-                                                    catch (_: Exception) { null }
+-                                                    if (page != null && page.items.isNotEmpty()) {
+-                                                        if (previewPages.size >= 16) previewPages.keys.firstOrNull()?.let { previewPages.remove(it) }
+-                                                        previewPages[entry.key] = page
+-                                                        shelfPages.put(profile to entry.key, page)
+-                                                        shelfCovers.put(profile to entry.key, coverUrls(entry,page))
+-                                                        covers[entry.key] = coverUrls(entry,page)
+-                                                    }
+-                                                }
+-                                            }
+-                                        }
+-                                    }
+-                                    ShelfArt(entry,covers[entry.key].orEmpty(),Modifier.weight(1f),painted,profile) {
++                                    ShelfArt(entry, Modifier.weight(1f)) {
+                                         selected = entry.key
+                                     }
+                                 }
+@@ -281,7 +248,7 @@ internal fun SmartCollectionsScreen(
+                 when {
+                     loading -> item { Text(stringResource(R.string.pcore_curated_loading)) }
+                     failed -> item { Button(onClick = { request++ }) { Text(stringResource(R.string.pcore_curated_retry)) } }
+-                    visible.isEmpty() && hits.isNotEmpty() -> item { Text(if (recap) "Среди загруженных карточек пока нет просмотренных" else "Всё просмотренное в Recap") }
++                    visible.isEmpty() && hits.isNotEmpty() -> item { Text(if (recap) "Среди загруженных карточек пока нет просмотренных" else "Всё в разделе «Просмотрено»") }
+                 }
+                 when {
+                     loading || failed -> Unit
+@@ -305,30 +272,22 @@ private fun ProviderPoster(item: MetaPreview, focus: androidx.compose.ui.focus.F
+ 
+ 
+ 
+-private fun coverUrls(entry: ProviderShelf, page: ProviderPage): List<String> {
+-    val cards = page.items.take(12)
+-    val offset = (entry.key.hashCode() and Int.MAX_VALUE) % cards.size.coerceAtLeast(1)
+-    return (cards.drop(offset) + cards.take(offset)).flatMap { card ->
+-        listOfNotNull(card.background, card.poster)
+-    }.filter { it.isNotBlank() }.distinct().take(5)
+-}
++private val illustratedShelves = setOf(
++    "apple-movie", "apple-series", "ivi-movie", "ivi-series", "netflix-movie", "netflix-series", "hbo-movie", "hbo-series",
++    "disney-movie", "disney-series", "prime-movie", "prime-series", "documentary-movie", "family-movie", "adventure-movie", "tv-series",
++    "popular-movie", "popular-series", "ru-movie", "ru-series", "new-movie", "new-series", "top-movie", "top-series",
++    "comedy-series", "crime-series", "action-movie", "animation-movie", "drama-series", "mystery-series", "scifi-movie", "horror-movie",
++    "animation-series", "anime-movie", "anime-series", "comedy-movie", "drama-movie", "detective-movie", "scifi-series", "general-movie"
++)
+ 
+ @Composable
+-private fun ShelfArt(entry: ProviderShelf, urls: List<String>, modifier: Modifier,
+-    painted: MutableMap<String,androidx.compose.ui.graphics.painter.Painter>, profile: Int, onClick: () -> Unit) {
+-    var cover by remember(entry.key, urls) {
+-        mutableIntStateOf(urls.indexOfFirst { it in painted }.coerceAtLeast(0))
+-    }
+-    val cacheScope = rememberCoroutineScope()
+-    var retried by remember(entry.key, urls) { mutableStateOf(false) }
+-    LaunchedEffect(cover, urls) {
+-        if (urls.isNotEmpty() && cover >= urls.size && !retried) {
+-            kotlinx.coroutines.delay(1200)
+-            retried = true
+-            cover = 0
+-        }
++private fun ShelfArt(entry: ProviderShelf, modifier: Modifier, onClick: () -> Unit) {
++    val url = remember(entry.key) {
++        val name = entry.catalogKey.removePrefix("cub-").removePrefix("studio-")
++        val kind = if (entry.type == "movie") "movie" else "series"
++        val asset = "$name-$kind".takeIf { it in illustratedShelves } ?: "general-movie"
++        "file:///android_asset/pcore_shelves/$asset.webp"
+     }
+-    val url = urls.getOrNull(cover)
+     val context = androidx.compose.ui.platform.LocalContext.current
+     val imageModel = remember(context, url) { coil3.request.ImageRequest.Builder(context).data(url).size(540,300).build() }
+     val shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp)
+@@ -336,13 +295,13 @@ private fun ShelfArt(entry: ProviderShelf, urls: List<String>, modifier: Modifie
+     val leaf = remember(entry.key) { androidx.compose.ui.focus.FocusRequester() }
+     var focused by remember(entry.key) { mutableStateOf(false) }
+     val lift = androidx.compose.animation.core.animateFloatAsState(
+-        targetValue = if (focused) 1.034f else 1f,
++        targetValue = if (focused) 1.025f else 1f,
+         animationSpec = androidx.compose.animation.core.tween(if (focused) 155 else 120),
+         label = "shelfLift"
+     )
+-    val heading = entry.title
++    val heading = entry.title.replace(" · ", "  ·  ")
+     val scrim = remember { Brush.verticalGradient(0f to Color.Transparent,
+-        0.35f to Color.Black.copy(alpha = 0.07f), 1f to Color.Black.copy(alpha = 0.88f)) }
++        0.38f to Color.Black.copy(alpha = 0.03f), 1f to Color.Black.copy(alpha = 0.84f)) }
+ 
+     Box(
+         modifier.aspectRatio(1.94f)
+@@ -362,47 +321,10 @@ private fun ShelfArt(entry: ProviderShelf, urls: List<String>, modifier: Modifie
+             .onFocusChanged { focused = it.isFocused }
+             .clickable(onClick = onClick)
+     ) {
+-        if (entry.catalogKey.startsWith("cub-studio-")) {
+-            val tint = when (entry.catalogKey.removePrefix("cub-studio-")) {
+-                "ivi" -> Color(0xFF92244D)
+-                "netflix" -> Color(0xFF8B1F26)
+-                "disney" -> Color(0xFF135C70)
+-                "prime" -> Color(0xFF165592)
+-                "hbo" -> Color(0xFF543885)
+-                else -> Color(0xFF585C64)
+-            }
+-            Box(Modifier.matchParentSize().background(Brush.linearGradient(listOf(tint,Color(0xFF111216))))) {
+-                Text(heading.substringBefore(" · "), modifier = Modifier.align(androidx.compose.ui.Alignment.Center)
+-                    .padding(bottom = 14.dp), color = Color.White, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
+-                    fontSize = 21.sp, letterSpacing = (-0.6).sp, maxLines = 1)
+-                Text(if (entry.type == "movie") "Фильмы" else "Сериалы",
+-                    modifier = Modifier.align(androidx.compose.ui.Alignment.Center).padding(top = 32.dp),
+-                    color = Color.White.copy(alpha = 0.78f), fontSize = 12.sp)
+-            }
+-            return@Box
+-        }
+-        if (url != null) {
+-            key(url) {
+-                val cached = painted[url]
+-                if (cached != null) {
+-                    androidx.compose.foundation.Image(cached, null, modifier = Modifier.matchParentSize(), contentScale = ContentScale.Crop)
+-                } else coil3.compose.AsyncImage(
+-                    model = imageModel,
+-                    contentDescription = null,
+-                    modifier = Modifier.matchParentSize(),
+-                    alignment = androidx.compose.ui.Alignment.Center,
+-                    contentScale = ContentScale.Crop,
+-                    onSuccess = { success ->
+-                        painted[url] = success.painter
+-                        while (painted.size > 10) painted.remove(painted.keys.first())
+-                        if (cover > 0) cacheScope.launch {
+-                            shelfCovers.put(profile to entry.key, listOf(url) + urls.filterNot { it == url })
+-                        }
+-                    },
+-                    onError = { if (urls.getOrNull(cover) == url) cover++ }
+-                )
+-            }
+-        }
++        coil3.compose.AsyncImage(
++            model = imageModel, contentDescription = null,
++            modifier = Modifier.matchParentSize(), contentScale = ContentScale.Crop
++        )
+         Box(Modifier.matchParentSize().background(scrim))
+         Text(heading, modifier = Modifier.align(androidx.compose.ui.Alignment.BottomStart)
+             .fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
+diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/detail/MetaDetailsScreen.kt b/app/src/main/java/com/nuvio/tv/ui/screens/detail/MetaDetailsScreen.kt
+index 741d483..2b7fb4d 100644
+--- a/app/src/main/java/com/nuvio/tv/ui/screens/detail/MetaDetailsScreen.kt
++++ b/app/src/main/java/com/nuvio/tv/ui/screens/detail/MetaDetailsScreen.kt
+@@ -1386,11 +1386,19 @@ private fun MetaDetailsContent(
+     }
+ 
+     var revealed by remember(meta.id) { mutableStateOf(false) }
+-    LaunchedEffect(meta.id, preparedRows != null) {
+-        if (preparedRows == null) kotlinx.coroutines.delay(150L)
++    var rowsReady by remember(meta.id) { mutableStateOf(false) }
++    val waitingForDiscussion = shouldShowCommentsSection && commentsCurrentPage == 0 && commentsError == null
++    LaunchedEffect(meta.id) {
++        kotlinx.coroutines.delay(150L)
++        rowsReady = true
++        // Keep the play button reachable even if both discussion hosts stall.
++        kotlinx.coroutines.delay(2450L)
+         revealed = true
+     }
+-    if (!revealed && preparedRows == null) {
++    LaunchedEffect(meta.id, waitingForDiscussion, rowsReady, preparedRows != null) {
++        if (!waitingForDiscussion && (rowsReady || preparedRows != null)) revealed = true
++    }
++    if (!revealed) {
+         DetailLoadingBackdrop(heroBackdropUrl ?: meta.backdropUrl)
+         return
+     }
+diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/player/PlayerMediaSourceFactory.kt b/app/src/main/java/com/nuvio/tv/ui/screens/player/PlayerMediaSourceFactory.kt
+index b083fd5..ace1951 100644
+--- a/app/src/main/java/com/nuvio/tv/ui/screens/player/PlayerMediaSourceFactory.kt
++++ b/app/src/main/java/com/nuvio/tv/ui/screens/player/PlayerMediaSourceFactory.kt
+@@ -1199,11 +1199,13 @@ private class PlayerLoadErrorHandlingPolicy : DefaultLoadErrorHandlingPolicy(6)
+                 return androidx.media3.common.C.TIME_UNSET
+             }
+         }
+-        val timeout = loadErrorInfo.exception.findCause<SocketTimeoutException>() != null
++        if (httpException?.responseCode == 429) return 3000L
++        val timeout = loadErrorInfo.exception.findCause<SocketTimeoutException>() != null ||
++            httpException?.responseCode in listOf(408, 502, 503, 504)
+         return if (timeout) {
+             when (loadErrorInfo.errorCount) {
+-                1 -> 750L
+-                2 -> 1500L
++                1 -> 350L
++                2 -> 900L
+                 else -> 3000L
+             }
+         } else super.getRetryDelayMsFor(loadErrorInfo)
+diff --git a/app/src/test/java/com/nuvio/capsule/SourceOrderTest.kt b/app/src/test/java/com/nuvio/capsule/SourceOrderTest.kt
+index aa91f8f..5bcc76c 100644
+--- a/app/src/test/java/com/nuvio/capsule/SourceOrderTest.kt
++++ b/app/src/test/java/com/nuvio/capsule/SourceOrderTest.kt
+@@ -3,6 +3,7 @@ package com.nuvio.capsule
+ import kotlinx.coroutines.*
+ import okhttp3.HttpUrl
+ import org.junit.Test
++import kotlinx.serialization.json.*
+ 
+ class SourceOrderTest {
+     private suspend fun play(order:List<String>,series:Boolean,high:Boolean=false,episode:Int=1,promo:Boolean=false,id:Int=43210): String {
+@@ -46,3 +47,38 @@ class SourceOrderTest {
+         check(play(sources,false,id=54234)=="Alloha")
+     }
+ }
++
++class PlaybackRecoveryTest {
++ @org.junit.Test fun spoilers(){
++   for ((txt,expected) in listOf("Без спойлеров" to false, "спойлеры не люблю" to false, "Очень крутой финал" to false, "[spoiler]тайна[/spoiler]" to true,"Спойлер: финал" to true,"отметка" to true)){
++    val row=buildJsonObject { put("id",1);put("episodeId",2); put("comment",txt);put("language","ru");put("spoiler",txt=="отметка");put("statusId",1) }
++    val res=parseMyShows(buildJsonObject { put("comments",JsonArray(listOf(row))) },"episodeId",2,"MyShows")
++    check(res.single().spoiler==expected){txt}
++   }
++ }
++ private class Fake(val error:Int):SkazMediaTransport {
++    var menus=0
++    var probes=0
++    override suspend fun menu(url:HttpUrl,limit:Long):String {
++        if(url.encodedPath=="/lite/events") return """[{"name":"Alloha","url":"/lite/alloha"}]"""
++        menus++
++        if(menus==1 && error>0)throw SkazHttpError(error)
++        return """{"method":"play","voice_name":"Дубляж","quality":{"2160p":"/max.m3u8","1080p":"/hd.m3u8","480p":"/sd.m3u8"}}"""
++    }
++    override suspend fun probe(url:HttpUrl,headers:Map<String,String>):String {
++        if(url.encodedPath!="/sd.m3u8")delay(5000)
++        if(++probes==1)throw java.io.IOException("network lost")
++        return "application/x-mpegURL"
++    }
++ }
++ private suspend fun run(f:Fake)=SkazPlayback.Resolver(f,CapsuleSecrets.Account("fake","test"),MediaIdentity(2222,"movie",title="sample"),kids=false,heightCap=2160,preferResolution=true,origins=SkazRules.mirrors.take(1)).find()
++ @org.junit.Test fun slowHighAndRetry()=runBlocking {
++   val f=Fake(503)
++   val result=withTimeout(1800L){run(f)}
++   check(result.first().quality==StreamQuality.Q480 && f.probes==2 && f.menus==2)
++ }
++ @org.junit.Test fun permanentErrorNotRetried()=runBlocking {
++   val f=Fake(403)
++   check(run(f).isEmpty() && f.menus==1 && f.probes==0)
++ }
++}

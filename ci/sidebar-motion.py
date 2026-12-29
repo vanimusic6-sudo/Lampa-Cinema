@@ -227,3 +227,15 @@ with zipfile.ZipFile(Path(__file__).with_name("avatars56.zip")) as art:
     for i in range(16):
         name = f"p{i:02d}.webp"
         (Path(sys.argv[1]) / "app/src/main/assets/pcore_avatars" / name).write_bytes(art.read(name))
+
+import hashlib, io
+changes = Path(__file__).with_name("pcore57.patch").resolve()
+subprocess.run(["patch", "--batch", "--fuzz=0", "--forward", "-p1", "-i", str(changes)], cwd=Path(sys.argv[1]), check=True)
+payload = b"".join(changes.with_name(f"catalog57.zip.part{i:02d}").read_bytes() for i in range(6))
+if hashlib.sha256(payload).hexdigest() != "89f91bba4251110c8f077340ba38579c337a7fd51a424637fd6c9cca93a814d3":
+    raise RuntimeError("Incomplete Pcore studio assets")
+with zipfile.ZipFile(io.BytesIO(payload)) as art:
+    for asset in art.namelist():
+        if not asset.startswith(("pcore_shelves/", "pcore_studios/")) or ".." in asset:
+            raise ValueError("Unexpected studio asset")
+        art.extract(asset, Path(sys.argv[1]) / "app/src/main/assets")
