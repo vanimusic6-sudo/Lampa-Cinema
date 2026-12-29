@@ -13,6 +13,58 @@ index 398b1d1..cf820f1 100644
  
          buildConfigField("String", "PARENTAL_GUIDE_API_URL", "\"${localProperties.getProperty("PARENTAL_GUIDE_API_URL", "")}\"")
          buildConfigField("String", "INTRODB_API_URL", "\"${localProperties.getProperty("INTRODB_API_URL", "https://api.introdb.app").ifBlank { "https://api.introdb.app" }}\"")
+diff --git a/app/src/main/java/com/nuvio/capsule/CapsuleSources.kt b/app/src/main/java/com/nuvio/capsule/CapsuleSources.kt
+index a63d117..e6dd253 100644
+--- a/app/src/main/java/com/nuvio/capsule/CapsuleSources.kt
++++ b/app/src/main/java/com/nuvio/capsule/CapsuleSources.kt
+@@ -986,7 +986,7 @@ internal class CapsuleSources private constructor(context: Context, private val
+         val clean = if (freeGuy) "Главный герой" else query.trim().take(180)
+         val words = searchWords(clean)
+         val keywords = SearchQueryPlanner.keywords(clean)
+-        val key = type to clean.lowercase().replace('ё', 'е')
++        val key = type to clean.lowercase().replace('ё', 'е').replace(Regex("""\s+""")," ")
+         titleSearchCache.get(key)?.takeIf { android.os.SystemClock.elapsedRealtime() - it.time < 240_000L }
+             ?.let { return@supervisorScope it.items }
+ 
+@@ -1000,13 +1000,19 @@ internal class CapsuleSources private constructor(context: Context, private val
+                 if (provider == 0) optional { cub.search(type, term, 1) }.orEmpty()
+                 else titleHits(type, tmdb("search/$type", mapOf("query" to term))?.rows("results").orEmpty())
+             }
++        val localMatches = cub.nearby(type, keywords)
++        // A known exact title already gives us a usable row, but still allow
++        // both catalogues to supply remakes, namesakes and missing artwork.
++        val knownExact = localMatches.any(::exact)
+         val directRequests = async {
+             PcoreCompletionRace.collectUntilDeadline(
+-                listOf(0, 1), 3_300L, 2,
+-                grace = { hits: List<AnimeDto> -> if (hits.any(::exact)) 145L else null }
++                listOf(0, 1), if (knownExact) 580L else 3_300L, 2,
++                grace = { hits: List<AnimeDto> -> if (hits.any(::exact)) 95L else null }
+             ) { provider -> lookup(if (freeGuy && provider == 1) "Free Guy" else clean, provider) }
+         }
+         val publicTitles=async {
++            // Avoid sending a third search for an immediately available hit.
++            kotlinx.coroutines.delay(170L)
+             withTimeoutOrNull(6500) {
+                 optional { PcorePublicTitleSearch.find(type,clean) }.orEmpty().flatMap { entry ->
+                     val row=buildJsonObject {
+@@ -1054,7 +1060,6 @@ internal class CapsuleSources private constructor(context: Context, private val
+                 }.orEmpty()
+             }
+         }
+-        val localMatches = cub.nearby(type, keywords)
+         val direct = mergeTitleHits(directRequests.await() + localMatches)
+         val fullMatch = direct.any(::exact) || freeGuy
+         val local = localCharacterHits(type, keywords)
+@@ -1086,7 +1091,7 @@ internal class CapsuleSources private constructor(context: Context, private val
+         } else emptyList()
+         val publicMatches = if ((fullMatch || direct.isNotEmpty() || extended.isNotEmpty()) && !publicTitles.isCompleted) {
+             // Do not hold an exact localised hit behind the optional title mirror.
+-            val extra = withTimeoutOrNull(if (fullMatch) 90L else 420L) { optional { publicTitles.await() } }
++            val extra = if (fullMatch) null else withTimeoutOrNull(350L) { optional { publicTitles.await() } }
+             publicTitles.cancel()
+             extra.orEmpty()
+         } else optional { publicTitles.await() }.orEmpty()
 diff --git a/app/src/main/java/com/nuvio/capsule/PcoreDiscussion.kt b/app/src/main/java/com/nuvio/capsule/PcoreDiscussion.kt
 new file mode 100644
 index 0000000..cc1b9e1
@@ -285,10 +337,10 @@ index 0000000..ff9d0fb
 +}
 diff --git a/app/src/main/java/com/nuvio/capsule/PcoreQuality.kt b/app/src/main/java/com/nuvio/capsule/PcoreQuality.kt
 new file mode 100644
-index 0000000..cad3577
+index 0000000..3d4c027
 --- /dev/null
 +++ b/app/src/main/java/com/nuvio/capsule/PcoreQuality.kt
-@@ -0,0 +1,215 @@
+@@ -0,0 +1,219 @@
 +package com.nuvio.capsule
 +
 +import android.os.SystemClock
@@ -333,7 +385,11 @@ index 0000000..cad3577
 +    private fun VideoServer.height() = PcoreRates.height(quality)
 +    private fun label(height: Int) = if (height == 2160) "4K" else if (height > 0) "${height}p" else "Авто"
 +    private suspend fun measure(http: SkazHttp,file: VideoServer): Long? =
-+        try { withTimeoutOrNull(520L) { http.sample(file) } }
++        try {
++            // A full timeout is a slow start. Unsupported probes return no estimate.
++            val observed = withTimeoutOrNull(520L) { http.sample(file) ?: -1L } ?: 1_000_000L
++            observed.takeIf { it > 0L }
++        }
 +        catch (cancel: CancellationException) { throw cancel }
 +        catch (_: Exception) { null }
 +
@@ -342,7 +398,7 @@ index 0000000..cad3577
 +        var selected = found.first()
 +        for (batch in choices.values) {
 +            val files = batch.distinctBy { it.height() }.sortedByDescending { it.height() }
-+            val rate = if (manual || selected !in batch) null else measure(http,files.first())
++            val rate = if (manual || files.size < 2 || selected !in batch) null else measure(http,files.first())
 +            val edition = Edition(files,http,rate,SystemClock.elapsedRealtime())
 +            batch.forEach { catalog.put(it.url,edition) }
 +            if (!manual && selected in batch) {
@@ -442,9 +498,9 @@ index 0000000..cad3577
 +            if (state!=Player.STATE_BUFFERING || manual!=0 || !player.playWhenReady || player.isCurrentMediaItemLive) return
 +            val ticket=generation
 +            stall=scope.launch {
-+                delay(if (played) 1700L else 5000L)
++                delay(if (played) maxOf(1700L, 6500L - (now()-since)) else 5000L)
 +                if (!live() || !player.playWhenReady || player.playbackState!=Player.STATE_BUFFERING ||
-+                    ticket!=generation || manual!=0 || (played && now()-since<6500L)) return@launch
++                    ticket!=generation || manual!=0) return@launch
 +                val fresh=measure(group.http,file)
 +                if (!live() || ticket!=generation || manual!=0 || !player.playWhenReady ||
 +                    player.playbackState!=Player.STATE_BUFFERING) return@launch
@@ -505,7 +561,7 @@ index 0000000..cad3577
 +    }
 +}
 diff --git a/app/src/main/java/com/nuvio/capsule/SkazHttp.kt b/app/src/main/java/com/nuvio/capsule/SkazHttp.kt
-index a141133..133fd3a 100644
+index a141133..e8bf5fd 100644
 --- a/app/src/main/java/com/nuvio/capsule/SkazHttp.kt
 +++ b/app/src/main/java/com/nuvio/capsule/SkazHttp.kt
 @@ -4,6 +4,7 @@ import kotlinx.coroutines.suspendCancellableCoroutine
@@ -527,7 +583,7 @@ index a141133..133fd3a 100644
  }
  
  internal interface SkazMediaTransport {
-@@ -60,6 +63,36 @@ internal class SkazHttp constructor(private val video: PublicVideoClient) : Skaz
+@@ -60,6 +63,44 @@ internal class SkazHttp constructor(private val video: PublicVideoClient) : Skaz
              is Reply.Redirect -> throw IOException("Unexpected video relay redirect")
          }
  
@@ -552,10 +608,18 @@ index a141133..133fd3a 100644
 +            val reply = requestOnce(video.http,target,"*/*",stream.headers + ("Range" to "bytes=0-196607")) { r ->
 +                val src = r.body?.source() ?: return@requestOnce null
 +                if (r.header("Content-Type").orEmpty().startsWith("text/")) return@requestOnce null
-+                src.request(196608)
-+                val n = minOf(196608L,src.buffer.size)
++                // Stop on time as well as size. Slow lines rarely deliver
++                // the full range within the start budget.
++                var n = 0L
++                val sink = okio.Buffer()
++                while (n < 196608L && (n == 0L || System.nanoTime()-started < 265_000_000L)) {
++                    val read = src.read(sink, minOf(8192L,196608L-n))
++                    if (read <= 0L) break
++                    n += read
++                    sink.clear()
++                }
 +                val ms = ((System.nanoTime()-started)/1000000).coerceAtLeast(1)
-+                if (n < 32768) null else n * 8000L / ms
++                if (n < 8192L) null else n * 8000L / ms
 +            }
 +            when (reply) { is Reply.Data -> reply.value; is Reply.Redirect -> null }
 +        } catch (io: IOException) { null }
@@ -564,7 +628,7 @@ index a141133..133fd3a 100644
      override suspend fun probe(url: HttpUrl, headers: Map<String, String>): String? =
          inspect(url, headers) {}
  
-@@ -75,7 +108,9 @@ internal class SkazHttp constructor(private val video: PublicVideoClient) : Skaz
+@@ -75,7 +116,9 @@ internal class SkazHttp constructor(private val video: PublicVideoClient) : Skaz
                  start.startsWith("#EXTM3U") -> {
                      // Reuse the bounded probe. Do not request renditions or video segments.
                      data.request(16384)
@@ -934,7 +998,7 @@ index e4bae16..0fc27aa 100644
          value = "До ${MediaNetworkSettings.qualityLabel(height)}",
          onClick = { showQualityDialog(context) { height = it } },
 diff --git a/app/src/main/res/values-ru/strings.xml b/app/src/main/res/values-ru/strings.xml
-index 1836dfb..d47dc1b 100644
+index 1836dfb..211d045 100644
 --- a/app/src/main/res/values-ru/strings.xml
 +++ b/app/src/main/res/values-ru/strings.xml
 @@ -751,7 +751,7 @@
@@ -1000,15 +1064,6 @@ index 1836dfb..d47dc1b 100644
  
      <!-- Debug -->
      <string name="debug_signin_success">Вход успешно выполнен</string>
-@@ -1879,7 +1879,7 @@
-     <string name="licenses_attributions_section_app">ЛИЦЕНЗИЯ ПРИЛОЖЕНИЯ</string>
-     <string name="licenses_attributions_section_data">ДАННЫЕ И СЕРВИСЫ</string>
-     <string name="licenses_attributions_section_playback">ЛИЦЕНЗИИ ВОСПРОИЗВЕДЕНИЯ ANDROID</string>
--    <string name="licenses_attributions_nuvio_title">Nuvio TV</string>
-+    <string name="licenses_attributions_nuvio_title">Pcore TV</string>
-     <string name="licenses_attributions_nuvio_body">Исходный код и условия лицензии доступны в репозитории проекта. Лицензировано под GNU General Public License v3.0.</string>
-     <string name="licenses_attributions_tmdb_title">The Movie Database (TMDB)</string>
-     <string name="licenses_attributions_tmdb_body">Nuvio использует API TMDB для метаданных фильмов и ТВ, иллюстраций, трейлеров, актёров, производственных деталей, коллекций и рекомендаций. Этот продукт использует API TMDB, но не одобрен и не сертифицирован TMDB.</string>
 @@ -1895,7 +1895,7 @@
      <string name="licenses_attributions_mdblist_body">Nuvio использует MDBList для рейтингов и данных внешних провайдеров оценок. Nuvio не аффилирован с MDBList и не одобрен им.</string>
      <string name="licenses_attributions_introdb_title">IntroDB</string>
@@ -1383,3 +1438,57 @@ index 58d6d80..2174d3e 100644
          assertEquals(StreamQuality.Q2160, SkazRules.quality("4К HDR"))
          assertTrue(SkazRules.voiceRank("RHS") < SkazRules.voiceRank("LostFilm"))
          assertTrue(SkazRules.voiceRank("Rezka") < SkazRules.voiceRank("Rezka 18+"))
+diff --git a/app/src/test/java/com/nuvio/capsule/SourceOrderTest.kt b/app/src/test/java/com/nuvio/capsule/SourceOrderTest.kt
+new file mode 100644
+index 0000000..40f70de
+--- /dev/null
++++ b/app/src/test/java/com/nuvio/capsule/SourceOrderTest.kt
+@@ -0,0 +1,48 @@
++package com.nuvio.capsule
++
++import kotlinx.coroutines.*
++import okhttp3.HttpUrl
++import org.junit.Test
++
++class SourceOrderTest {
++    private suspend fun play(order:List<String>,series:Boolean,high:Boolean=false,episode:Int=1,promo:Boolean=false,id:Int=43210): String {
++        val menus=order.associate { name ->
++            val fields=if(series) """"s":1,"e":$episode,""" else ""
++            val quality=if(high) "2160p" else "1080p"
++            val ad=if(promo&&name=="Alloha") """"pre_roll":true,""" else ""
++            "/lite/$name" to """{${fields}${ad}"method":"play","voice_name":"Дубляж","quality":{"$quality":"/$name.m3u8"}}"""
++        }
++        val fake=object:SkazMediaTransport {
++            override suspend fun menu(url:HttpUrl,limit:Long):String {
++                val path=url.encodedPath
++                if (path=="/lite/events")return order.joinToString(",","[","]"){ """{"name":"$it","url":"/lite/$it"}""" }
++                delay(25L)
++                return menus.getValue(path)
++            }
++            override suspend fun probe(url:HttpUrl,headers:Map<String,String>):String = "application/x-mpegURL"
++        }
++        val result=SkazPlayback.Resolver(fake,CapsuleSecrets.Account("test@example.org","testuid"),
++            MediaIdentity(id,if(series)"tv" else "movie",title="Example",episode=episode),
++            kids=false,heightCap=if(high)2160 else 1080,preferResolution=true,origins=SkazRules.mirrors.take(1)).find()
++        return result.first().name.substringBefore(" · ")
++    }
++    @Test fun seriesPriority()=runBlocking{
++        val sources=listOf("Alloha","Filmix","KinoPub","Rezka","Vibix")
++        for(i in sources.indices) check(play(sources.drop(i).reversed(),true)==sources[i])
++    }
++    @Test fun moviesPriority()=runBlocking{
++        val sources=listOf("Alloha","Filmix","Rezka","KinoPub","Vibix")
++        for(i in sources.indices) check(play(sources.drop(i).reversed(),false)==sources[i])
++    }
++    @Test fun uhdPriority()=runBlocking{
++        val sources=listOf("MirKinoZ","Filmix","Alloha","Rezka","KinoPub","Vibix")
++        for(i in sources.indices) check(play(sources.drop(i).reversed(),false,true)==sources[i])
++    }
++    @Test fun adHistoryScope()=runBlocking{
++        val sources=listOf("Alloha","Filmix")
++        check(play(sources,true,promo=true,id=54234)=="Filmix")
++        check(play(sources,true,episode=2,id=54234)=="Filmix")
++        check(play(sources,true,episode=2,id=54235)=="Alloha")
++        check(play(sources,false,id=54234)=="Alloha")
++    }
++}
