@@ -51,7 +51,7 @@ index a932e9e..72b4a9b 100644
              "apple" -> 2552
              "netflix" -> 213
 diff --git a/app/src/main/java/com/nuvio/capsule/PcoreDiscussion.kt b/app/src/main/java/com/nuvio/capsule/PcoreDiscussion.kt
-index c16ee5b..196369c 100644
+index c16ee5b..8056b3a 100644
 --- a/app/src/main/java/com/nuvio/capsule/PcoreDiscussion.kt
 +++ b/app/src/main/java/com/nuvio/capsule/PcoreDiscussion.kt
 @@ -23,6 +23,7 @@ import okhttp3.Request
@@ -71,19 +71,39 @@ index c16ee5b..196369c 100644
          val nick = item.text("nickname").take(48).takeUnless { it.isBlank() || '@' in it } ?: "Зритель"
          messages += CubMessage(id,nick,body,item.text("liked").toIntOrNull() ?: 0,spoiler,reply)
          if (!reply) item.rows("replies").take(40).forEach { append(it,true,spoiler) }
-@@ -60,7 +61,9 @@ private object CubDiscussions {
+@@ -46,7 +47,7 @@ internal fun decodeDiscussion(payload: String, card: String, page: Int): CubThre
+ }
+ 
+ private object CubDiscussions {
+-    private val client by lazy { PublicContentClient() }
++    private val client by lazy { PublicContentClient(8L) }
+     private val pages = android.util.LruCache<String,Pair<Long,CubThread>>(18)
+     suspend fun get(type: String, id: String, page: Int, refresh: Boolean): CubThread = withContext(Dispatchers.IO) {
+         val movie = type.lowercase() in setOf("movie","film")
+@@ -58,9 +59,16 @@ private object CubDiscussions {
+         val key = "$card/$page"
+         val now = android.os.SystemClock.elapsedRealtime()
          if (!refresh) pages.get(key)?.let { if (now - it.first < 180000L) return@withContext it.second }
++        if (!refresh && page > 1) {
++            val prior = pages.get("$card/${page-1}")
++            if (prior != null && !prior.second.next && now - prior.first < 180000L)
++                return@withContext CubThread(emptyList(),false)
++        }
          for (host in listOf("cub.red","cub.black")) {
              try {
 -                val response = client.read(Request.Builder().url("https://$host/api/discuss/get/$key/ru"), 768 * 1024L)
-+                val response = withTimeoutOrNull(if (refresh) 2250L else 880L) {
++                val response = withTimeoutOrNull(if (refresh) 6200L else 5300L) {
 +                    client.read(Request.Builder().url("https://$host/api/discuss/get/$key/ru"), 768 * 1024L)
 +                } ?: continue
                  return@withContext decodeDiscussion(response,card,page).also { pages.put(key,now to it) }
              } catch (cancel: CancellationException) { throw cancel }
              catch (_: Exception) { /* try the other public CUB endpoint */ }
-@@ -82,6 +85,8 @@ internal object PublicDiscussion {
-     private val client by lazy { PublicContentClient() }
+@@ -79,9 +87,11 @@ internal fun DiscussionAction(label: String, modifier: Modifier = Modifier, clic
+ }
+ 
+ internal object PublicDiscussion {
+-    private val client by lazy { PublicContentClient() }
++    private val client by lazy { PublicContentClient(8L) }
      private val threads = android.util.LruCache<String, Pair<Long, List<CubMessage>>>(10)
      private val shows = android.util.LruCache<Int, JsonObject>(5)
 +    private val guards = Array(12) { kotlinx.coroutines.sync.Mutex() }
@@ -91,7 +111,7 @@ index c16ee5b..196369c 100644
      private val permits = kotlinx.coroutines.sync.Semaphore(2)
  
      private suspend fun rpc(method: String, params: JsonObject): JsonElement {
-@@ -98,6 +103,8 @@ internal object PublicDiscussion {
+@@ -98,6 +108,8 @@ internal object PublicDiscussion {
      }
  
      private suspend fun movieId(name: String, year: Int): Int? {
@@ -100,7 +120,7 @@ index c16ee5b..196369c 100644
          val results = rpc("movies.GetCatalog", buildJsonObject {
              putJsonObject("search") { put("query", name.take(150)); put("year", year) }
              put("page", 0)
-@@ -108,7 +115,7 @@ internal object PublicDiscussion {
+@@ -108,7 +120,7 @@ internal object PublicDiscussion {
          return results.mapNotNull { it.jsonObject["movie"] as? JsonObject }.filter {
              it.text("year").toIntOrNull() == year && (normalize(it.text("title")) == title ||
                  normalize(it.text("titleOriginal")) == title)
@@ -109,7 +129,7 @@ index c16ee5b..196369c 100644
      }
  
      private suspend fun episodeId(imdb: Int, season: Int, episode: Int): Int? {
-@@ -141,28 +148,34 @@ internal object PublicDiscussion {
+@@ -141,45 +153,65 @@ internal object PublicDiscussion {
          return parseMyShows(response, field, target, source)
      }
  
@@ -121,8 +141,10 @@ index c16ee5b..196369c 100644
          catch (_: Exception) { null }
  
      suspend fun get(type: String, id: String, name: String, date: String?, external: String?,
-         season: Int?, episode: Int?, page: Int, refresh: Boolean): CubThread = withContext(Dispatchers.IO) {
+-        season: Int?, episode: Int?, page: Int, refresh: Boolean): CubThread = withContext(Dispatchers.IO) {
 -        val key = "$type/$id/$season/$episode"
++        season: Int?, episode: Int?, page: Int, refresh: Boolean,
++        onFirst: ((List<CubMessage>) -> Unit)? = null): CubThread = withContext(Dispatchers.IO) {
 +        val key = "$type/$id/$season/$episode/$external/$date"
          val movie = type.lowercase() in setOf("movie", "film")
          val specific = !movie && season != null && episode != null
@@ -137,7 +159,7 @@ index c16ee5b..196369c 100644
 -            cached ?: optional {
 -                permits.withPermit { myShows(movie, name, year, imdb, season ?: 1, episode ?: 1) }
 -            }?.also { threads.put(key, now to it) }
-+            optional(if (refresh || specific) 5200L else 2450L) {
++            optional(if (movie) 12500L else 15500L) {
 +                guards[(key.hashCode() and Int.MAX_VALUE) % guards.size].withLock {
 +                    val cached = threads.get(key)
 +                    if (!refresh && cached != null && now - cached.first < 600000L) cached.second
@@ -146,13 +168,44 @@ index c16ee5b..196369c 100644
 +                }
 +            }
          }
-         var more = false
+-        var more = false
 -        val cub = if (specific) emptyList() else optional {
-+        val cub = if (specific) emptyList() else optional(if (refresh) 4800L else 1800L) {
-             val result = CubDiscussions.get(type, id, page, refresh)
-             more = result.next
-             result.messages.map { it.copy(author = it.author + " · CUB") }
-@@ -180,6 +193,8 @@ internal object PublicDiscussion {
+-            val result = CubDiscussions.get(type, id, page, refresh)
+-            more = result.next
+-            result.messages.map { it.copy(author = it.author + " · CUB") }
++        val other = async {
++            var more = false
++            val items = if (specific) emptyList() else optional(9800L) {
++                val result = CubDiscussions.get(type, id, page, refresh)
++                more = result.next
++                result.messages.map { it.copy(author = it.author + " · CUB") }
++            }
++            items to more
++        }
++        // Publish the first usable page without dropping the slower provider.
++        // Append its messages afterwards, preserving IDs and remote-control focus.
++        val myFirst = kotlinx.coroutines.selects.select<Boolean> {
++            my.onAwait { true }
++            other.onAwait { false }
++        }
++        if (onFirst != null && page == 1) {
++            val first = if (myFirst) my.await().orEmpty().take(20) else other.await().first.orEmpty()
++            if (first.isNotEmpty()) withContext(Dispatchers.Main.immediate) {
++                onFirst(first.distinctBy { it.text.trim().lowercase() })
++            }
+         }
+         val all = my.await()
++        val (cub,more) = other.await()
+         if (all == null && (specific || cub == null)) throw java.io.IOException("Комментарии временно недоступны")
+         val slice = all.orEmpty().drop((page - 1) * 20).take(20)
+-        val merged = buildList {
+-            for (i in 0 until maxOf(slice.size, cub.orEmpty().size)) {
+-                cub?.getOrNull(i)?.let { add(it) }
+-                slice.getOrNull(i)?.let { add(it) }
+-            }
+-        }
++        val merged = if (myFirst) slice + cub.orEmpty() else cub.orEmpty() + slice
+         CubThread(merged.distinctBy { it.text.trim().lowercase() }, more || all.orEmpty().size > page * 20)
      }
  }
  
@@ -161,7 +214,7 @@ index c16ee5b..196369c 100644
  internal fun parseMyShows(root: JsonObject, field: String, target: Int, source: String): List<CubMessage> =
      root.rows("comments").asSequence().filter { row ->
          row.text(field).toIntOrNull() == target && row.text("language") == "ru" &&
-@@ -192,8 +207,7 @@ internal fun parseMyShows(root: JsonObject, field: String, target: Int, source:
+@@ -192,8 +224,7 @@ internal fun parseMyShows(root: JsonObject, field: String, target: Int, source:
          if (raw.isBlank()) return@mapNotNull null
          val nick = (row["user"] as? JsonObject)?.text("login").orEmpty().take(40)
              .takeUnless { it.isBlank() || '@' in it } ?: "Зритель"
@@ -204,6 +257,25 @@ index 05f3696..df59e9d 100644
                  val fresh = measure(edition.http, current)
                  if (!live() || ticket!=generation || manual!=0 || !player.playWhenReady ||
                      player.playbackState!=Player.STATE_BUFFERING) return@launch
+diff --git a/app/src/main/java/com/nuvio/capsule/PublicContentClient.kt b/app/src/main/java/com/nuvio/capsule/PublicContentClient.kt
+index 0798751..1cb3192 100644
+--- a/app/src/main/java/com/nuvio/capsule/PublicContentClient.kt
++++ b/app/src/main/java/com/nuvio/capsule/PublicContentClient.kt
+@@ -14,12 +14,12 @@ import kotlin.coroutines.resume
+ import kotlin.coroutines.resumeWithException
+ 
+ /** Public metadata only. Uses neither the TMDB interceptor nor the Skaz credential store. */
+-internal class PublicContentClient {
++internal class PublicContentClient(timeoutSeconds: Long = 5L) {
+     private val http = OkHttpClient.Builder()
+         .dns(PublicDns)
+         .followRedirects(false)
+         .followSslRedirects(false)
+-        .callTimeout(5, TimeUnit.SECONDS)
++        .callTimeout(timeoutSeconds, TimeUnit.SECONDS)
+         .build()
+ 
+     suspend fun read(builder: Request.Builder, limit: Long = 1_048_576, sameHostRedirects: Boolean = false): String {
 diff --git a/app/src/main/java/com/nuvio/capsule/SkazHttp.kt b/app/src/main/java/com/nuvio/capsule/SkazHttp.kt
 index 605ab6e..50ebd36 100644
 --- a/app/src/main/java/com/nuvio/capsule/SkazHttp.kt
@@ -640,6 +712,34 @@ index 741d483..2b7fb4d 100644
          DetailLoadingBackdrop(heroBackdropUrl ?: meta.backdropUrl)
          return
      }
+diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/detail/MetaDetailsViewModel.kt b/app/src/main/java/com/nuvio/tv/ui/screens/detail/MetaDetailsViewModel.kt
+index 3f432e1..424c029 100644
+--- a/app/src/main/java/com/nuvio/tv/ui/screens/detail/MetaDetailsViewModel.kt
++++ b/app/src/main/java/com/nuvio/tv/ui/screens/detail/MetaDetailsViewModel.kt
+@@ -1205,12 +1205,20 @@ class MetaDetailsViewModel @Inject constructor(
+ 
+     private suspend fun discussionPage(meta: Meta, targetEpisode: com.nuvio.tv.domain.model.Video?,
+         page: Int, forceRefresh: Boolean = false): com.nuvio.tv.data.repository.TraktCommentsPage {
+-        val result = com.nuvio.capsule.PublicDiscussion.get(meta.apiType, meta.id, meta.name,
+-            meta.releaseInfo, meta.imdbId, targetEpisode?.season, targetEpisode?.episode, page, forceRefresh)
+-        val items = result.messages.map {
++        fun reviews(rows: List<com.nuvio.capsule.CubMessage>) = rows.map {
+             com.nuvio.tv.domain.model.TraktCommentReview(id = it.id, authorDisplayName = it.author,
+                 comment = it.text, spoiler = it.spoiler, likes = it.likes)
+         }
++        val result = com.nuvio.capsule.PublicDiscussion.get(meta.apiType, meta.id, meta.name,
++            meta.releaseInfo, meta.imdbId, targetEpisode?.season, targetEpisode?.episode, page, forceRefresh) { ready ->
++            val first = reviews(ready)
++            _uiState.update { state ->
++                if (state.meta?.id != meta.id || !state.isCommentsLoading) state
++                else state.copy(comments = first, commentsCurrentPage = 1, commentsPageCount = 1,
++                    isCommentsLoading = false, commentsError = null)
++            }
++        }
++        val items = reviews(result.messages)
+         return com.nuvio.tv.data.repository.TraktCommentsPage(items, page, if (result.next) page + 1 else page, items.size)
+     }
+ 
 diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/player/PlayerMediaSourceFactory.kt b/app/src/main/java/com/nuvio/tv/ui/screens/player/PlayerMediaSourceFactory.kt
 index b083fd5..ace1951 100644
 --- a/app/src/main/java/com/nuvio/tv/ui/screens/player/PlayerMediaSourceFactory.kt
