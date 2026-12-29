@@ -221,3 +221,9 @@ subprocess.run(["patch", "--batch", "--fuzz=0", "--forward", "-p1", "-i", str(ch
 
 changes = Path(__file__).with_name("pcore53.patch").resolve()
 subprocess.run(["patch", "--batch", "--fuzz=0", "--forward", "-p1", "-i", str(changes)], cwd=Path(sys.argv[1]), check=True)
+
+import zipfile
+with zipfile.ZipFile(Path(__file__).with_name("avatars56.zip")) as art:
+    for i in range(16):
+        name = f"p{i:02d}.webp"
+        (Path(sys.argv[1]) / "app/src/main/assets/pcore_avatars" / name).write_bytes(art.read(name))
