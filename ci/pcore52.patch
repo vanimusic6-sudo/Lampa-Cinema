@@ -1,0 +1,448 @@
+diff --git a/app/build.gradle.kts b/app/build.gradle.kts
+index 733b6bf..398b1d1 100644
+--- a/app/build.gradle.kts
++++ b/app/build.gradle.kts
+@@ -108,8 +108,8 @@ android {
+         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+         minSdk = 24
+         targetSdk = 36
+-        versionCode = 1130
+-        versionName = "1.1.51"
++        versionCode = 1131
++        versionName = "1.1.52"
+ 
+         buildConfigField("String", "PARENTAL_GUIDE_API_URL", "\"${localProperties.getProperty("PARENTAL_GUIDE_API_URL", "")}\"")
+         buildConfigField("String", "INTRODB_API_URL", "\"${localProperties.getProperty("INTRODB_API_URL", "https://api.introdb.app").ifBlank { "https://api.introdb.app" }}\"")
+diff --git a/app/src/main/java/com/nuvio/capsule/CapsuleTrailer.kt b/app/src/main/java/com/nuvio/capsule/CapsuleTrailer.kt
+index d2bc695..e7b9b1d 100644
+--- a/app/src/main/java/com/nuvio/capsule/CapsuleTrailer.kt
++++ b/app/src/main/java/com/nuvio/capsule/CapsuleTrailer.kt
+@@ -58,7 +58,7 @@ internal class CapsuleTrailer constructor(
+     private val ready = android.util.LruCache<String, Pair<Long,TrailerStream>>(16)
+     private val resolving = Array(32) { Mutex() }
+     suspend fun findPlayable(details: AnimeDetailsDto, excluded: Set<String> = emptySet()): TrailerStream? {
+-        val key = listOf(details.id, details.movieTitle, details.tvName, details.date).joinToString("|")
++        val key = listOf(details.id, details.movieTitle, details.tvName, details.date.take(4)).joinToString("|")
+         return resolving[Math.floorMod(key.hashCode(), resolving.size)].withLock {
+             ready.get(key)?.let { (time, clip) ->
+                 if (android.os.SystemClock.elapsedRealtime() - time < 90000L &&
+@@ -82,7 +82,7 @@ internal class CapsuleTrailer constructor(
+         if (queries.isEmpty()) return@withContext null
+         val failedProviders = failed.map { it.first }.toSet()
+         val providers = TrailerProvider.entries.filterNot { it in failedProviders }.ifEmpty { TrailerProvider.entries.toList() }
+-        val results = PcoreCompletionRace.collect(providers, 720L) { provider ->
++        val results = PcoreCompletionRace.collect(providers, 340L) { provider ->
+             val search: suspend (String) -> List<Candidate> = when (provider) {
+                 TrailerProvider.OK -> ::okSearch
+                 TrailerProvider.DZEN -> ::dzenSearch
+@@ -107,6 +107,7 @@ internal class CapsuleTrailer constructor(
+                     }.take(3)) {
+                         // A second cut can be better, but never stall a verified result for it.
+                         val improving = winner != null
++                        if (improving && (winner?.first?.height ?: 0) >= 720) break
+                         val resolved = withTimeoutOrNull(if (improving) 450L else 3_900L) { safely { resolve(candidate.first) } }.orEmpty()
+                         android.util.Log.d("PcoreTrailer", "Resolve " + provider.name + " candidates=" + resolved.size)
+                         val distinct = resolved.filter { playbackScore(it.height, it.mime, candidate.second) > (winner?.second ?: 0) }
+@@ -124,7 +125,7 @@ internal class CapsuleTrailer constructor(
+                                 TrailerHttpPolicy.Decision.STOP -> { denied = true; break }
+                             }
+                         }
+-                        if (denied || (winner?.first?.height ?: 0) >= 2160 &&
++                        if (denied || (winner?.first?.height ?: 0) >= 1080 &&
+                             languageBonus(clean(candidate.first.title), candidate.first.audio) == 42) break
+                     }
+                     if (winner != null || denied) break
+diff --git a/app/src/main/java/com/nuvio/capsule/SkazPlayback.kt b/app/src/main/java/com/nuvio/capsule/SkazPlayback.kt
+index e020858..aa3d8b9 100644
+--- a/app/src/main/java/com/nuvio/capsule/SkazPlayback.kt
++++ b/app/src/main/java/com/nuvio/capsule/SkazPlayback.kt
+@@ -196,22 +196,25 @@ internal class SkazPlayback constructor(
+         private val pcoreVoiceRanks = java.util.concurrent.ConcurrentHashMap<String,Int>()
+         private val adUrls = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+         private val kinoUrls = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+-        private val advertisedAds = AtomicBoolean()
++        private val promotedMenus = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+         private fun JsonObject.adSignal(): Boolean =
+-            listOf("ads", "vast", "preroll", "midroll", "ad_url", "vast_url").any { key ->
+-                flag(key) || text(key).trim().startsWith("https://") || text(key).trim().startsWith("http://")
+-            } || text("voice_name", "translate", "title", "name").contains("с рекламой", true)
++            listOf("ads", "vast", "preroll", "midroll", "ad_url", "vast_url", "has_ads", "pre_roll", "mid_roll").any { key ->
++                val value = this[key]
++                flag(key) || text(key).trim().startsWith("https://") || text(key).trim().startsWith("http://") ||
++                    (value is JsonArray && value.isNotEmpty()) ||
++                    (value is JsonObject && value.text("url","vast","src").isNotBlank() && value.text("enabled") !in setOf("false","0"))
++            } || listOf("voice_name", "translate", "title", "name").any { text(it).contains("с рекламой", true) }
+         private fun VideoServer.voiceOrder(): Int = pcoreVoiceRanks[id] ?: 50
+-        private fun orderAutomatic(videos: List<VideoServer>): List<VideoServer> {
+-            val avoidAds = advertisedAds.get() || adUrls.isNotEmpty()
+-            return videos.sortedWith(
++        // Some upstream ad breaks have no cue tags. Prefer a verified KinoPub rendition
++        // over an unmarked primary, but never promote marked or foreign-only media.
++        private fun VideoServer.preferredKino() = url in kinoUrls && url !in adUrls && voiceOrder() < 90
++        private fun orderAutomatic(videos: List<VideoServer>): List<VideoServer> =
++            videos.sortedWith(
+                 compareBy<VideoServer> { it.voiceOrder() >= 90 }
+                     .thenBy { it.url in adUrls }
+-                    .thenBy { avoidAds && it.url !in kinoUrls && it.voiceOrder() <= 50 }
++                    .thenBy { !it.preferredKino() }
+                     .thenBy { it.voiceOrder() }.thenByDescending { it.quality.selectionRank() }
+-                    .thenBy { it.url !in kinoUrls }
+             ).distinctBy { it.url }
+-        }
+ 
+         private fun seasonNow() = System.nanoTime() / 1_000_000L
+ 
+@@ -226,7 +229,7 @@ internal class SkazPlayback constructor(
+                 // over the selected clean source. Keep a playable last resort.
+                 val sameVoice = ordered.filter { it.voiceOrder() == best }
+                 val clean = sameVoice.filterNot { it.url in adUrls }.ifEmpty { sameVoice }
+-                if (ordered.firstOrNull()?.let { it.url in kinoUrls } == true && (advertisedAds.get() || adUrls.isNotEmpty()))
++                if (ordered.firstOrNull()?.preferredKino() == true)
+                     clean.filter { it.url in kinoUrls }.ifEmpty { clean }
+                 else clean
+             }
+@@ -266,7 +269,8 @@ internal class SkazPlayback constructor(
+                         val path = SkazRules.route(origin, row.text("url")) ?: continue
+                         if (!path.encodedPath.startsWith("/lite/")) continue
+                         val name = SkazRules.label(row.text("name", "balanser"))
+-                        val family = SkazRules.family(row.text("balanser").ifBlank { name })
++                        val rawFamily = SkazRules.family(row.text("balanser").ifBlank { name })
++                        val family = if (rawFamily !in setOf("kpuapi","kinopubtv","kinopubapi","kinopabtv")) rawFamily else "kinopub"
+                         if (SkazRules.allowed(family) && name.isNotEmpty()) sources[family] = Source(name, path, family, row.adSignal())
+                     }
+                 }
+@@ -424,7 +428,12 @@ internal class SkazPlayback constructor(
+             val answers = linkedMapOf<Source,List<VideoServer>>()
+             var active = 0
+             var listening = true
+-            var deadline = seasonNow() + 12_000L
++            val hardEnd = seasonNow() + 12_000L
++            var deadline = hardEnd
++            var firstUsableAt: Long? = null
++            var kinoActive = 0
++            var kinoSeen = false
++            var kinoReady = false
+             fun start(sources: List<Source>) {
+                 val ordered = sources.sortedBy {
+                     when {
+@@ -436,6 +445,10 @@ internal class SkazPlayback constructor(
+                 for (source in ordered) {
+                     if (tried.size >= 16 || !tried.add(source.family to source.path)) continue
+                     active++
++                    if (source.family == "kinopub") {
++                        kinoSeen = true
++                        kinoActive++
++                    }
+                     answers[source] = emptyList()
+                     workers += launch {
+                         var found = emptyList<VideoServer>()
+@@ -457,7 +470,17 @@ internal class SkazPlayback constructor(
+                     finally { messages.trySend(Update()) }
+                 }
+                 while (!denied.get() && (active > 0 || listening)) {
+-                    val left = deadline - seasonNow()
++                    // Give a late clean provider a bounded chance. Never delay an
++                    // exhausted catalog or wait on a failed KinoPub a second time.
++                    val graceEnd = firstUsableAt?.let { first ->
++                        when {
++                            kinoReady -> 0L
++                            kinoActive > 0 -> first + 1650L
++                            listening && !kinoSeen -> first + 850L
++                            else -> 0L
++                        }
++                    } ?: 0L
++                    val left = minOf(hardEnd, maxOf(deadline, graceEnd)) - seasonNow()
+                     if (left <= 0) break
+                     val msg = withTimeoutOrNull(left) { messages.receive() } ?: break
+                     if (msg.sources != null) { start(msg.sources); continue }
+@@ -465,7 +488,10 @@ internal class SkazPlayback constructor(
+                     if (entries == null) { listening = false; continue }
+                     active--
+                     msg.source?.let { answers[it] = entries }
++                    if (msg.source?.family == "kinopub") kinoActive--
+                     val usable = entries.filter { it.url !in adUrls }
++                    if (usable.any { it.preferredKino() }) kinoReady = true
++                    if (firstUsableAt == null && usable.any { it.voiceOrder() < 90 }) firstUsableAt = seasonNow()
+                     val grace = when {
+                         usable.any { it.voiceOrder() == 0 && it.rank() >= targetRank } -> 155L
+                         usable.any { it.voiceOrder() == 0 && it.rank() >= StreamQuality.Q1080.rank } -> 340L
+@@ -544,7 +570,7 @@ internal class SkazPlayback constructor(
+                     }
+                     for ((candidate, _) in playable) {
+                         val link = candidate.url.toString()
+-                        if (source.ad) adUrls.add(link)
++                        if (source.ad || source.name in promotedMenus) adUrls.add(link)
+                         if (source.family == "kinopub") kinoUrls.add(link)
+                     }
+                     val voice = playable.minWithOrNull(compareBy<Pair<Candidate,String>> {
+@@ -614,6 +640,7 @@ internal class SkazPlayback constructor(
+                     denied.set(true)
+                     continue
+                 }
++                if (objectMenu?.adSignal() == true && objectMenu["data"] is JsonArray) promotedMenus.add(source.name)
+                 val relayUrl = objectMenu?.text("fv")?.let { SkazRules.relay(it, task.url, account) }
+                 if (relayUrl != null && (!series || task.matched)) {
+                     val payload = withTimeoutOrNull(3500) {
+@@ -698,7 +725,6 @@ internal class SkazPlayback constructor(
+ 
+         private fun addMedia(origin: HttpUrl, row: JsonObject, voice: String, out: MutableList<Candidate>) {
+             if (row.flag("ads") || row.flag("vast")) {
+-                advertisedAds.set(true)
+                 return
+             }
+             val ad = row.adSignal() || voice.contains("с рекламой", true)
+diff --git a/app/src/main/java/com/nuvio/tv/data/trailer/TrailerService.kt b/app/src/main/java/com/nuvio/tv/data/trailer/TrailerService.kt
+index 79e6744..c6b1d62 100644
+--- a/app/src/main/java/com/nuvio/tv/data/trailer/TrailerService.kt
++++ b/app/src/main/java/com/nuvio/tv/data/trailer/TrailerService.kt
+@@ -109,7 +109,7 @@ class TrailerService(
+     ): TrailerPlaybackSource? = withContext(Dispatchers.IO) {
+         val capsuleKey = "$type|$tmdbId|$title|$year"
+         val now = clock.instant()
+-        capsuleCache.get(capsuleKey)?.takeIf { !ignoreUseTrailersGate && it.expiresAt?.isAfter(now) == true }
++        capsuleCache.get(capsuleKey)?.takeIf { it.expiresAt?.isAfter(now) == true }
+             ?.let { return@withContext it.playbackSource }
+         try {
+             Log.d("PcoreTrailer", "Public trailer lookup started")
+@@ -124,7 +124,7 @@ class TrailerService(
+             capsuleUrl?.let { url ->
+                 val source = TrailerPlaybackSource(videoUrl = url)
+                 val resolvedAt = clock.instant()
+-                capsuleCache.put(capsuleKey, CachedTrailerPlaybackSource(source, resolvedAt, resolvedAt.plusSeconds(120)))
++                capsuleCache.put(capsuleKey, CachedTrailerPlaybackSource(source, resolvedAt, resolvedAt.plusSeconds(75)))
+                 return@withContext source
+             }
+ 
+diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/detail/MetaDetailsScreen.kt b/app/src/main/java/com/nuvio/tv/ui/screens/detail/MetaDetailsScreen.kt
+index dfa2d84..741d483 100644
+--- a/app/src/main/java/com/nuvio/tv/ui/screens/detail/MetaDetailsScreen.kt
++++ b/app/src/main/java/com/nuvio/tv/ui/screens/detail/MetaDetailsScreen.kt
+@@ -3486,7 +3486,7 @@ private fun BackdropLayer(
+             trailerUrl = trailerUrl,
+             trailerAudioUrl = trailerAudioUrl,
+             isPlaying = isTrailerPlaying || isBackgroundTrailerPlaying,
+-            isPaused = isTrailerPaused || isBackgroundTrailerPaused,
++            isPaused = isTrailerPaused || (isBackgroundTrailerPlaying && isBackgroundTrailerPaused),
+             seekRequestToken = if (showTrailerControls) trailerSeekToken else 0,
+             seekDeltaMs = if (showTrailerControls) trailerSeekDeltaMs else 0L,
+             onRemoteKey = onTrailerControlKey,
+diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/detail/MetaDetailsViewModel.kt b/app/src/main/java/com/nuvio/tv/ui/screens/detail/MetaDetailsViewModel.kt
+index 298380a..08d84e5 100644
+--- a/app/src/main/java/com/nuvio/tv/ui/screens/detail/MetaDetailsViewModel.kt
++++ b/app/src/main/java/com/nuvio/tv/ui/screens/detail/MetaDetailsViewModel.kt
+@@ -1049,21 +1049,15 @@ class MetaDetailsViewModel @Inject constructor(
+         // Calculate next to watch after meta is loaded
+         reevaluateSeriesWatchedBadge()
+ 
+-        // Prepare only a short-lived source. The player stays unmounted until a click.
+-        if (!trailerAutoplayEnabled && !isServerItem && _uiState.value.trailerButtonEnabled &&
+-            AppFeaturePolicy.inAppTrailerPlaybackEnabled) {
++        // The manual button and autoplay prepare the same source. No player is
++        // mounted while autoplay is off, including when settings arrive late.
++        if (!isServerItem && AppFeaturePolicy.inAppTrailerPlaybackEnabled && !trailerAutoplayEnabled) {
+             viewModelScope.launch {
+-                delay(1100L)
+-                if (trailerAutoplayEnabled || trailerFetchJob?.isActive == true ||
+-                    _uiState.value.meta?.id != meta.id || _uiState.value.trailerUrl != null) return@launch
+-                try {
+-                    val year = meta.releaseInfo?.let { Regex("""(19|20)[0-9]{2}""").find(it)?.value }
+-                    withTimeoutOrNull(18000L) {
+-                        CapsuleSources.get(context, com.nuvio.tv.BuildConfig.TMDB_API_KEY)
+-                            .trailer(meta.apiType, meta.id, meta.name, year)
+-                    }
+-                } catch (cancelled: CancellationException) { throw cancelled }
+-                catch (_: Exception) { /* A click can retry through all providers. */ }
++                delay(280L)
++                if (_uiState.value.meta?.id == meta.id && _uiState.value.trailerUrl == null &&
++                    trailerFetchJob?.isActive != true && !trailerAutoplayEnabled) {
++                    fetchTrailerUrl(prepareOnly = true)
++                }
+             }
+         } else fetchTrailerUrl()
+ 
+@@ -3009,12 +3003,13 @@ class MetaDetailsViewModel @Inject constructor(
+ 
+     private var trailerLookupIdentity: Pair<String, String>? = null
+     private var trailerLookupManual = false
++    private var trailerPreparedAt = 0L
+     private val failedTrailerUrls = mutableSetOf<String>()
+ 
+     private suspend fun resolveManualTrailer(meta: Meta, year: String?, tmdbId: String?): com.nuvio.tv.data.trailer.TrailerPlaybackSource? {
+         val sources = com.nuvio.capsule.CapsuleSources.get(context, com.nuvio.tv.BuildConfig.TMDB_API_KEY)
+         val failed = failedTrailerUrls.toSet()
+-        val clips = com.nuvio.capsule.PcoreCompletionRace.collect(listOf(0, 1, 2), 180L) { branch ->
++        val clips = com.nuvio.capsule.PcoreCompletionRace.collect(listOf(0, 1, 2), 350L) { branch ->
+             if (branch == 0) {
+                 // A button press must use the same provider chain even if autoplay is disabled.
+                 val stream = trailerService.getTrailerPlaybackSource(
+@@ -3023,6 +3018,8 @@ class MetaDetailsViewModel @Inject constructor(
+                 )
+                 listOfNotNull(stream?.takeUnless { it.videoUrl in failed })
+             } else {
++                // Allow the validated native resolver to win before starting extractors.
++                if (failed.isEmpty()) delay(700L)
+                 val linked = (meta.trailerYtIds + meta.trailers.mapNotNull { it.ytId })
+                     .filter { it.matches(Regex("[A-Za-z0-9_-]{11}")) }.distinct()
+                 val keys = if (branch == 1) linked else withTimeoutOrNull(3250L) {
+@@ -3046,12 +3043,18 @@ class MetaDetailsViewModel @Inject constructor(
+         return clips.firstOrNull()
+     }
+ 
+-    private fun fetchTrailerUrl(playWhenReady: Boolean = false) {
+-        if (!playWhenReady && (isServerItem || !trailerAutoplayEnabled || (trailerLookupManual && trailerFetchJob?.isActive == true))) return
++    private fun fetchTrailerUrl(playWhenReady: Boolean = false, prepareOnly: Boolean = false) {
++        if (!playWhenReady && (isServerItem || (!trailerAutoplayEnabled && !prepareOnly))) return
+         val meta = _uiState.value.meta ?: return
+         val identity = meta.apiType to meta.id
+-        if (trailerFetchJob?.isActive == true && _uiState.value.isTrailerLoading && trailerLookupIdentity == identity &&
+-            (!playWhenReady || trailerLookupManual)) return
++        if (trailerFetchJob?.isActive == true && trailerLookupIdentity == identity) {
++            // Promote the current request, even if the user presses play before the first reply.
++            if (playWhenReady) {
++                trailerLookupManual = true
++                _uiState.update { it.copy(isTrailerLoading = true) }
++            }
++            return
++        }
+         trailerLookupIdentity = identity
+         trailerLookupManual = playWhenReady
+ 
+@@ -3059,7 +3062,7 @@ class MetaDetailsViewModel @Inject constructor(
+         trailerFetchJob = viewModelScope.launch {
+             try {
+             _uiState.update { state ->
+-                if (state.isTrailerLoading) state else state.copy(isTrailerLoading = true)
++                if (state.isTrailerLoading || prepareOnly) state else state.copy(isTrailerLoading = true)
+             }
+ 
+             val year = meta.releaseInfo?.let { info ->
+@@ -3073,22 +3076,8 @@ class MetaDetailsViewModel @Inject constructor(
+                 }
+ 
+             val source = withTimeoutOrNull(24_000L) {
+-            if (playWhenReady && AppFeaturePolicy.inAppTrailerPlaybackEnabled) {
++            if (AppFeaturePolicy.inAppTrailerPlaybackEnabled) {
+                 resolveManualTrailer(meta, year, tmdbId)
+-            } else if (AppFeaturePolicy.inAppTrailerPlaybackEnabled) {
+-                trailerService.getTrailerPlaybackSource(
+-                    title = meta.name,
+-                    year = year,
+-                    tmdbId = tmdbId,
+-                    type = meta.apiType,
+-                    ignoreUseTrailersGate = playWhenReady
+-                ) ?: meta.trailerYtIds.firstOrNull()?.let { ytId ->
+-                    trailerService.getTrailerPlaybackSourceFromYouTubeUrl(
+-                        youtubeUrl = "https://www.youtube.com/watch?v=$ytId",
+-                        title = meta.name,
+-                        year = year
+-                    )
+-                }
+             } else {
+                 val externalUrl = if (AppFeaturePolicy.externalTrailerPlaybackEnabled) {
+                     trailerService.getExternalTrailerUrl(
+@@ -3106,6 +3095,7 @@ class MetaDetailsViewModel @Inject constructor(
+             val current = _uiState.value.meta
+             if (current?.id != meta.id || current.apiType != meta.apiType) return@launch
+             val url = source?.videoUrl
++            trailerPreparedAt = android.os.SystemClock.elapsedRealtime()
+             val audioUrl = source?.audioUrl
+ 
+             _uiState.update { state ->
+@@ -3123,7 +3113,7 @@ class MetaDetailsViewModel @Inject constructor(
+                 }
+             }
+ 
+-            if (playWhenReady) {
++            if (trailerLookupManual) {
+                 if (url != null) handleTrailerButtonClick(resolved = true)
+                 else showMessage(localizedContext.getString(R.string.pcore_trailer_no_result), isError = true)
+             } else if (url != null && isPlayButtonFocused && AppFeaturePolicy.inAppTrailerPlaybackEnabled) {
+@@ -3136,7 +3126,7 @@ class MetaDetailsViewModel @Inject constructor(
+                 val current = _uiState.value.meta
+                 if (current?.id == meta.id && current.apiType == meta.apiType) {
+                     _uiState.update { it.copy(isTrailerLoading = false) }
+-                    if (playWhenReady) showMessage(localizedContext.getString(R.string.pcore_trailer_lookup_failure), isError = true)
++                    if (trailerLookupManual) showMessage(localizedContext.getString(R.string.pcore_trailer_lookup_failure), isError = true)
+                 }
+             }
+         }
+@@ -3211,6 +3201,11 @@ class MetaDetailsViewModel @Inject constructor(
+             manualTrailerRetries = 0
+             failedTrailerKeys.clear()
+             failedTrailerUrls.clear()
++            val preview = _uiState.value
++            if (!preview.isBackgroundTrailerPlaying && !preview.isTrailerPlaying &&
++                android.os.SystemClock.elapsedRealtime() - trailerPreparedAt > 75_000L) {
++                _uiState.update { it.copy(trailerUrl = null, trailerAudioUrl = null) }
++            }
+         }
+         val state = _uiState.value
+         if (state.trailerUrl.isNullOrBlank()) {
+@@ -3244,7 +3239,7 @@ class MetaDetailsViewModel @Inject constructor(
+         _uiState.update { it.copy(trailerUrl = null, trailerAudioUrl = null, isTrailerLoading = false) }
+         if (state.showTrailerControls && manualTrailerRetries < 2 && state.trailerUrl != null &&
+             (code.startsWith("HTTP_4") || code.startsWith("HTTP_5") || code.contains("NETWORK") || code.contains("BAD_HTTP") ||
+-                code.contains("DECOD") || code.contains("PARSING") || code.contains("TIMEOUT"))) {
++                code.contains("DECOD") || code.contains("PARSING") || code.contains("TIMEOUT") || code.contains("IO_") || code.contains("SOURCE"))) {
+             failedTrailerUrls.add(state.trailerUrl)
+             com.nuvio.capsule.CapsuleSources.existing()?.markInvalidTrailer(state.trailerUrl)
+             manualTrailerRetries++
+diff --git a/app/src/test/java/com/nuvio/capsule/SkazPlaybackTest.kt b/app/src/test/java/com/nuvio/capsule/SkazPlaybackTest.kt
+index 07630bc..ce32999 100644
+--- a/app/src/test/java/com/nuvio/capsule/SkazPlaybackTest.kt
++++ b/app/src/test/java/com/nuvio/capsule/SkazPlaybackTest.kt
+@@ -321,12 +321,46 @@ class SkazPlaybackTest {
+         }
+     }
+ 
++    @Test fun baitLateUnmarkedPubWinsEvenIfAllohaIs4k() = runBlocking {
++        // No ad flags at all, as with ads baked into the film. The clean provider
++        // only appears in the incremental catalog while the primary is already ready.
++        val fixture = Fixture(mapOf(
++            "/lite/events" to """{"life":true,"memkey":"progress","online":[{"name":"Alloha","url":"/lite/alloha"}]}""",
++            "/lifeevents" to """{"ready":true,"online":[{"name":"КиноПаб","balanser":"kpu","url":"/lite/kpu"}]}""",
++            "/lite/alloha" to """{"method":"play","voice_name":"Дубляж","quality":{"2160p":"/primary.m3u8"}}""",
++            "/lite/kpu" to """{"method":"play","voice_name":"Дубляж","quality":{"1080p":"/clean.m3u8"}}"""
++        ), delays = mapOf("/lifeevents" to 350L, "/lite/kpu" to 400L))
++        val result = withTimeout(2500L) {
++            SkazPlayback.Resolver(fixture,account,MediaIdentity(123,"movie",title="BAIT"),
++                kids=false,heightCap=2160,preferResolution=true,origins=SkazRules.mirrors.take(1)).find()
++        }
++        assertEquals(listOf("https://online3.skaz.tv/clean.m3u8"),result.map { it.url })
++    }
++
++    @Test fun pubCannotOverrideLanguageAdsOrPlaybackFailure() = runBlocking {
++        for (alternative in listOf(
++            """{"method":"play","voice_name":"Дубляж","quality":{"1080p":"/dead.m3u8"}}""",
++            """{"method":"play","voice_name":"English","quality":{"1080p":"/english.m3u8"}}""",
++            """{"method":"play","voice_name":"Дубляж","preroll":{"url":"https://example.org/ads"},"quality":{"1080p":"/ads.m3u8"}}"""
++        )) {
++            val fixture = Fixture(mapOf(
++                "/lite/events" to """[{"name":"Alloha","url":"/lite/alloha"},{"name":"KinoPub","url":"/lite/kpu"}]""",
++                "/lite/alloha" to """{"method":"play","voice_name":"Дубляж","quality":{"1080p":"/other.m3u8"}}""",
++                "/lite/kpu" to alternative
++            ))
++            val result = SkazPlayback.Resolver(fixture,account,MediaIdentity(123,"movie",title="Film"),
++                kids=false,heightCap=1080,preferResolution=true,origins=SkazRules.mirrors.take(1)).find()
++            assertEquals("https://online3.skaz.tv/other.m3u8",result.first().url)
++        }
++    }
++
+     private inner class Fixture(
+         private val menus: Map<String, String>,
+         private val extraHost: String? = null,
+         private val emptyFirstCatalog: Boolean = false,
+         private val relayResult: String? = null,
+         private val slowPath: String? = null,
++        private val delays: Map<String,Long> = emptyMap(),
+     ) : SkazMediaTransport {
+         val calls = ConcurrentLinkedQueue<String>()
+         val requests = ConcurrentLinkedQueue<HttpUrl>()
+@@ -338,6 +372,7 @@ class SkazPlaybackTest {
+             assertEquals(account.uid, url.queryParameter("uid"))
+             requests.add(url)
+             calls.add(url.encodedPath)
++            delays[url.encodedPath]?.let { delay(it) }
+             if (url.encodedPath == slowPath) delay(3_000)
+             if (emptyFirstCatalog && url.host == "online3.skaz.tv" && url.encodedPath == "/lite/events") return "[]"
+             return menus.getValue(url.encodedPath)
