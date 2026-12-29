@@ -1,5 +1,5 @@
 diff --git a/app/build.gradle.kts b/app/build.gradle.kts
-index 398b1d1..cf820f1 100644
+index 398b1d1..e1acb82 100644
 --- a/app/build.gradle.kts
 +++ b/app/build.gradle.kts
 @@ -108,8 +108,8 @@ android {
@@ -8,8 +8,8 @@ index 398b1d1..cf820f1 100644
          targetSdk = 36
 -        versionCode = 1131
 -        versionName = "1.1.52"
-+        versionCode = 1132
-+        versionName = "1.1.53"
++        versionCode = 1133
++        versionName = "1.1.54"
  
          buildConfigField("String", "PARENTAL_GUIDE_API_URL", "\"${localProperties.getProperty("PARENTAL_GUIDE_API_URL", "")}\"")
          buildConfigField("String", "INTRODB_API_URL", "\"${localProperties.getProperty("INTRODB_API_URL", "https://api.introdb.app").ifBlank { "https://api.introdb.app" }}\"")
@@ -913,18 +913,6 @@ index 1420dce..be71157 100644
      private val voiceOrder = listOf("\\brhs\\b|red\\s*head\\s*sound|ред\\s*хед", "дубляж|дублирован|\\bdub(?:bed)?\\b", "lost\\s*film|лост\\s*фильм", "rezka|резка", "tv\\s*show|тв\\s*шоу", "кубик\\s*в\\s*кубе|kubik")
          .map { Regex(it, RegexOption.IGNORE_CASE) }
      private val explicit = Regex("18\\s*\\+|ненорматив|uncensored", RegexOption.IGNORE_CASE)
-diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/detail/MetaDetailsScreen.kt b/app/src/main/java/com/nuvio/tv/ui/screens/detail/MetaDetailsScreen.kt
-index 741d483..7d52063 100644
---- a/app/src/main/java/com/nuvio/tv/ui/screens/detail/MetaDetailsScreen.kt
-+++ b/app/src/main/java/com/nuvio/tv/ui/screens/detail/MetaDetailsScreen.kt
-@@ -3201,6 +3201,7 @@ private fun MetaDetailsContent(
-                 }
-             }
- 
-+            item(key = "pcore_discussion") { com.nuvio.capsule.PcoreDiscussion(meta.apiType,meta.id) }
-         }
-         }
- 
 diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/player/PlayerRuntimeControllerInitialization.kt b/app/src/main/java/com/nuvio/tv/ui/screens/player/PlayerRuntimeControllerInitialization.kt
 index ee91052..1c4f6de 100644
 --- a/app/src/main/java/com/nuvio/tv/ui/screens/player/PlayerRuntimeControllerInitialization.kt
