@@ -161,3 +161,14 @@ with zipfile.ZipFile(io.BytesIO(payload)) as art:
 shelves = assets / "pcore_shelves"
 if len(list(shelves.glob("*.webp"))) != 40 or any(not (shelves / "preview" / p.name).is_file() for p in shelves.glob("*.webp")):
     raise RuntimeError("Incomplete shelf previews")
+
+payload = b"".join(changes.with_name(f"studios59.zip.part{i:02d}").read_bytes() for i in range(2))
+if hashlib.sha256(payload).hexdigest() != "2b054087eceffa8c9c55c74174b9852613b3fc8072cab63b0517495bf559dc35":
+    raise RuntimeError("Incomplete studio catalogue")
+with zipfile.ZipFile(io.BytesIO(payload)) as expansion:
+    for asset in expansion.namelist():
+        if not asset.startswith("pcore_studios/") or ".." in asset:
+            raise ValueError(asset)
+        expansion.extract(asset, assets)
+if sum(len(p.read_bytes().splitlines()) for p in (assets / "pcore_studios").glob("*/*.jsonl")) != 8421:
+    raise RuntimeError("Studio catalogue page count mismatch")
