@@ -1,5 +1,5 @@
 diff --git a/app/build.gradle.kts b/app/build.gradle.kts
-index a07b7eb..8e04a27 100644
+index a07b7eb..f79ed33 100644
 --- a/app/build.gradle.kts
 +++ b/app/build.gradle.kts
 @@ -108,8 +108,8 @@ android {
@@ -8,13 +8,13 @@ index a07b7eb..8e04a27 100644
          targetSdk = 36
 -        versionCode = 1135
 -        versionName = "1.1.56"
-+        versionCode = 1137
-+        versionName = "1.1.58"
++        versionCode = 1138
++        versionName = "1.1.59"
  
          buildConfigField("String", "PARENTAL_GUIDE_API_URL", "\"${localProperties.getProperty("PARENTAL_GUIDE_API_URL", "")}\"")
          buildConfigField("String", "INTRODB_API_URL", "\"${localProperties.getProperty("INTRODB_API_URL", "https://api.introdb.app").ifBlank { "https://api.introdb.app" }}\"")
 diff --git a/app/src/main/java/com/nuvio/capsule/CapsuleSources.kt b/app/src/main/java/com/nuvio/capsule/CapsuleSources.kt
-index a932e9e..72b4a9b 100644
+index a932e9e..8efefa3 100644
 --- a/app/src/main/java/com/nuvio/capsule/CapsuleSources.kt
 +++ b/app/src/main/java/com/nuvio/capsule/CapsuleSources.kt
 @@ -135,6 +135,7 @@ internal class CapsuleSources private constructor(context: Context, private val
@@ -25,23 +25,29 @@ index a932e9e..72b4a9b 100644
          Shelf("series", "cub-studio-netflix", "Netflix · Сериалы"),
          Shelf("movie", "cub-studio-netflix", "Netflix · Фильмы"),
          Shelf("series", "cub-studio-hbo", "HBO · Сериалы"),
-@@ -197,7 +198,24 @@ internal class CapsuleSources private constructor(context: Context, private val
+@@ -197,7 +198,30 @@ internal class CapsuleSources private constructor(context: Context, private val
  
      private val studioCache = context.getSharedPreferences("pcore_studios_51", Context.MODE_PRIVATE)
  
 +    private val studioAssets = context.applicationContext.assets
 +
-+    // File per page. Browsing the next twenty titles does not deserialize the full index.
++    // APK pages are immutable. Keep a few hot pages when navigating back from details.
++    private val studioPages = android.util.LruCache<String, List<AnimeDto>>(16)
++    private val studioCounts = android.util.LruCache<String, Int>(12)
++
 +    private suspend fun localStudioPage(id: String, type: String, page: Int): List<AnimeDto>? =
 +        withContext(Dispatchers.IO) {
 +            try {
 +                val prefix = "pcore_studios/$id-$type"
-+                val count = studioAssets.open("$prefix/count").bufferedReader().use { it.readText().trim().toInt() }
++                val key = "$prefix/$page.jsonl"
++                studioPages.get(key)?.let { return@withContext it }
++                val count = studioCounts.get(prefix) ?: studioAssets.open("$prefix/count").bufferedReader()
++                    .use { it.readText().trim().toInt() }.also { studioCounts.put(prefix, it) }
 +                if (page !in 1..count) return@withContext emptyList<AnimeDto>()
-+                studioAssets.open("$prefix/$page.jsonl").bufferedReader().useLines { rows ->
++                studioAssets.open(key).bufferedReader().useLines { rows ->
 +                    rows.map { json.decodeFromString(AnimeDto.serializer(), it) }
 +                        .filter { it.mediaType == type && it.id > 0 && it.adult != true }.toList()
-+                }
++                }.also { studioPages.put(key, it) }
 +            } catch (_: IOException) { null }
 +        }
 +
@@ -50,6 +56,15 @@ index a932e9e..72b4a9b 100644
          val network = when (id) {
              "apple" -> 2552
              "netflix" -> 213
+@@ -342,7 +366,7 @@ internal class CapsuleSources private constructor(context: Context, private val
+         val payload = jsonList("metas", (titleRows + actorRows).distinctBy { it.str("id") })
+         return withContext(Dispatchers.IO) {
+             rememberCatalog(type, decorated)
+-            if (skip != 0 || id == "cub-search") return@withContext payload
++            if (skip != 0 || id == "cub-search" || id.startsWith("cub-studio-")) return@withContext payload
+             val key = "$type:$id"
+             if (items.isEmpty()) {
+                 val savedAt = shelvesOnDisk.getLong("$key:date", 0)
 diff --git a/app/src/main/java/com/nuvio/capsule/PcoreDiscussion.kt b/app/src/main/java/com/nuvio/capsule/PcoreDiscussion.kt
 index c16ee5b..8056b3a 100644
 --- a/app/src/main/java/com/nuvio/capsule/PcoreDiscussion.kt
@@ -225,7 +240,7 @@ index c16ee5b..8056b3a 100644
          CubMessage(-id, "$nick · $source", text, row.text("rating").toIntOrNull()?.coerceAtLeast(0) ?: 0,
              spoiler, (row.text("parentId").toLongOrNull() ?: 0L) > 0L)
 diff --git a/app/src/main/java/com/nuvio/capsule/PcoreQuality.kt b/app/src/main/java/com/nuvio/capsule/PcoreQuality.kt
-index 05f3696..df59e9d 100644
+index 05f3696..8b35051 100644
 --- a/app/src/main/java/com/nuvio/capsule/PcoreQuality.kt
 +++ b/app/src/main/java/com/nuvio/capsule/PcoreQuality.kt
 @@ -75,8 +75,10 @@ internal object PcoreQuality {
@@ -241,7 +256,23 @@ index 05f3696..df59e9d 100644
          }
          catch (cancel: CancellationException) { throw cancel }
          catch (_: Exception) { null }
-@@ -196,12 +198,14 @@ internal object PcoreQuality {
+@@ -87,7 +89,14 @@ internal object PcoreQuality {
+         for (batch in choices.values) {
+             val files = batch.distinctBy { it.height() }.sortedByDescending { it.height() }
+             val rate = if (manual || files.size < 2 || selected !in batch) null
+-                else recentRate(files.first()) ?: measure(http, files.first())
++                else recentRate(files.first()) ?: run {
++                    // A master playlist may lack directly measurable segments.
++                    // Use a verified lighter variant only on the same CDN.
++                    val host = android.net.Uri.parse(files.first().url).host
++                    val sample = files.lastOrNull { it.height() in 360..720 &&
++                        android.net.Uri.parse(it.url).host == host && http.canSample(it) }
++                    measure(http, sample ?: files.first())
++                }
+             val edition = Edition(files,http,rate,SystemClock.elapsedRealtime())
+             batch.forEach { catalog.put(it.url,edition) }
+             if (!manual && selected in batch) {
+@@ -196,13 +205,22 @@ internal object PcoreQuality {
              if (state!=Player.STATE_BUFFERING || manual!=0 || !player.playWhenReady || player.isCurrentMediaItemLive) return
              val ticket=generation
              stall=scope.launch {
@@ -252,11 +283,20 @@ index 05f3696..df59e9d 100644
                  val edition = group ?: return@launch
                  val current = file ?: return@launch
                  if (files.size <= 1) return@launch
+-                val fresh = measure(edition.http, current)
 +                // A rebuffer invalidates a recent fast estimate from this host.
-+                android.net.Uri.parse(current.url).host?.let { rates.remove(it) }
-                 val fresh = measure(edition.http, current)
++                val host = android.net.Uri.parse(current.url).host
++                val liveRate = host?.let { rates.get(it) }?.takeIf {
++                    now() - it.first in 0L..1500L && it.second > 0L &&
++                        PcoreRates.select(fileLevels, it.second) < fileHeight()
++                }?.second
++                // A recent slow transfer is already a speed sample. Do not add
++                // more traffic to the same congested CDN while the player waits.
++                if (liveRate == null && host != null) rates.remove(host)
++                val fresh = liveRate ?: measure(edition.http, current)
                  if (!live() || ticket!=generation || manual!=0 || !player.playWhenReady ||
                      player.playbackState!=Player.STATE_BUFFERING) return@launch
+                 rate=fresh ?: rate
 diff --git a/app/src/main/java/com/nuvio/capsule/PublicContentClient.kt b/app/src/main/java/com/nuvio/capsule/PublicContentClient.kt
 index 0798751..1cb3192 100644
 --- a/app/src/main/java/com/nuvio/capsule/PublicContentClient.kt
@@ -277,10 +317,19 @@ index 0798751..1cb3192 100644
  
      suspend fun read(builder: Request.Builder, limit: Long = 1_048_576, sameHostRedirects: Boolean = false): String {
 diff --git a/app/src/main/java/com/nuvio/capsule/SkazHttp.kt b/app/src/main/java/com/nuvio/capsule/SkazHttp.kt
-index 605ab6e..50ebd36 100644
+index 605ab6e..7cb8bc8 100644
 --- a/app/src/main/java/com/nuvio/capsule/SkazHttp.kt
 +++ b/app/src/main/java/com/nuvio/capsule/SkazHttp.kt
-@@ -83,15 +83,15 @@ internal class SkazHttp constructor(private val video: PublicVideoClient) : Skaz
+@@ -77,21 +77,24 @@ internal class SkazHttp constructor(private val video: PublicVideoClient) : Skaz
+         if (next.encodedPath.startsWith("/lite/") || next.encodedPath.startsWith("/lifeevents")) return
+         synchronized(samples) { samples[url.toString()] = next }
+     }
++    fun canSample(stream: VideoServer): Boolean =
++        stream.mimeType == "video/mp4" || synchronized(samples) { samples.containsKey(stream.url) }
++
+     suspend fun sample(stream: VideoServer): Long? {
+         val target = synchronized(samples) { samples[stream.url] }
+             ?: if (stream.mimeType == "video/mp4") stream.url.toHttpUrlOrNull() else null
          if (target == null || !isPublicVideoUrl(target)) return null
          return try {
              val started = System.nanoTime()
@@ -299,7 +348,7 @@ index 605ab6e..50ebd36 100644
                      if (read <= 0L) break
                      n += read
                      sink.clear()
-@@ -119,7 +119,8 @@ internal class SkazHttp constructor(private val video: PublicVideoClient) : Skaz
+@@ -119,7 +122,8 @@ internal class SkazHttp constructor(private val video: PublicVideoClient) : Skaz
                      // Reuse the bounded probe. Do not request renditions or video segments.
                      // Inspect the bounded prefix already in flight. A live playlist
                      // can remain open long after its first complete segment.
@@ -310,7 +359,7 @@ index 605ab6e..50ebd36 100644
                      rememberSegment(url,manifest)
                      if (hasAdCue(manifest)) onAd()
 diff --git a/app/src/main/java/com/nuvio/capsule/SkazPlayback.kt b/app/src/main/java/com/nuvio/capsule/SkazPlayback.kt
-index 27056b1..526b401 100644
+index 27056b1..8de90e9 100644
 --- a/app/src/main/java/com/nuvio/capsule/SkazPlayback.kt
 +++ b/app/src/main/java/com/nuvio/capsule/SkazPlayback.kt
 @@ -170,10 +170,10 @@ internal class SkazPlayback constructor(
@@ -397,7 +446,49 @@ index 27056b1..526b401 100644
                      }
                      return mime?.takeIf { !downloadOnly || isDownloadableMime(it) }
                  }
-@@ -597,20 +606,28 @@ internal class SkazPlayback constructor(
+@@ -583,8 +592,39 @@ internal class SkazPlayback constructor(
+                             serverId(source,it) !in excludedServerIds && !PcoreVoicePriority.promoted(it.voice)
+                         }
+                         if (top == null) false else {
+-                            checked[top.url] = inspect(top)
+-                            checked[top.url] != null && top.url.toString() !in adUrls
++                            // Do not serialize the heavy rendition in front of an
++                            // immediately playable dub while more voice menus remain.
++                            val backup = if (downloadOnly) null else candidates
++                                .filter { it.voice == top.voice && it.url != top.url && it.url !in checked &&
++                                    it.quality in setOf(StreamQuality.Q720, StreamQuality.Q480, StreamQuality.Q360) &&
++                                    serverId(source,it) !in excludedServerIds }
++                                .maxByOrNull { it.quality.selectionRank() }
++                            if (backup == null) {
++                                checked[top.url] = inspect(top)
++                                checked[top.url] != null && top.url.toString() !in adUrls
++                            } else {
++                                val winners = PcoreCompletionRace.collectUntilDeadline(
++                                    listOf(top, backup), 3950L, 2,
++                                    grace = { hits: List<Pair<Candidate,String?>> ->
++                                        val hit = hits.firstOrNull()
++                                        when {
++                                            hit?.second == null || hit.first.url.toString() in adUrls -> null
++                                            hit.first == top -> 75L
++                                            else -> 190L
++                                        }
++                                    }
++                                ) { option -> listOf(option to inspect(option)) }
++                                winners.forEach { (video,mime) -> checked[video.url] = mime }
++                                val ready = winners.any { (video,mime) ->
++                                    mime != null && video.url.toString() !in adUrls
++                                }
++                                // Do not restart a cancelled slow probe in the final batch.
++                                if (ready) {
++                                    if (top.url !in checked) checked[top.url] = null
++                                    if (backup.url !in checked) checked[backup.url] = null
++                                }
++                                ready
++                            }
+                         }
+                     }
+                 }
+@@ -597,20 +637,29 @@ internal class SkazPlayback constructor(
                      .distinctBy { it.url }
                      .take(12)
                      .toList()
@@ -425,12 +516,13 @@ index 27056b1..526b401 100644
                                  allSources || bestCandidate == null || bestCandidate.url.toString() in adUrls -> null
 -                                bestCandidate == batch.first() -> 115L
 -                                bestCandidate.voiceRank == batch.first().voiceRank -> 390L
-+                                bestCandidate == batch.first() -> 90L
-+                                bestCandidate.voiceRank == batch.first().voiceRank -> 220L
++                                batch.all { it.url in checked } -> 10L
++                                bestCandidate == batch.first() -> 75L
++                                bestCandidate.voiceRank == batch.first().voiceRank -> 180L
                                  else -> null
                              }
                          }) { candidate ->
-@@ -683,7 +700,7 @@ internal class SkazPlayback constructor(
+@@ -683,7 +732,7 @@ internal class SkazPlayback constructor(
                  val task = queue.minByOrNull { priority(it.voice) } ?: break
                  queue.remove(task)
                  if (!seen.add(task)) continue
@@ -439,7 +531,7 @@ index 27056b1..526b401 100644
                  val objectMenu = menu as? JsonObject
                  if (objectMenu != null && (objectMenu.flag("rch") || "rch" in objectMenu && objectMenu["rch"] is JsonObject)) {
                      bridge.set(true)
-@@ -806,6 +823,20 @@ internal class SkazPlayback constructor(
+@@ -806,6 +855,20 @@ internal class SkazPlayback constructor(
              }
          }
  
@@ -460,7 +552,7 @@ index 27056b1..526b401 100644
          private suspend fun request(origin: HttpUrl, raw: String, args: Map<String, String>, timeout: Long): JsonElement? {
              val route = SkazRules.route(origin, raw) ?: return null
              val url = route.newBuilder().apply {
-@@ -815,7 +846,7 @@ internal class SkazPlayback constructor(
+@@ -815,7 +878,7 @@ internal class SkazPlayback constructor(
              }.build()
              return withTimeoutOrNull(timeout) {
                  try {
@@ -470,7 +562,7 @@ index 27056b1..526b401 100644
                          unrecognizedCatalog.set(true)
                          null
 diff --git a/app/src/main/java/com/nuvio/tv/ui/components/StartupSplashScreen.kt b/app/src/main/java/com/nuvio/tv/ui/components/StartupSplashScreen.kt
-index 2520289..34b67b5 100644
+index 2520289..6162e38 100644
 --- a/app/src/main/java/com/nuvio/tv/ui/components/StartupSplashScreen.kt
 +++ b/app/src/main/java/com/nuvio/tv/ui/components/StartupSplashScreen.kt
 @@ -1,31 +1,24 @@
@@ -480,7 +572,7 @@ index 2520289..34b67b5 100644
 +import androidx.compose.animation.core.infiniteRepeatable
 +import androidx.compose.animation.core.rememberInfiniteTransition
 +import androidx.compose.animation.core.tween
-+import androidx.compose.ui.graphics.drawscope.rotate
++import androidx.compose.ui.graphics.drawscope.withTransform
 +import androidx.compose.ui.graphics.Color
 +import androidx.compose.ui.graphics.Brush
  
@@ -513,7 +605,7 @@ index 2520289..34b67b5 100644
  
  @Composable
  fun StartupSplashScreen(
-@@ -39,27 +32,114 @@ fun StartupSplashScreen(
+@@ -39,27 +32,134 @@ fun StartupSplashScreen(
      val matte = remember { Brush.linearGradient(listOf(
          Color(0xFF23252A), Color(0xFF0B0C10), Color(0xFF030406)
      )) }
@@ -525,68 +617,84 @@ index 2520289..34b67b5 100644
 +    }
 +}
 +
-+// Same 256-unit outline as app_logo_wordmark. The two contours retain
-+// their winding throughout, so the counter of the P becomes the ring's hole.
-+private class LaunchOutline {
-+    val path = androidx.compose.ui.graphics.Path().apply {
-+        fillType = androidx.compose.ui.graphics.PathFillType.EvenOdd
-+    }
++// A single continuous stroke, drawn from the foot to the open end of the bowl.
++// The last point starts on the stem. It peels off while the foot swings below it.
++private class LaunchRibbon {
++    val path = androidx.compose.ui.graphics.Path()
 +    private val letter = floatArrayOf(
-+        47f,21f,
-+        80f,21f, 114f,21f, 147f,21f,
-+        195f,21f, 219f,57.75f, 219f,94.5f,
-+        219f,131.25f, 195f,168f, 147f,168f,
-+        128f,168f, 109f,168f, 90f,168f,
-+        90f,188f, 90f,209f, 90f,229f,
-+        90f,233.67f, 87.67f,236f, 83f,236f,
-+        70f,236f, 57f,236f, 44f,236f,
-+        39.33f,236f, 37f,233.67f, 37f,229f,
-+        37f,163f, 37f,97f, 37f,31f,
-+        37f,24.33f, 40.33f,21f, 47f,21f,
-+        90f,64f,
-+        105f,64f, 121f,64f, 137f,64f,
-+        155.5f,64f, 164.75f,78.75f, 164.75f,93.5f,
-+        164.75f,108.25f, 155.5f,123f, 137f,123f,
-+        121f,123f, 105f,123f, 90f,123f,
-+        90f,103f, 90f,84f, 90f,64f
++        63f,212f,
++        63f,190f, 63f,168f, 63f,145f,
++        63f,112f, 63f,80f, 63f,51f,
++        63f,45f, 65f,43f, 71f,43f,
++        92f,43f, 118f,43f, 141f,43f,
++        174f,43f, 193f,63f, 193f,94f,
++        193f,124f, 174f,145f, 141f,145f,
++        115f,145f, 89f,145f, 63f,145f
 +    )
-+    private val ring = FloatArray(letter.size)
++    // Control poses, not frames. The two ends move in opposite directions
++    // before converging on the circumference. Keep the spine flexible.
++    private val peel = floatArrayOf(
++        33f,201f,
++        47f,188f, 68f,167f, 69f,142f,
++        71f,113f, 43f,82f, 45f,58f,
++        46f,45f, 50f,39f, 61f,34f,
++        81f,24f, 114f,22f, 142f,26f,
++        181f,31f, 206f,54f, 207f,89f,
++        208f,124f, 187f,158f, 151f,159f,
++        130f,160f, 116f,154f, 111f,138f
++    )
++    private val sweep = floatArrayOf(
++        109f,241f,
++        52f,232f, 22f,190f, 19f,141f,
++        17f,118f, 25f,96f, 35f,76f,
++        44f,58f, 57f,42f, 72f,32f,
++        93f,18f, 126f,18f, 153f,27f,
++        182f,37f, 208f,63f, 214f,93f,
++        220f,123f, 208f,155f, 185f,176f,
++        160f,199f, 134f,195f, 127f,174f
++    )
++    private val arc = FloatArray(letter.size)
 +    private val points = FloatArray(letter.size)
 +    init {
-+        circle(0, 98.0, intArrayOf(-125,-87,0,65,93,108,120,141,152,211,235))
-+        circle(62, 75.0, intArrayOf(-135,-90,0,90,135,225))
-+    }
-+    // Cubic controls for each corresponding arc, computed once per launch.
-+    private fun circle(start: Int, radius: Double, degrees: IntArray) {
-+        var i = start
-+        var a = degrees[0] * kotlin.math.PI / 180.0
-+        ring[i++] = (128 + radius * kotlin.math.cos(a)).toFloat()
-+        ring[i++] = (128 + radius * kotlin.math.sin(a)).toFloat()
-+        for (j in 1 until degrees.size) {
-+            val b = degrees[j] * kotlin.math.PI / 180.0
-+            val k = radius * 4 / 3 * kotlin.math.tan((b - a) / 4)
-+            ring[i] = ring[i-2] - (k * kotlin.math.sin(a)).toFloat()
-+            ring[i+1] = ring[i-1] + (k * kotlin.math.cos(a)).toFloat()
++        val angles = intArrayOf(80,130,177,209,254,301,345,395)
++        val radius = 88.0
++        var a = angles[0] * kotlin.math.PI / 180
++        arc[0] = (128 + radius * kotlin.math.cos(a)).toFloat()
++        arc[1] = (128 + radius * kotlin.math.sin(a)).toFloat()
++        var i = 2
++        for (j in 1 until angles.size) {
++            val b = angles[j] * kotlin.math.PI / 180
++            val k = 4 * radius / 3 * kotlin.math.tan((b - a) / 4)
 +            val x = (128 + radius * kotlin.math.cos(b)).toFloat()
 +            val y = (128 + radius * kotlin.math.sin(b)).toFloat()
-+            ring[i+2] = x + (k * kotlin.math.sin(b)).toFloat()
-+            ring[i+3] = y - (k * kotlin.math.cos(b)).toFloat()
-+            ring[i+4] = x
-+            ring[i+5] = y
++            arc[i] = arc[i-2] - (k * kotlin.math.sin(a)).toFloat()
++            arc[i+1] = arc[i-1] + (k * kotlin.math.cos(a)).toFloat()
++            arc[i+2] = x + (k * kotlin.math.sin(b)).toFloat()
++            arc[i+3] = y - (k * kotlin.math.cos(b)).toFloat()
++            arc[i+4] = x
++            arc[i+5] = y
 +            i += 6
 +            a = b
 +        }
 +    }
 +    private var last = -1f
-+    private var lastScale = -1f
-+    fun update(amount: Float, scale: Float) {
-+        if (amount == last && scale == lastScale) return
-+        last = amount
-+        lastScale = scale
-+        for (i in points.indices) points[i] = (letter[i] + amount * (ring[i] - letter[i])) * scale
++    fun update(t: Float) {
++        if (last == t) return
++        last = t
++        val u = 1f - t
++        val a = u*u*u
++        val b = 3f*u*u*t
++        val c = 3f*u*t*t
++        val d = t*t*t
++        for (i in points.indices) points[i] = letter[i]*a + peel[i]*b + sweep[i]*c + arc[i]*d
 +        path.reset()
-+        contour(0,62)
-+        contour(62,points.size)
++        val p = points
++        path.moveTo(p[0],p[1])
++        var i = 2
++        while (i < p.size) {
++            path.cubicTo(p[i],p[i+1],p[i+2],p[i+3],p[i+4],p[i+5])
++            i += 6
++        }
      }
 -    Box(modifier = modifier.fillMaxSize().background(matte)) {
 -        Column(
@@ -605,16 +713,6 @@ index 2520289..34b67b5 100644
 -            )
 -            Spacer(modifier = Modifier.height(NuvioTheme.spacing.xxl))
 -            LoadingIndicator(modifier = Modifier.size(26.dp), color = Color(0xBFF6F0E8))
-+    private fun contour(start: Int, end: Int) {
-+        val p = points
-+        path.moveTo(p[start],p[start+1])
-+        var i = start+2
-+        while (i < end) {
-+            path.cubicTo(p[i],p[i+1],p[i+2],p[i+3],p[i+4],p[i+5])
-+            i += 6
-+        }
-+        path.close()
-+    }
 +}
 +
 +private fun launchEase(value: Float): Float {
@@ -622,34 +720,48 @@ index 2520289..34b67b5 100644
 +    return x*x*(3f - 2f*x)
 +}
 +
++private fun unfold(t: Float) = launchEase(minOf((t - 0.045f) / 0.30f, (0.955f - t) / 0.30f))
++
++// Overlap the turn with unfolding so neither end stops on the way around.
++private fun turn(t: Float): Float {
++    val x = ((t - 0.245f) / 0.51f).coerceIn(0f, 1f)
++    val ramp = 0.20f
++    val y = when {
++        x < ramp -> x*x/(2f*ramp)
++        x > 1f-ramp -> 1f-ramp-(1f-x)*(1f-x)/(2f*ramp)
++        else -> x-ramp/2f
++    }
++    return 360f * (y / (1f - ramp))
++}
++
 +@Composable
 +private fun LaunchMark(label: String, modifier: Modifier) {
-+    val outline = remember { LaunchOutline() }
-+    val ivory = Color(0xFFF6F0E8)
-+    val trail = remember { Brush.sweepGradient(listOf(ivory.copy(alpha = 0.08f), ivory.copy(alpha = 0.38f), ivory)) }
++    val ribbon = remember { LaunchRibbon() }
++    val stroke = remember { androidx.compose.ui.graphics.drawscope.Stroke(
++        width = 48f, cap = androidx.compose.ui.graphics.StrokeCap.Round,
++        join = androidx.compose.ui.graphics.StrokeJoin.Round
++    ) }
 +    val loop = rememberInfiniteTransition(label = "Pcore")
 +    val phase = loop.animateFloat(
 +        initialValue = 0f, targetValue = 1f,
-+        animationSpec = infiniteRepeatable(animation = tween(2440, easing = LinearEasing)),
++        animationSpec = infiniteRepeatable(animation = tween(2200, easing = LinearEasing)),
 +        label = "Launch"
 +    )
 +    androidx.compose.foundation.Canvas(modifier = modifier, contentDescription = label) {
-+        // Reading the clock only here invalidates just this small draw node.
 +        val t = phase.value
-+        val amount = launchEase(minOf((t - .065f) / .27f, (.935f - t) / .27f))
-+        outline.update(amount, size.minDimension / 256f)
-+        val spin = ((t - .335f) / .33f).coerceIn(0f, 1f)
-+        if (spin > 0f && spin < 1f) {
-+            val highlight = launchEase(minOf(spin, 1f-spin) * 5f)
-+            rotate(360f * spin - 90f) { drawPath(outline.path, trail) }
-+            if (highlight < 1f) drawPath(outline.path, ivory, alpha = 1f - highlight)
-+        } else {
-+            drawPath(outline.path, ivory)
++        val amount = unfold(t)
++        ribbon.update(amount)
++        val factor = size.minDimension / 256f
++        withTransform({
++            scale(factor, factor, androidx.compose.ui.geometry.Offset.Zero)
++            rotate(turn(t), androidx.compose.ui.geometry.Offset(128f,128f))
++        }) {
++            drawPath(ribbon.path, Color(0xFFF6F0E8), style = stroke)
          }
      }
  }
 diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/collection/SmartCollectionsScreen.kt b/app/src/main/java/com/nuvio/tv/ui/screens/collection/SmartCollectionsScreen.kt
-index d5877a6..c6d2cbc 100644
+index d5877a6..dc35b1a 100644
 --- a/app/src/main/java/com/nuvio/tv/ui/screens/collection/SmartCollectionsScreen.kt
 +++ b/app/src/main/java/com/nuvio/tv/ui/screens/collection/SmartCollectionsScreen.kt
 @@ -1,5 +1,6 @@
@@ -679,15 +791,17 @@ index d5877a6..c6d2cbc 100644
  
      val goBack: () -> Unit = { if (selected != null) selected = null else onBack() }
  
-@@ -156,7 +152,7 @@ internal fun SmartCollectionsScreen(
+@@ -156,8 +152,8 @@ internal fun SmartCollectionsScreen(
          resultsListState.layoutInfo.totalItemsCount
      } }
      LaunchedEffect(active?.key, next, loading, failed, lastVisible, totalRows, recap) {
 -        if (active != null && (!active.catalogKey.startsWith("cub-studio-") || lastVisible >= totalRows - 3) && (!recap || (visible.isNotEmpty() && totalRows > 8 && lastVisible > 0)) && providerShouldPrefetch(next,hits.size,lastVisible,totalRows,loading,failed)) {
+-            kotlinx.coroutines.delay(45)
 +        if (active != null && (!active.catalogKey.startsWith("cub-studio-") || lastVisible >= totalRows - 5) && (!recap || (visible.isNotEmpty() && totalRows > 8 && lastVisible > 0)) && providerShouldPrefetch(next,hits.size,lastVisible,totalRows,loading,failed)) {
-             kotlinx.coroutines.delay(45)
++            if (!active.catalogKey.startsWith("cub-studio-")) kotlinx.coroutines.delay(45)
              if (!loading && !failed) request++
          }
+     }
 @@ -165,18 +161,13 @@ internal fun SmartCollectionsScreen(
          val shelf = active ?: return@LaunchedEffect
          val offset = next ?: return@LaunchedEffect
@@ -834,8 +948,9 @@ index d5877a6..c6d2cbc 100644
      var focused by remember(entry.key) { mutableStateOf(false) }
      val lift = androidx.compose.animation.core.animateFloatAsState(
 -        targetValue = if (focused) 1.034f else 1f,
+-        animationSpec = androidx.compose.animation.core.tween(if (focused) 155 else 120),
 +        targetValue = if (focused) 1.025f else 1f,
-         animationSpec = androidx.compose.animation.core.tween(if (focused) 155 else 120),
++        animationSpec = androidx.compose.animation.core.tween(if (focused) 135 else 105),
          label = "shelfLift"
      )
 -    val heading = entry.title
@@ -856,7 +971,7 @@ index d5877a6..c6d2cbc 100644
  
      Box(
          modifier.aspectRatio(1.94f)
-@@ -362,52 +356,57 @@ private fun ShelfArt(entry: ProviderShelf, urls: List<String>, modifier: Modifie
+@@ -362,52 +356,59 @@ private fun ShelfArt(entry: ProviderShelf, urls: List<String>, modifier: Modifie
              .onFocusChanged { focused = it.isFocused }
              .clickable(onClick = onClick)
      ) {
@@ -951,16 +1066,18 @@ index d5877a6..c6d2cbc 100644
 +    val image = androidx.compose.runtime.remember(assets, name) {
 +        androidx.compose.runtime.mutableStateOf(ShelfBitmaps.initial(assets, name))
 +    }
-+    androidx.compose.runtime.LaunchedEffect(assets, name) {
-+        ShelfBitmaps.load(assets, name)?.let { image.value = it }
++    if ((image.value?.width ?: 0) <= 128) {
++        androidx.compose.runtime.LaunchedEffect(assets, name) {
++            ShelfBitmaps.load(assets, name)?.let { image.value = it }
++        }
 +    }
 +    return image.value
 +}
 diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/detail/MetaDetailsScreen.kt b/app/src/main/java/com/nuvio/tv/ui/screens/detail/MetaDetailsScreen.kt
-index 741d483..2b7fb4d 100644
+index 741d483..a69d664 100644
 --- a/app/src/main/java/com/nuvio/tv/ui/screens/detail/MetaDetailsScreen.kt
 +++ b/app/src/main/java/com/nuvio/tv/ui/screens/detail/MetaDetailsScreen.kt
-@@ -1386,11 +1386,19 @@ private fun MetaDetailsContent(
+@@ -1386,18 +1386,26 @@ private fun MetaDetailsContent(
      }
  
      var revealed by remember(meta.id) { mutableStateOf(false) }
@@ -969,10 +1086,10 @@ index 741d483..2b7fb4d 100644
 +    var rowsReady by remember(meta.id) { mutableStateOf(false) }
 +    val waitingForDiscussion = shouldShowCommentsSection && commentsCurrentPage == 0 && commentsError == null
 +    LaunchedEffect(meta.id) {
-+        kotlinx.coroutines.delay(150L)
++        kotlinx.coroutines.delay(105L)
 +        rowsReady = true
 +        // Keep the play button reachable even if both discussion hosts stall.
-+        kotlinx.coroutines.delay(2450L)
++        kotlinx.coroutines.delay(1995L)
          revealed = true
      }
 -    if (!revealed && preparedRows == null) {
@@ -983,6 +1100,14 @@ index 741d483..2b7fb4d 100644
          DetailLoadingBackdrop(heroBackdropUrl ?: meta.backdropUrl)
          return
      }
+     val discoveryRows = preparedRows ?: (emptyList<MetaPreview>() to emptyList<MetaPreview>())
+     val entrance = remember(meta.id) { androidx.compose.animation.core.Animatable(0f) }
+     LaunchedEffect(entrance) {
+-        entrance.animateTo(1f, androidx.compose.animation.core.tween(210,
++        entrance.animateTo(1f, androidx.compose.animation.core.tween(190,
+             easing = androidx.compose.animation.core.CubicBezierEasing(0.18f, 0.76f, 0.20f, 1f)))
+     }
+     val playbackAvailability = LocalPlaybackAvailability.current
 diff --git a/app/src/main/java/com/nuvio/tv/ui/screens/detail/MetaDetailsViewModel.kt b/app/src/main/java/com/nuvio/tv/ui/screens/detail/MetaDetailsViewModel.kt
 index 3f432e1..424c029 100644
 --- a/app/src/main/java/com/nuvio/tv/ui/screens/detail/MetaDetailsViewModel.kt
