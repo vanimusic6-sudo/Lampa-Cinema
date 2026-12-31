@@ -152,3 +152,61 @@ else:
     edit(p,'active?.title ?: stringResource(R.string.pcore_curated_title)','active?.title ?: sectionName ?: stringResource(R.string.pcore_curated_title)')
     dst=root/'app/src/test/java/com/nuvio/tv/ui/screens/personal'
     put(dst,'PersonalIndexTest.kt')
+
+# Backport the v4 search policy without replacing the original catalog providers.
+def once(text, old, new):
+    if text.count(old) != 1:
+        raise RuntimeError(f"{p}: unexpected count for {old!r}: {text.count(old)}")
+    return text.replace(old, new)
+
+p = base / "CapsuleSources.kt"
+s = p.read_text()
+s = once(s, "val fullMatch = direct.any { hit ->", '''val titleWords = SearchQueryPlanner.words(clean)
+    fun titleTier(item: AnimeDto): Int = listOfNotNull(item.name, item.originalName, item.originalTitle).maxOfOrNull {
+        val candidate = SearchQueryPlanner.words(it)
+        when {
+            titleWords.isEmpty() -> 0
+            candidate == titleWords -> 2
+            titleWords.size >= 2 && candidate.take(titleWords.size) == titleWords -> 1
+            else -> 0
+        }
+    } ?: 0
+        val fullMatch = direct.any { titleTier(it) > 0 } || direct.any { hit ->''')
+s = once(s, "val ranked = combined.sortedWith(compareByDescending<AnimeDto> { item ->",
+         "val ranked = combined.sortedWith(compareByDescending<AnimeDto> { titleTier(it) }.thenByDescending { item ->")
+s = once(s, "val publicMatches = publicTitles.await()", '''val publicMatches = if (direct.any { titleTier(it) == 2 } && !publicTitles.isCompleted) {
+            publicTitles.cancel()
+            emptyList()
+        } else publicTitles.await()''')
+p.write_text(s)
+
+# Wait for a new provider if the first listing has no usable stream.
+p = base / "SkazPlayback.kt"
+s = p.read_text()
+a = s.index("                if (!SkazRules.hasPrimary(sources.keys, series))")
+b = s.index("\n            }\n            return emptyList()", a)
+s = s[:a] + '''                val triedProviders = mutableSetOf<Source>()
+                var pollsLeft = 3
+                while (!denied.get()) {
+                    val fresh = sources.entries.filter { it.value !in triedProviders }
+                        .sortedBy { SkazRules.priority(it.key, series) }.map { it.value }
+                    if (fresh.isNotEmpty()) {
+                        triedProviders.addAll(fresh)
+                        val playable = if (preferResolution) highestQuality(origin, fresh) else trySources(origin, fresh)
+                        if (denied.get()) return emptyList()
+                        if (playable.isNotEmpty()) return playable
+                    }
+                    if (!pending || pollsLeft-- <= 0) break
+                    poll(2_600) { denied.get() || sources.values.any { it !in triedProviders } }
+                }
+                if (denied.get()) return emptyList()''' + s[b:]
+p.write_text(s)
+
+if mobile:
+    p = root / "iosApp/Configuration/Version.xcconfig"
+    p.write_text(once(once(p.read_text(), "CURRENT_PROJECT_VERSION=194", "CURRENT_PROJECT_VERSION=195"),
+                      "MARKETING_VERSION=1.0.35", "MARKETING_VERSION=1.0.36"))
+else:
+    p = root / "app/build.gradle.kts"
+    p.write_text(once(once(p.read_text(), "versionCode = 1115", "versionCode = 1116"),
+                      'versionName = "1.1.35"', 'versionName = "1.1.36"'))
