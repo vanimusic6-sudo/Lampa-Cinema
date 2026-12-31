@@ -263,3 +263,47 @@ with zipfile.ZipFile(io.BytesIO(payload)) as expansion:
         expansion.extract(asset, assets)
 if sum(len(p.read_bytes().splitlines()) for p in (assets / "pcore_studios").glob("*/*.jsonl")) != 8421:
     raise RuntimeError("Studio catalogue page count mismatch")
+
+# Apply the shared playback and search policy after the TV migrations.
+def replace_once(s, old, new):
+    if s.count(old) != 1:
+        raise RuntimeError(f"{p}: expected one occurrence of {old!r}, got {s.count(old)}")
+    return s.replace(old,new)
+
+base = ui.parent / "capsule"
+p = base / "SkazPlayback.kt"
+s = p.read_text()
+assert "return mime?.takeIf { !downloadOnly || isDownloadableMime(it) }" in s
+# A primary listing is not proof that it has a working URL.
+s = replace_once(s, 'denied.get() || SkazRules.hasPrimary(sources.keys,series)',
+         'denied.get() || listOf("alloha","filmix","hdrezka","kinopub").all { it in sources }')
+s = replace_once(s, 'poll(1_650) { SkazRules.hasPrimary(sources.keys, series) }',
+         'poll(3_500) { denied.get() }')
+p.write_text(s)
+
+p = base / "CapsuleSources.kt"
+s = replace_once(p.read_text(), 'val knownExact = localMatches.any(::exact)', '''val titleWords = SearchQueryPlanner.words(clean)
+    fun titleTier(item: AnimeDto): Int = listOfNotNull(item.name, item.originalName, item.originalTitle).maxOfOrNull {
+        val candidate = SearchQueryPlanner.words(it)
+        when {
+            titleWords.isEmpty() -> 0
+            candidate == titleWords -> 2
+            titleWords.size >= 2 && candidate.take(titleWords.size) == titleWords -> 1
+            else -> 0
+        }
+    } ?: 0
+    val knownExact = localMatches.any { titleTier(it) == 2 }''')
+s = replace_once(s, 'if (hits.any(::exact)) 95L else null', 'if (hits.any { titleTier(it) == 2 }) 450L else null')
+s = replace_once(s, 'val fullMatch = direct.any(::exact) || freeGuy',
+         'val fullMatch = direct.any { titleTier(it) > 0 } || (type == "movie" && freeGuy)')
+s = replace_once(s, 'val fallback = if (!fullMatch && keywords.isNotEmpty() && extended.isEmpty())',
+         'val fallback = if (!fullMatch && keywords.isNotEmpty())')
+s = replace_once(s, 'if (fullMatch) null else withTimeoutOrNull(350L)',
+         'if (direct.any { titleTier(it) == 2 }) null else withTimeoutOrNull(if (fullMatch) 500L else 1800L)')
+s = replace_once(s, 'compareByDescending<Pair<Int, AnimeDto>> { it.first }',
+         'compareByDescending<Pair<Int, AnimeDto>> { titleTier(it.second) }.thenByDescending { it.first }')
+p.write_text(s)
+
+p = Path(sys.argv[1]) / "app/build.gradle.kts"
+s = replace_once(p.read_text(), "versionCode = 1138", "versionCode = 1139")
+p.write_text(replace_once(s, 'versionName = "1.1.59"', 'versionName = "1.1.60"'))
