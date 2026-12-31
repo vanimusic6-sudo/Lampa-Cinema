@@ -128,6 +128,12 @@ subprocess.run([sys.executable, str(changes.with_name("brand51.py")), str(root)]
 changes = Path(__file__).with_name("pcore52.patch").resolve()
 subprocess.run(["patch", "--batch", "--fuzz=0", "--forward", "-p1", "-i", str(changes)], cwd=root, check=True)
 
+# Match the pre-53 manual polling interval expected by the historical patch.
+if mobile:
+    playback = base / "SkazPlayback.kt"
+    code = playback.read_text()
+    if "poll(2_000) { false }" in code:
+        playback.write_text(edit(code, "poll(2_000) { false }", "poll(4_000) { false }"))
 changes = Path(__file__).with_name("pcore53.patch").resolve()
 subprocess.run(["patch", "--batch", "--fuzz=0", "--forward", "-p1", "-i", str(changes)], cwd=root, check=True)
 
@@ -173,11 +179,43 @@ with zipfile.ZipFile(io.BytesIO(payload)) as expansion:
 if sum(len(p.read_bytes().splitlines()) for p in (assets / "pcore_studios").glob("*/*.jsonl")) != 8421:
     raise RuntimeError("Studio catalogue page count mismatch")
 
-# Mobile can resolve buffered providers automatically, not only in manual source mode.
+# Mobile playback and title discovery, after applying the historical patches.
 if mobile:
+    p = base / "SkazPlayback.kt"
+    s = edit(p.read_text(), '''                    if (!downloadOnly && url.encodedPath.substringAfterLast('.').lowercase() in
+                        setOf("mkv", "avi", "mov", "mp4", "webm")) continue
+''', '')
+    s = edit(s, 'else it.equals("application/x-mpegURL", true) || it.equals("application/dash+xml", true) ||',
+             'else it.startsWith("video/", true) || it.equals("application/x-mpegURL", true) || it.equals("application/dash+xml", true) ||')
+    # A primary listing is not proof that it has a working URL.
+    s = edit(s, 'denied.get() || SkazRules.hasPrimary(sources.keys,series)',
+             'denied.get() || listOf("alloha","filmix","hdrezka","kinopub").all { it in sources }')
+    s = edit(s, 'poll(1_650) { SkazRules.hasPrimary(sources.keys, series) }',
+             'poll(3_500) { denied.get() }')
+    p.write_text(s)
+
     p = base / "CapsuleSources.kt"
-    s = p.read_text(encoding="utf-8")
-    old = "online.resolve(identity, kids, downloadOnly, allSources = allSources)"
-    if s.count(old) != 1:
-        raise RuntimeError("Buffered provider playback resolver anchor changed")
-    p.write_text(s.replace(old, "online.resolve(identity, kids, downloadOnly, allSources = true)", 1), encoding="utf-8")
+    s = edit(p.read_text(), 'val knownExact = localMatches.any(::exact)', '''val titleWords = SearchQueryPlanner.words(clean)
+        fun titleTier(item: AnimeDto): Int = listOfNotNull(item.name, item.originalName, item.originalTitle).maxOfOrNull {
+            val candidate = SearchQueryPlanner.words(it)
+            when {
+                titleWords.isEmpty() -> 0
+                candidate == titleWords -> 2
+                titleWords.size >= 2 && candidate.take(titleWords.size) == titleWords -> 1
+                else -> 0
+            }
+        } ?: 0
+        val knownExact = localMatches.any { titleTier(it) == 2 }''')
+    s = edit(s, 'if (hits.any(::exact)) 95L else null', 'if (hits.any { titleTier(it) == 2 }) 450L else null')
+    s = edit(s, 'val fullMatch = direct.any(::exact) || freeGuy',
+             'val fullMatch = direct.any { titleTier(it) > 0 } || (type == "movie" && freeGuy)')
+    s = edit(s, 'val fallback = if (!fullMatch && keywords.isNotEmpty() && extended.isEmpty())',
+             'val fallback = if (!fullMatch && keywords.isNotEmpty())')
+    s = edit(s, 'if (fullMatch) null else withTimeoutOrNull(350L)',
+             'if (direct.any { titleTier(it) == 2 }) null else withTimeoutOrNull(if (fullMatch) 500L else 1800L)')
+    s = edit(s, 'compareByDescending<Pair<Int, AnimeDto>> { it.first }',
+             'compareByDescending<Pair<Int, AnimeDto>> { titleTier(it.second) }.thenByDescending { it.first }')
+    p.write_text(s)
+    version = root / "iosApp/Configuration/Version.xcconfig"
+    version.write_text(edit(edit(version.read_text(), "CURRENT_PROJECT_VERSION=218", "CURRENT_PROJECT_VERSION=219"),
+                             "MARKETING_VERSION=1.0.59", "MARKETING_VERSION=1.0.60"))
