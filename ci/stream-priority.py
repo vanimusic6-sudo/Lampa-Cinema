@@ -172,3 +172,12 @@ with zipfile.ZipFile(io.BytesIO(payload)) as expansion:
         expansion.extract(asset, assets)
 if sum(len(p.read_bytes().splitlines()) for p in (assets / "pcore_studios").glob("*/*.jsonl")) != 8421:
     raise RuntimeError("Studio catalogue page count mismatch")
+
+# Mobile can resolve buffered providers automatically, not only in manual source mode.
+if mobile:
+    p = base / "CapsuleSources.kt"
+    s = p.read_text(encoding="utf-8")
+    old = "online.resolve(identity, kids, downloadOnly, allSources = allSources)"
+    if s.count(old) != 1:
+        raise RuntimeError("Buffered provider playback resolver anchor changed")
+    p.write_text(s.replace(old, "online.resolve(identity, kids, downloadOnly, allSources = true)", 1), encoding="utf-8")
