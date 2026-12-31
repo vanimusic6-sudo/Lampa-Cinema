@@ -8047,7 +8047,7 @@ internal object PcoreSeasonAffinity {
 ''',encoding="utf-8")
 p=base/"CapsuleSources.kt"
 s=p.read_text(encoding="utf-8")
-old="online.resolve(identity, kids, downloadOnly, allSources = true)" if mobile else "online.resolve(identity, kids, allSources = allSources)"
+old="online.resolve(identity, kids, downloadOnly, allSources = allSources)" if mobile else "online.resolve(identity, kids, allSources = allSources)"
 assert s.count(old)==1
 s=s.replace(old,old[:-1]+", seasonKey = if (type == \"series\") PcoreSeasonAffinity.key(id,kids) else null)",1)
 p.write_text(s,encoding="utf-8")
