@@ -1,4 +1,4 @@
-name: Build Pcore # Mobile buffered source and Russian search regression build
+name: Build Pcore # Final mobile buffered playback integration build
 on:
   push:
     branches: ['build/pcore-mobile-v4']
