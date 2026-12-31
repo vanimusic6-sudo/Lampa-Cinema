@@ -161,6 +161,27 @@ jobs:
 
       - name: Apply sidebar motion patch
         run: python3 "$GITHUB_WORKSPACE/ci/sidebar-motion.py" source
+      - name: Inspect post-migration search and resolver sources
+        uses: actions/upload-artifact@v4
+        with:
+          name: final-search-playback-audit
+          retention-days: 1
+          path: |
+            source/**/CapsuleSources.kt
+            source/**/CubCatalog.kt
+            source/**/SkazPlayback.kt
+            source/**/SkazHttp.kt
+            source/**/SkazRules.kt
+            source/**/SearchQueryPlanner.kt
+            source/**/SearchRepository.kt
+            source/**/SearchScreen.kt
+            source/**/PcorePublicTitleSearch.kt
+            source/**/PcoreCompletionRace.kt
+            source/**/StreamAutoPlaySelector.kt
+            source/**/StreamRepository.kt
+            source/**/EditionPolicy.kt
+            source/**/PcoreTitleQuery.kt
+            source/**/PublicContentClient.kt
       - uses: actions/setup-java@v4
         if: steps.parts.outputs.ready == 'true'
         with:
