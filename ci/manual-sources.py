@@ -35,7 +35,7 @@ p=base/"CapsuleSources.kt"
 if mobile:
     edit(p,'streams(type, id, kids, url.queryParameter("download") == "1")','streams(type, id, kids, url.queryParameter("download") == "1", url.queryParameter("manual") == "1")')
     edit(p,"kids: Boolean, downloadOnly: Boolean): List<JsonObject>","kids: Boolean, downloadOnly: Boolean, allSources: Boolean = false): List<JsonObject>")
-    edit(p,"online.resolve(identity, kids, downloadOnly)","online.resolve(identity, kids, downloadOnly, allSources = allSources)")
+    edit(p,"online.resolve(identity, kids, downloadOnly)","online.resolve(identity, kids, downloadOnly, allSources = true)")
     p=ui/"features/streams/StreamSearchSessions.kt"
     edit(p,"val debridConfiguration: String = LocalDebridAvailabilityService.cacheCheckConfiguration(),","val debridConfiguration: String = LocalDebridAvailabilityService.cacheCheckConfiguration(),\n    val manualSelection: Boolean = false,")
     edit(p,'            add("debrid:$debridConfiguration")','            add("debrid:$debridConfiguration")\n            add("manual:$manualSelection")')
