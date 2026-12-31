@@ -1,4 +1,4 @@
-name: Build Pcore # TV source-variant compatible stream polish v6 tv Release APK (R8)
+name: Build Pcore # Rebuild after Russian search regression test fix # TV source-variant compatible stream polish v6 tv Release APK (R8)
 on:
   push:
     branches: ['build/pcore-tv-v4']
