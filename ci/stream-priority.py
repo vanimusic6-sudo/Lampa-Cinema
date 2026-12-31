@@ -28,7 +28,7 @@ s=s[:a]+'''                // Keep the established resolver and its early-succes
                 }
                 val tierAttempted = mutableSetOf<Source>()
                 suspend fun resolveTier(primary: Boolean): List<VideoServer> {
-                    repeat(3) {
+                    repeat(4) { round ->
                         if (denied.get()) return emptyList()
                         val available = sources.entries.filter {
                             SkazRules.isPrimary(it.key) == primary && it.value !in tierAttempted
@@ -38,7 +38,7 @@ s=s[:a]+'''                // Keep the established resolver and its early-succes
                             val videos = if (preferResolution) highestQuality(origin, available) else trySources(origin, available)
                             if (videos.isNotEmpty()) return videos
                         }
-                        if (!pending) return emptyList()
+                        if (!pending || round == 3) return emptyList()
                         poll(2_800) { sources.entries.any {
                             SkazRules.isPrimary(it.key) == primary && it.value !in tierAttempted
                         } }
@@ -58,3 +58,30 @@ for p in root.rglob('SkazRulesTest.kt'):
     t=t.replace('listOf("alloha", "hdrezka", "mirkinoz", "filmix", "vibix"), sources.sortedBy','listOf("alloha", "hdrezka", "filmix", "vibix", "mirkinoz"), sources.sortedBy')
     t=t.replace('listOf("alloha", "hdrezka", "vibix", "filmix", "mirkinoz"), sources.sortedBy','listOf("alloha", "hdrezka", "filmix", "vibix", "mirkinoz"), sources.sortedBy')
     p.write_text(t)
+
+# Backport the v4 search policy without replacing the original catalog providers.
+def once(text, old, new):
+    if text.count(old) != 1:
+        raise RuntimeError(f"{p}: unexpected count for {old!r}: {text.count(old)}")
+    return text.replace(old, new)
+
+p = base / "CapsuleSources.kt"
+s = p.read_text()
+s = once(s, "val fullMatch = direct.any { hit ->", '''val titleWords = SearchQueryPlanner.words(clean)
+    fun titleTier(item: AnimeDto): Int = listOfNotNull(item.name, item.originalName, item.originalTitle).maxOfOrNull {
+        val candidate = SearchQueryPlanner.words(it)
+        when {
+            titleWords.isEmpty() -> 0
+            candidate == titleWords -> 2
+            titleWords.size >= 2 && candidate.take(titleWords.size) == titleWords -> 1
+            else -> 0
+        }
+    } ?: 0
+        val fullMatch = direct.any { titleTier(it) > 0 } || direct.any { hit ->''')
+s = once(s, "val ranked = combined.sortedWith(compareByDescending<AnimeDto> { item ->",
+         "val ranked = combined.sortedWith(compareByDescending<AnimeDto> { titleTier(it) }.thenByDescending { item ->")
+s = once(s, "val publicMatches = publicTitles.await()", '''val publicMatches = if (direct.any { titleTier(it) == 2 } && !publicTitles.isCompleted) {
+            publicTitles.cancel()
+            emptyList()
+        } else publicTitles.await()''')
+p.write_text(s)
