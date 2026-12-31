@@ -12,7 +12,7 @@ edit(p,"preferredHeight: Int = MediaNetworkSettings.preferredHeight): List<Video
 edit(p,"            origins = SkazRules.discoveryMirrors,","            origins = SkazRules.discoveryMirrors,\n            allSources = allSources"+(" && !downloadOnly" if mobile else "")+",")
 edit(p,"        val preferResolution: Boolean = false\n","        val preferResolution: Boolean = false,\n        val allSources: Boolean = false\n")
 edit(p,"                if (!SkazRules.hasPrimary(sources.keys, series))",'''                if (allSources) {
-                    poll(4_000) { false }
+                    poll(2_000) { false }
                     if (denied.get()) return emptyList()
                     val available = sources.entries.sortedBy { SkazRules.priority(it.key, series) }.map { it.value }
                     val result = mutableListOf<VideoServer>()
