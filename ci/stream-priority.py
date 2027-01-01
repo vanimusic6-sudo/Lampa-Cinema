@@ -1025,3 +1025,168 @@ change('''            return buildJsonObject {
             return buildJsonObject {
                 put("name","Wikimedia Commons")''')
 target.write_text(code)
+
+# Mobile power budget. No recurring temperature polling or wake locks.
+if (root63/'composeApp').is_dir():
+    (base/'PcoreThermal.kt').write_text('''package com.nuvio.capsule
+
+import android.content.Context
+import android.os.PowerManager
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import kotlinx.coroutines.flow.MutableStateFlow
+
+internal object PcoreThermal {
+    val cap = MutableStateFlow(Int.MAX_VALUE)
+    private val main = Handler(Looper.getMainLooper())
+    private var installed = false
+    private var queued: Runnable? = null
+
+    fun install(context:Context) {
+        if (installed || Build.VERSION.SDK_INT < 29) return
+        val power = context.applicationContext.getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return
+        try {
+            power.addThermalStatusListener { status -> update(status) }
+            installed = true
+            update(power.currentThermalStatus)
+        } catch (_:RuntimeException) {
+            // Some vendors do not expose thermal callbacks.
+        }
+    }
+
+    private fun update(status:Int) {
+        val target = when {
+            status >= PowerManager.THERMAL_STATUS_SEVERE -> 720
+            status >= PowerManager.THERMAL_STATUS_MODERATE -> 1080
+            else -> Int.MAX_VALUE
+        }
+        queued?.let { main.removeCallbacks(it) }
+        queued = null
+        if (target <= cap.value) cap.value = target
+        else {
+            val restore = Runnable { cap.value = target }
+            queued = restore
+            main.postDelayed(restore,60_000L)
+        }
+    }
+}
+''')
+    target=base/'PcoreReview.kt'
+    code=target.read_text()
+    change('host = WeakReference(activity)', 'host = WeakReference(activity); PcoreThermal.install(activity.applicationContext)')
+    target.write_text(code)
+
+    # Tokenize the bundled search dataset once at build time using the same stop words.
+    if assets62 and (assets62/'pcore_titles.tsv').exists():
+        planner64=(base/'SearchQueryPlanner.kt').read_text()
+        stops64=re64.search(r'val stop = setOf\(([^)]*)\)',planner64)
+        if stops64:
+            ignore64=set(re64.findall(r'"([^"]+)"',stops64.group(1)))
+            def tokens64(title):
+                words=[t for t in re64.split(r'[\W_]+',title.lower().replace('ё','е')) if len(t)>=2][:12]
+                return ' '.join(dict.fromkeys(t for t in words if t not in ignore64))
+            dataset=assets62/'pcore_titles.tsv'
+            packed64=[]
+            for row in dataset.read_text().split('\n'):
+                parts=row.split('\t',2)
+                if len(parts)!=3: continue
+                words64=tokens64(parts[1])
+                if words64: packed64.append(parts[0]+'\t'+words64+'\t'+parts[2])
+            if packed64:
+                dataset.write_text('\n'.join(packed64))
+                target=base/'CapsuleSources.kt'
+                code=target.read_text()
+                change('Triple(row[0], SearchQueryPlanner.keywords(row[1]), row[2])',"""Triple(row[0],row[1].split(' '),row[2])""")
+                start=code.index('private val localTitles62 by lazy')
+                end=code.index('private suspend fun search62',start)
+                chunk=code[start:end].replace('}.toList()', '}.groupBy { it.first to it.second.first().length }').replace('catch (_: IOException) { emptyList() }','catch (_: IOException) { emptyMap() }')
+                code=code[:start]+chunk+code[end:]
+                change('localTitles62.asSequence()', '''(terms.first().length-1..terms.first().length+1).asSequence()
+                .flatMap { size -> localTitles62[type to size].orEmpty().asSequence() }''')
+                change('.filter { it.first==type && PcoreTitleIndex.rank(terms,it.second)>0 }', '''.mapNotNull { row -> PcoreTitleIndex.rank(terms,row.second).takeIf { it > 0 }?.let { it to row } }
+                .sortedByDescending { it.first }.map { it.second }''')
+                target.write_text(code)
+
+    target=base/'CapsuleSources.kt'
+    code=target.read_text()
+    code=code.replace('withTimeoutOrNull(4_000) {\n                optional { WikidataFilmography.findActingCredits','kotlinx.coroutines.delay(220L)\n            withTimeoutOrNull(4_000) {\n                optional { WikidataFilmography.findActingCredits')
+    code=code.replace('val personOrGenre = async {','val personOrGenre = async {\n            if (genre == null) kotlinx.coroutines.delay(180L)')
+    target.write_text(code)
+    target=base/'CubCatalog.kt'
+    code=target.read_text().replace('kotlinx.coroutines.delay(index * 230L)','kotlinx.coroutines.delay(index * 390L)')
+    target.write_text(code)
+    target=base/'SkazPlayback.kt'
+    code=target.read_text().replace('private val checks = kotlinx.coroutines.sync.Semaphore(5)','private val checks = kotlinx.coroutines.sync.Semaphore(3)')
+    code=code.replace('val permits = kotlinx.coroutines.sync.Semaphore(4)','val permits = kotlinx.coroutines.sync.Semaphore(3)')
+    code=code.replace('if (pending && !enough() && seenRows == before) delay(100)','if (pending && !enough() && seenRows == before) delay(190)')
+    target.write_text(code)
+
+    shared64=root63/'composeApp/src/commonMain/kotlin/com/nuvio/app/features'
+    target=shared64/'search/SearchScreen.kt'
+    code=target.read_text()
+    code=code.replace('delay(if (normalizedQuery.length <= 2) 185 else 105)','delay(if (normalizedQuery.length <= 2) 250 else 175)')
+    code=code.replace('delay(350)\n            lastRequestedQuery = normalizedQuery','delay(190)\n            lastRequestedQuery = normalizedQuery')
+    pos=code.index('if (normalizedQuery.isBlank()) {')
+    pos=code.index('} else {',pos)+len('} else {')
+    code=code[:pos]+'''
+            if (lastRequestedQuery != null && lastRequestedQuery != normalizedQuery) {
+                lastRequestedQuery = null
+                SearchRepository.clear()
+            }'''+code[pos:]
+    target.write_text(code)
+    target=shared64/'home/HomeRepository.kt'
+    code=target.read_text().replace('HOME_CATALOG_FETCH_BATCH_SIZE = 4','HOME_CATALOG_FETCH_BATCH_SIZE = 3')
+    code=code.replace('delay(1_100)','delay(3_000)')
+    target.write_text(code)
+    target=shared64/'home/HomeScreen.kt'
+    code=target.read_text().replace('NEXT_UP_RESOLUTION_CONCURRENCY = 4','NEXT_UP_RESOLUTION_CONCURRENCY = 2')
+    code=code.replace('last >= 0 && last >= layout.totalItemsCount - 9','last >= 0 && last >= layout.totalItemsCount - 4')
+    target.write_text(code)
+
+    target=base.parent/'app/features/player/PlayerEngine.android.kt'
+    code=target.read_text()
+    change('''            dispatchExoPlayerSnapshot()
+            delay(250L)''','''            dispatchExoPlayerSnapshot()
+            delay(when {
+                exoPlayer.isPlaying -> 500L
+                exoPlayer.playbackState == androidx.media3.common.Player.STATE_BUFFERING -> 650L
+                else -> 1500L
+            })''')
+    change('''            view.keepScreenOn = snapshot.isPlaying || snapshot.isLoading
+            delay(250L)''','''            view.keepScreenOn = snapshot.isPlaying || snapshot.isLoading
+            delay(if (snapshot.isPlaying || snapshot.isLoading) 500L else 1200L)''')
+    change('.setExtensionRendererMode(effectiveDecoderPriority)','''.setMediaCodecSelector { mime, secure, tunneled ->
+                val codecs = MediaCodecSelector.DEFAULT.getDecoderInfos(mime,secure,tunneled)
+                if (mime.startsWith("video/") && !secure && !tunneled)
+                    codecs.sortedByDescending { it.hardwareAccelerated }
+                else codecs
+            }
+            .setExtensionRendererMode(effectiveDecoderPriority)''')
+    target.write_text(code)
+
+    target=base/'PcoreQuality.kt'
+    if target.exists() and 'private class Session(' in target.read_text():
+        code=target.read_text()
+        change('val target = PcoreRates.select(files.map { it.height() },rate)','''val heights = files.map { it.height() }
+                val eligible = heights.filter { it in 1..PcoreThermal.cap.value }
+                val target = PcoreRates.select(eligible.ifEmpty { heights },rate)''')
+        change('player.addAnalyticsListener(session)','''player.addAnalyticsListener(session)
+        session.watchThermal()''')
+        change('        private fun applyTrackQuality(level: Int) {','''        private fun autoLimit() = minOf(MediaNetworkSettings.preferredHeight,PcoreThermal.cap.value)
+        fun watchThermal() {
+            scope.launch {
+                PcoreThermal.cap.collect { limit ->
+                    if (locked || manual != 0 || group == null) return@collect
+                    if (trackLevels.isNotEmpty() || files.size <= 1) applyTrackQuality(0)
+                    else if (live() && fileHeight() > limit) {
+                        fileLevels.filter { it in 1..autoLimit() }.maxOrNull()?.let { change(it) }
+                    }
+                }
+            }
+        }
+        private fun applyTrackQuality(level: Int) {''')
+        code=code.replace('if (level > 0) level else MediaNetworkSettings.preferredHeight','if (level > 0) level else autoLimit()')
+        code=code.replace('fileLevels.filter { it <= MediaNetworkSettings.preferredHeight }','fileLevels.filter { it <= autoLimit() }')
+        code=code.replace('if (manual in trackLevels) applyTrackQuality(manual)','if (manual in trackLevels) applyTrackQuality(manual)\n            else if (manual == 0 && group != null && trackLevels.isNotEmpty() && PcoreThermal.cap.value < Int.MAX_VALUE) applyTrackQuality(0)')
+        target.write_text(code)
