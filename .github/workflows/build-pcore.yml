@@ -161,27 +161,6 @@ jobs:
 
       - name: Apply sidebar motion patch
         run: python3 "$GITHUB_WORKSPACE/ci/sidebar-motion.py" source
-      - name: Inspect post-migration search and resolver sources
-        uses: actions/upload-artifact@v4
-        with:
-          name: final-search-playback-audit
-          retention-days: 1
-          path: |
-            source/**/CapsuleSources.kt
-            source/**/CubCatalog.kt
-            source/**/SkazPlayback.kt
-            source/**/SkazHttp.kt
-            source/**/SkazRules.kt
-            source/**/SearchQueryPlanner.kt
-            source/**/SearchRepository.kt
-            source/**/SearchScreen.kt
-            source/**/PcorePublicTitleSearch.kt
-            source/**/PcoreCompletionRace.kt
-            source/**/StreamAutoPlaySelector.kt
-            source/**/StreamRepository.kt
-            source/**/EditionPolicy.kt
-            source/**/PcoreTitleQuery.kt
-            source/**/PublicContentClient.kt
       - uses: actions/setup-java@v4
         if: steps.parts.outputs.ready == 'true'
         with:
@@ -303,7 +282,7 @@ jobs:
       - name: Run targeted release unit tests
         if: steps.parts.outputs.ready == 'true'
         working-directory: source
-        run: ./gradlew :app:testFullReleaseUnitTest --tests 'com.nuvio.tv.ui.screens.player.PcoreTrackLabelsTest' --tests 'com.nuvio.tv.ui.screens.settings.SettingsStructureTest' --tests 'com.nuvio.tv.core.player.StreamAutoPlaySelectorTest' --tests 'com.nuvio.tv.data.trailer.TrailerServiceCancellationTest' --tests 'com.nuvio.tv.data.trailer.TrailerServiceUseTrailersGateTest' --tests 'com.nuvio.tv.ui.screens.home.TrailerPreviewPolicyTest' --tests 'com.nuvio.tv.ui.components.TrailerSessionStateTest' --tests 'com.nuvio.tv.ui.screens.stream.EditionPolicyTest' --tests 'com.nuvio.tv.ui.components.SidebarRevealGeometryTest' --tests 'com.nuvio.tv.ui.navigation.SidebarRoutePolicyTest' --tests 'com.nuvio.tv.ui.components.TrailerFailureCodeTest' --tests 'com.nuvio.tv.ui.screens.collection.DiscoveryPolicyTest' --tests 'com.nuvio.tv.ui.screens.personal.PersonalIndexTest' --tests 'com.nuvio.tv.ui.screens.collection.SmartQueryPolicyTest' --tests 'com.nuvio.capsule.TrailerHttpPolicyTest' --tests 'com.nuvio.capsule.SeasonPlaybackTest' --tests 'com.nuvio.capsule.SkazPlaybackTest' --tests 'com.nuvio.capsule.SkazRulesTest' --tests 'com.nuvio.capsule.PcoreCompletionRaceTest' --tests 'com.nuvio.tv.ui.screens.player.AfrPreflightPolicyTest' --tests 'com.nuvio.tv.ui.screens.player.AfrPreflightGateTest' --no-daemon --max-workers=1 --no-parallel --build-cache -Dorg.gradle.jvmargs="-Xmx4096m -XX:MaxMetaspaceSize=768m -Dfile.encoding=UTF-8" -Pkotlin.compiler.execution.strategy=in-process
+        run: ./gradlew :app:testFullReleaseUnitTest --tests 'com.nuvio.tv.ui.screens.player.PcoreTrackLabelsTest' --tests 'com.nuvio.tv.ui.screens.settings.SettingsStructureTest' --tests 'com.nuvio.tv.core.player.StreamAutoPlaySelectorTest' --tests 'com.nuvio.tv.data.trailer.TrailerServiceCancellationTest' --tests 'com.nuvio.tv.data.trailer.TrailerServiceUseTrailersGateTest' --tests 'com.nuvio.tv.ui.screens.home.TrailerPreviewPolicyTest' --tests 'com.nuvio.tv.ui.components.TrailerSessionStateTest' --tests 'com.nuvio.tv.ui.screens.stream.EditionPolicyTest' --tests 'com.nuvio.tv.ui.components.SidebarRevealGeometryTest' --tests 'com.nuvio.tv.ui.navigation.SidebarRoutePolicyTest' --tests 'com.nuvio.tv.ui.components.TrailerFailureCodeTest' --tests 'com.nuvio.tv.ui.screens.collection.DiscoveryPolicyTest' --tests 'com.nuvio.tv.ui.screens.personal.PersonalIndexTest' --tests 'com.nuvio.tv.ui.screens.collection.SmartQueryPolicyTest' --tests 'com.nuvio.capsule.TrailerHttpPolicyTest' --tests 'com.nuvio.capsule.SeasonPlaybackTest' --tests 'com.nuvio.capsule.SkazPlaybackTest' --tests 'com.nuvio.capsule.TitleAndStreamRegressionTest*' --tests 'com.nuvio.capsule.SkazRulesTest' --tests 'com.nuvio.capsule.PcoreCompletionRaceTest' --tests 'com.nuvio.tv.ui.screens.player.AfrPreflightPolicyTest' --tests 'com.nuvio.tv.ui.screens.player.AfrPreflightGateTest' --no-daemon --max-workers=1 --no-parallel --build-cache -Dorg.gradle.jvmargs="-Xmx4096m -XX:MaxMetaspaceSize=768m -Dfile.encoding=UTF-8" -Pkotlin.compiler.execution.strategy=in-process
       - name: Verify exactly one APK and its native ABIs
         if: steps.parts.outputs.ready == 'true'
         run: python3 "$GITHUB_WORKSPACE/ci/verify-abi.py" tv source/app/build/outputs/apk/full/release
