@@ -232,12 +232,12 @@ p.write_text(s)
 
 if mobile:
     p = root / "iosApp/Configuration/Version.xcconfig"
-    p.write_text(once(once(p.read_text(), "CURRENT_PROJECT_VERSION=194", "CURRENT_PROJECT_VERSION=198"),
-                      "MARKETING_VERSION=1.0.35", "MARKETING_VERSION=1.0.39"))
+    p.write_text(once(once(p.read_text(), "CURRENT_PROJECT_VERSION=194", "CURRENT_PROJECT_VERSION=199"),
+                      "MARKETING_VERSION=1.0.35", "MARKETING_VERSION=1.0.40"))
 else:
     p = root / "app/build.gradle.kts"
-    p.write_text(once(once(p.read_text(), "versionCode = 1115", "versionCode = 1119"),
-                      'versionName = "1.1.35"', 'versionName = "1.1.39"'))
+    p.write_text(once(once(p.read_text(), "versionCode = 1115", "versionCode = 1120"),
+                      'versionName = "1.1.35"', 'versionName = "1.1.40"'))
 
 # 61: keep completed title hits, preserve provider identifiers and parse direct media menus.
 def change(old,new):
@@ -569,24 +569,45 @@ change('for (key in listOf("stream", "url", "file", "src")) {',r'''for (key in l
 target.write_text(code)
 
 
-# Pcore 63. Publish useful rows while other providers are running.
+# One publication after all catalog tasks settle. No partial rows or placeholder rows in the final list.
 root63 = Path(sys.argv[1])
 for target in root63.rglob('SearchRepository.kt'):
-    code = target.read_text()
+    code=target.read_text()
     if 'results[result.index] = result' not in code or 'results.orderedSections(normalizedQuery)' not in code: continue
-    change('results[result.index] = result','''results[result.index] = result
-                    if (!result.section?.items.isNullOrEmpty() && results.any { it == null }) {
-                        val partial = results.orderedSections(normalizedQuery)
-                        kotlinx.coroutines.withContext(Dispatchers.Main.immediate) {
-                            if (lastRequestKey == requestKey && partial.isNotEmpty()) {
-                                _uiState.value = SearchUiState(isLoading = true, sections = partial)
-                            }
-                        }
+    start64 = code.index('results[result.index] = result') + len('results[result.index] = result')
+    end64 = code.index('\n                }\n            } finally {',start64)
+    if 'val sections = results.orderedSections' in code[start64:end64]:
+        code=code[:start64]+code[end64:]
+    code=code.replace('val outcome = searchLimiter.withPermit { runCatching { load() } }','''val outcome = runCatching {
+                        kotlinx.coroutines.withTimeoutOrNull(12_000L) {
+                            searchLimiter.withPermit { load() }
+                        } ?: error("Источник не ответил вовремя")
                     }''')
+    assert code.count('results.orderedSections(normalizedQuery)') == 1
+    assert '_uiState' not in code.split('results[result.index] = result',1)[1].split('} finally {',1)[0]
     target.write_text(code)
-    screen = target.with_name("SearchScreen.kt")
-    if screen.exists():
-        screen.write_text(screen.read_text().replace('uiState.isLoading -> {','uiState.isLoading && uiState.sections.isEmpty() -> {'))
+for target in root63.rglob('SearchViewModel.kt'):
+    code = target.read_text()
+    if 'catalogsMap[key] = result.data' not in code: continue
+    if 'private fun updateCatalogRowsNow() {' in code and 'pendingCatalogResponses = jobs.size' in code:
+        # The older TV branch counted callbacks rather than completed catalog jobs.
+        code=code.replace('private fun updateCatalogRowsNow() {','''private fun updateCatalogRowsNow(settled:Boolean = false) {
+        if (!settled && uiState.value.isSearching) return''')
+        code=code.replace('private fun scheduleCatalogRowsUpdate() {','''private fun scheduleCatalogRowsUpdate() {
+        if (uiState.value.isSearching) return''')
+        code=code.replace('lastCompletedRequestKey = requestKey\n                    _uiState.update { it.copy(isSearching = false) }','''pendingCatalogResponses = 0
+                    lastCompletedRequestKey = requestKey.takeIf { catalogsMap.isNotEmpty() }
+                    updateCatalogRowsNow(settled = true)''')
+        code=code.replace('catalogRows = combinedSearchRows(filteredRows, state.submittedQuery)','''isSearching = if (settled) false else state.isSearching,
+                error = if (filteredRows.any { it.items.isNotEmpty() }) null else state.error,
+                catalogRows = combinedSearchRows(filteredRows.filterNot { it.isLoading }, state.submittedQuery)''')
+        code=code.replace('                    loadCatalog(addon, catalog, query, generation)','''                    kotlinx.coroutines.withTimeoutOrNull(12_000L) {
+                        loadCatalog(addon, catalog, query, generation)
+                    }''')
+        if 'updateCatalogRowsNow(settled = true)' not in code or 'isSearching = if (settled)' not in code:
+            raise RuntimeError("Missing TV search completion")
+    assert 'updateCatalogRowsNow(settled = false)' not in code
+    target.write_text(code)
 
 target=base/'CubCatalog.kt'
 code=target.read_text()
@@ -787,4 +808,100 @@ if 'test61' in globals():
             listOf(if(it == 0) "Триггер" else "slow")
         }
         check(rows == listOf("Триггер"))
+    }'''))
+
+# Pcore 64. Movie and series calls share only a strong-match signal, never results.
+(base/'PcoreTitleWindow.kt').write_text('''package com.nuvio.capsule
+
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.selects.select
+import kotlinx.coroutines.withTimeoutOrNull
+
+internal class PcoreTitleWindow {
+    private val ready = CompletableDeferred<Unit>()
+    val matched get() = ready.isCompleted
+    fun signal() { ready.complete(Unit) }
+
+    suspend fun <T> collect(job:Deferred<List<T>>, grace:Long, snapshot:()->List<T>):List<T> {
+        try {
+            val completed = select<List<T>?> {
+                job.onAwait { it }
+                ready.onAwait { null }
+            }
+            if (completed != null) return completed
+            return withTimeoutOrNull(grace) { job.await() } ?: snapshot()
+        } finally {
+            job.cancel()
+        }
+    }
+}
+
+internal class PcoreSearchWindows {
+    private val active = LinkedHashMap<String,Pair<Long,PcoreTitleWindow>>()
+    @Synchronized fun forQuery(query:String):PcoreTitleWindow {
+        val now = System.nanoTime()
+        val key = query.trim().lowercase().replace('ё','е')
+        val existing = active[key]
+        if (existing != null && now - existing.first in 0L..15_000_000_000L) return existing.second
+        if (active.size >= 24) active.remove(active.keys.first())
+        return PcoreTitleWindow().also { active[key] = now to it }
+    }
+}
+''')
+target=base/'CapsuleSources.kt'
+code=target.read_text()
+change('private val localTitles62 by lazy {','''private val windows64 = PcoreSearchWindows()
+    private val localTitles62 by lazy {''')
+change('private suspend fun unifiedTitleSearch(type: String, query: String): List<AnimeDto>', '''private suspend fun unifiedTitleSearch(type: String, query: String,
+        onDirect64: (List<AnimeDto>)->Unit = {}): List<AnimeDto>''')
+direct64 = code.index('val direct = mergeTitleHits(',code.index('private suspend fun unifiedTitleSearch('))
+after64 = code.index('\n        val ',direct64)
+code = code[:after64] + '\n        onDirect64(direct)' + code[after64:]
+change('val remote = async { optional { unifiedTitleSearch(type,query) }.orEmpty() }','''val window = windows64.forQuery(query)
+        fun strong64(item:AnimeDto):Boolean {
+            val words = SearchQueryPlanner.keywords(item.name)
+            return terms.isNotEmpty() && (words == terms || terms.size >= 2 && words.take(terms.size) == terms)
+        }
+        val snapshot = java.util.concurrent.atomic.AtomicReference<List<AnimeDto>>(emptyList())
+        val remote = async {
+            val result = optional { unifiedTitleSearch(type,query) { direct ->
+                snapshot.set(direct)
+                if (direct.any(::strong64)) window.signal()
+            } }.orEmpty()
+            if (result.any(::strong64)) window.signal()
+            result
+        }''')
+start64=code.index('        val hits = if(local.isEmpty()) remote.await() else {')
+end64=code.index('        val rows=mergeTitleHits(hits + local)',start64)
+code=code[:start64]+'''        val strong = verified.isNotEmpty() || offline.any(::strong64)
+        if (strong) window.signal()
+        val hits = if (!strong && local.isNotEmpty()) {
+            withTimeoutOrNull(860L) { window.collect(remote,480L) { snapshot.get() } } ?: snapshot.get()
+        } else window.collect(remote,if (strong) 310L else 560L) {
+            snapshot.get()
+        }
+'''+code[end64:]
+# Avoid the multi-second actor tail in the other media type once a title is known.
+code=code.replace('} else actor.await()', '''} else windows64.forQuery(query).collect(actor,85L) { emptyList() }''')
+code=code.replace('if (items.isEmpty()) actor.await() else withTimeoutOrNull(90L)','if (items.isEmpty()) windows64.forQuery(query).collect(actor,85L) { emptyList() } else withTimeoutOrNull(90L)')
+# Keep artwork fallback for cards which lack a usable path.
+code=code.replace('if (id == "cub-search") 110L','if (id == "cub-search") 75L')
+target.write_text(code)
+
+if 'test61' in globals():
+    test61.write_text(test61.read_text().replace('class TitleAndStreamRegressionTest {','''class TitleAndStreamRegressionTest {
+    @Test fun oneBatchPerQuery() = runBlocking {
+        val windows = PcoreSearchWindows()
+        val a = windows.forQuery("Триггер ")
+        val b = windows.forQuery("триггер")
+        check(a === b && !a.matched)
+        val slow = async { delay(3000); listOf("late") }
+        launch { delay(15); a.signal() }
+        check(b.collect(slow,60L) { listOf("direct") } == listOf("direct"))
+        check(slow.isCancelled)
+        val other = windows.forQuery("другое")
+        check(!other.matched)
+        check(other.collect(async { delay(90); listOf("rare") },10L) { emptyList() } == listOf("rare"))
+        check(a.collect(async { listOf("film","series") },500L) { emptyList() }.size == 2)
     }'''))
