@@ -1059,3 +1059,171 @@ if 'test61' in globals():
         check(other.collect(async { delay(90); listOf("rare") },10L) { emptyList() } == listOf("rare"))
         check(a.collect(async { listOf("film","series") },500L) { emptyList() }.size == 2)
     }'''))
+
+# Full recordings and trailers use the same provider clients but separate match rules.
+(base/'PcoreFullVideo.kt').write_text(r'''package com.nuvio.capsule
+
+internal object PcoreFullVideo {
+    private val split = Regex("""[^\p{L}\p{N}]+""")
+    private val episodePatterns = listOf(
+        Regex("""\bs\s*0*(\d{1,3})\s*e\s*0*(\d{1,4})\b"""),
+        Regex("""\b0*(\d{1,3})\s*[xх]\s*0*(\d{1,4})\b"""),
+        Regex("""\b0*(\d{1,3})\s*(?:сезон|season)\s*0*(\d{1,4})\s*(?:серия|серии|эпизод|episode)\b"""),
+        Regex("""\b(?:сезон|season)\s*0*(\d{1,3})\s*(?:серия|эпизод|episode)\s*0*(\d{1,4})\b""")
+    )
+    private val reject = Regex("""\b(?:трейлер\w*|трейлер|тизер|анонс|обзор|реакция|разбор|пересказ|отрывок|нарезка|фрагмент|реклама|рекламный|промо|сборник|подборка|топ|все серии|trailer|shorts|teaser|review|promo|recap|preview|clip|highlight|reaction|ads?|preroll|казино|букмекер|ставки|1xbet|fonbet|casino|рекламная)\b""")
+    private val labels = setOf("фильм","сериал","мультфильм","мультик","кино","полный","целиком","полностью",
+        "полная","версия","качество","в","хорошем","качестве","на","русском","языке","озвучка","дубляж",
+        "советский","русский","россия","ссср","драма","комедия","детектив","смотреть","онлайн","год","г",
+        "союзмультфильм","мосфильм","официальный","канал","стс","нтв","full","hd","фулл","movie","film",
+        "1080p","720p","480p","2160p","1080","720","4k","uhd","web","dl","fhd","bluray","hdr","16","12","18","6")
+    private fun clean(value:String) = value.lowercase().replace('ё','е').replace(split," ").trim()
+
+    fun matches(wanted:String,year:Int?,series:Boolean,season:Int,episode:Int,
+                minutes:Int?,label:String,seconds:Int):Boolean {
+        val title = clean(wanted)
+        val text = clean(label)
+        if (title.isBlank() || seconds !in 120..21600 || label.length > 320) return false
+        val token = " $title "
+        val padded = " $text "
+        if (token !in padded) return false
+        var rest = padded.replaceFirst(token," ").trim()
+        if (reject.containsMatchIn(rest)) return false
+        if (series) {
+            if (season < 1 || episode < 1) return false
+            val coord = episodePatterns.firstNotNullOfOrNull { it.find(rest) } ?: return false
+            if (coord.groupValues[1].toIntOrNull() != season || coord.groupValues[2].toIntOrNull() != episode) return false
+            rest = rest.replaceRange(coord.range," ")
+        } else if (year == null || year.toString() !in rest.split(" ")) return false
+        if (minutes != null && minutes in 2..360) {
+            val expected = minutes * 60
+            if (kotlin.math.abs(seconds-expected) > maxOf(65,expected / (if (series) 6 else 12))) return false
+        } else if (series && seconds !in 480..6600 || !series && seconds < 300) return false
+        return rest.split(" ").all { it.isBlank() || it == year?.toString() || it in labels }
+    }
+
+    fun direct(url:String,mime:String):Boolean {
+        if (!url.startsWith("https://") || mime.substringBefore(';').lowercase() != "video/mp4") return false
+        return !Regex("""(?i)(?:[./?&=_-])(?:ads?|adserver|adbreak|preroll|midroll|postroll|vast|vpaid|promo|sponsor|commercial|m3u8|mpd)(?:[./?&=_-]|$)""").containsMatchIn(url)
+    }
+}
+''')
+target=base/'CapsuleTrailer.kt'
+code=target.read_text()
+extra64=r'''    // Only called after ordinary playback returned no usable servers.
+    suspend fun fullRecording64(media:MediaIdentity,minutes:Int?):TrailerStream? {
+        val title = media.title.orEmpty().trim().take(140)
+        val series = media.tmdbType == "tv"
+        if (title.isBlank() || (!series && media.year == null)) return null
+        val suffix = if (series) media.season.toString()+" сезон "+media.episode+" серия" else media.year.toString()
+        val term = title + " " + suffix
+        val results = PcoreCompletionRace.collectUntilDeadline(
+            listOf(TrailerProvider.VK,TrailerProvider.OK,TrailerProvider.DZEN), 6200L, 3,
+            grace = { hits:List<TrailerStream> -> if (hits.isNotEmpty()) 110L else null }
+        ) { provider ->
+            val items = withTimeoutOrNull(3150L) {
+                when (provider) {
+                    TrailerProvider.VK -> vkSearch(term)
+                    TrailerProvider.OK -> okSearch(term)
+                    TrailerProvider.DZEN -> dzenSearch(term)
+                    else -> emptyList()
+                }
+            }.orEmpty()
+            val matching = items.asSequence().filter { hit ->
+                val length = hit.duration ?: 0
+                val seconds = if (length >= 120000) length / 1000 else length
+                PcoreFullVideo.matches(title,media.year,series,media.season ?: 0,media.episode ?: 0,minutes,hit.title.orEmpty(),seconds) &&
+                    listOf("is_ad","is_ads","has_ads","advertising","is_promo","is_sponsored","is_live","is_private").none {
+                        hit.details?.str(it) in setOf("1","true")
+                    }
+            }.distinctBy { it.id }.take(2).toList()
+            android.util.Log.d("PcoreReserve", provider.name+" total="+items.size+" matched="+matching.size)
+            for (hit in matching) {
+                val variants = withTimeoutOrNull(2400L) { resolve(hit) }.orEmpty()
+                for (stream in variants.filter { PcoreFullVideo.direct(it.url,it.mime) }.take(2)) {
+                    var verified = stream
+                    val decision = withTimeoutOrNull(1700L) { http.probeTrailerMedia(stream) { verified = it } }
+                    if (decision == null || decision == TrailerHttpPolicy.Decision.STOP) return@collectUntilDeadline emptyList()
+                    if (decision == TrailerHttpPolicy.Decision.ACCEPT && PcoreFullVideo.direct(verified.url,verified.mime)) {
+                        return@collectUntilDeadline listOf(verified)
+                    }
+                }
+            }
+            emptyList()
+        }
+        return results.firstOrNull()
+    }
+
+'''
+if 'onVerified' not in (base/'PublicContentClient.kt').read_text():
+    extra64=extra64.replace('http.probeTrailerMedia(stream) { verified = it }','http.probeTrailerMedia(stream)')
+change('    private fun rank(',extra64+'    private fun rank(')
+target.write_text(code)
+target=base/'CapsuleSources.kt'
+code=target.read_text()
+guard64 = '!kids && !reason62.startsWith("P04")'
+if 'kids: Boolean, downloadOnly: Boolean' in code: guard64+=' && !downloadOnly'
+headers64 = 'video.headers' if 'val headers get()' in (base/'CapsuleTrailer.kt').read_text() else 'mapOf("Referer" to video.provider.home, "Accept" to "*/*")'
+change('?: return failure62("P10 · Не удалось обработать ответ источника")','?: run { reason62 = "P10 · Не удалось обработать ответ источника"; emptyList() }')
+start64=code.index('        if (resolved62.isEmpty()) {')
+end64=code.index('        return resolved62.map { stream ->',start64)
+code=code[:start64]+'''        if (resolved62.isEmpty()) {
+            if ('''+guard64+''') {
+                val reserve = kotlinx.coroutines.supervisorScope {
+                    val archive = async {
+                        if (type != "movie") null else withTimeoutOrNull(3900L) { optional { commons63(tmdb,identity.imdbId) } }
+                    }
+                    val recording = async {
+                        val video = withTimeoutOrNull(6500L) {
+                            optional { trailers.fullRecording64(identity,details?.typicalRuntime) }
+                        } ?: return@async null
+                        buildJsonObject {
+                            put("name","Резерв · " + video.provider.name)
+                            put("title",video.title)
+                            put("type",video.mime)
+                            put("url",video.url)
+                            put("behaviorHints",buildJsonObject {
+                                put("notWebReady",true)
+                                put("proxyHeaders",buildJsonObject {
+                                    put("request",buildJsonObject {
+                                        '''+headers64+'''.forEach { (key,value) -> put(key,value) }
+                                    })
+                                })
+                            })
+                        }
+                    }
+                    try {
+                        kotlinx.coroutines.selects.select<JsonObject?> {
+                            archive.onAwait { it ?: recording.await() }
+                            recording.onAwait { it ?: archive.await() }
+                        }
+                    } finally {
+                        archive.cancel()
+                        recording.cancel()
+                    }
+                }
+                if (reserve != null) return listOf(reserve)
+            }
+            return failure62(reason62)
+        }
+'''+code[end64:]
+target.write_text(code)
+if 'test61' in globals():
+    test61.write_text(test61.read_text().replace('class TitleAndStreamRegressionTest {','''class TitleAndStreamRegressionTest {
+    @Test fun fullRecordingSelection() {
+        fun series(label:String) = PcoreFullVideo.matches("Триггер",2020,true,1,1,50,label,3000)
+        check(series("Триггер 1 сезон 1 серия"))
+        check(series("Триггер S01E01 HD"))
+        check(!series("Триггер 1 сезон 11 серия"))
+        check(!series("Триггер 2 сезон 1 серия"))
+        check(!series("Триггер S01E01 обзор"))
+        check(!series("Триггер 1 серия"))
+        fun movie(label:String,length:Int) = PcoreFullVideo.matches("Новогодняя сказка",1972,false,0,0,16,label,length)
+        check(movie("Новогодняя сказка (1972) Союзмультфильм",960))
+        check(!movie("Новогодняя сказка (2021)",960))
+        check(!movie("Новогодняя сказка (1972) трейлер",960))
+        check(!movie("Новогодняя сказка (1972)",125))
+        check(!PcoreFullVideo.direct("https://example.org/ad/film.mp4","video/mp4"))
+        check(!PcoreFullVideo.direct("https://example.org/film.m3u8","video/mp4"))
+        check(PcoreFullVideo.direct("https://example.org/film.mp4","video/mp4"))
+    }'''))
