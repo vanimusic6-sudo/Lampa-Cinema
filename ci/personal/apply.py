@@ -232,12 +232,12 @@ p.write_text(s)
 
 if mobile:
     p = root / "iosApp/Configuration/Version.xcconfig"
-    p.write_text(once(once(p.read_text(), "CURRENT_PROJECT_VERSION=194", "CURRENT_PROJECT_VERSION=197"),
-                      "MARKETING_VERSION=1.0.35", "MARKETING_VERSION=1.0.38"))
+    p.write_text(once(once(p.read_text(), "CURRENT_PROJECT_VERSION=194", "CURRENT_PROJECT_VERSION=198"),
+                      "MARKETING_VERSION=1.0.35", "MARKETING_VERSION=1.0.39"))
 else:
     p = root / "app/build.gradle.kts"
-    p.write_text(once(once(p.read_text(), "versionCode = 1115", "versionCode = 1118"),
-                      'versionName = "1.1.35"', 'versionName = "1.1.38"'))
+    p.write_text(once(once(p.read_text(), "versionCode = 1115", "versionCode = 1119"),
+                      'versionName = "1.1.35"', 'versionName = "1.1.39"'))
 
 # 61: keep completed title hits, preserve provider identifiers and parse direct media menus.
 def change(old,new):
@@ -567,3 +567,224 @@ change('for (key in listOf("stream", "url", "file", "src")) {',r'''for (key in l
                     continue
                 }''')
 target.write_text(code)
+
+
+# Pcore 63. Publish useful rows while other providers are running.
+root63 = Path(sys.argv[1])
+for target in root63.rglob('SearchRepository.kt'):
+    code = target.read_text()
+    if 'results[result.index] = result' not in code or 'results.orderedSections(normalizedQuery)' not in code: continue
+    change('results[result.index] = result','''results[result.index] = result
+                    if (!result.section?.items.isNullOrEmpty() && results.any { it == null }) {
+                        val partial = results.orderedSections(normalizedQuery)
+                        kotlinx.coroutines.withContext(Dispatchers.Main.immediate) {
+                            if (lastRequestKey == requestKey && partial.isNotEmpty()) {
+                                _uiState.value = SearchUiState(isLoading = true, sections = partial)
+                            }
+                        }
+                    }''')
+    target.write_text(code)
+    screen = target.with_name("SearchScreen.kt")
+    if screen.exists():
+        screen.write_text(screen.read_text().replace('uiState.isLoading -> {','uiState.isLoading && uiState.sections.isEmpty() -> {'))
+
+target=base/'CubCatalog.kt'
+code=target.read_text()
+change('if (terms.isNotEmpty() && hits.any { SearchQueryPlanner.words(it.name) == terms }) 300L else null','''when {
+                    terms.isEmpty() -> null
+                    hits.any { SearchQueryPlanner.words(it.name) == terms } -> 125L
+                    terms.size >= 2 && hits.any { SearchQueryPlanner.words(it.name).take(terms.size) == terms } -> 220L
+                    else -> null
+                }''')
+change('index * 550L','index * 230L')
+# A regional feed is a useful hint. Only an explicitly language-tagged image can supersede it.
+change('    fun remember(items: List<AnimeDto>)', '''    private val regional63 = object : LinkedHashMap<Pair<String,Int>, Pair<Boolean,String>>(128,0.75f,true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Pair<String,Int>,Pair<Boolean,String>>) = size > 1800
+    }
+
+    fun ruPoster(kind:String, id:Int, path:String? = null, tagged:Boolean = true):String? = synchronized(regional63) {
+        val key = kind to id
+        val previous = regional63[key]
+        if (!path.isNullOrBlank() && (tagged || previous?.first != true)) regional63[key] = tagged to path
+        regional63[key]?.second
+    }
+
+    fun remember(items: List<AnimeDto>)''')
+change('posterPath = previous?.posterPath?.takeIf(String::isNotBlank) ?: item.posterPath,','posterPath = ruPoster(type,item.id) ?: previous?.posterPath?.takeIf(String::isNotBlank) ?: item.posterPath,')
+code=code.replace('posterPath = item.posterPath?.takeIf(String::isNotBlank) ?: match.posterPath,','posterPath = ruPoster(if (item.isMovie) "movie" else "tv",item.id) ?: item.posterPath ?: match.posterPath,')
+change('item.copy(mediaType = mediaType,','''val localized = ruPoster(mediaType,item.id,item.posterPath?.takeIf { query["language"] == "ru" },false)
+            val native = (if (mediaType == "movie") item.originalTitle else item.originalName)
+                ?.takeIf { isRussian(item) && it.hasRussianLetters() }
+            item.copy(mediaType = mediaType, posterPath = localized ?: item.posterPath,
+                movieTitle = if (mediaType == "movie") native ?: item.movieTitle else item.movieTitle,
+                tvName = if (mediaType == "tv") native ?: item.tvName else item.tvName,''')
+target.write_text(code)
+
+target=base/'CapsuleSources.kt'
+code=target.read_text()
+change('val fresh=withTimeoutOrNull(2700L)', '''val strong = verified.isNotEmpty() || offline.any { SearchQueryPlanner.keywords(it.name)==terms }
+            val fresh=withTimeoutOrNull(if (strong) 320L else 860L)''')
+code=code.replace('withTimeoutOrNull(450L) { actor.await() }','withTimeoutOrNull(90L) { actor.await() }')
+code=code.replace('if (exact) emptyList() else try { actor.await() }','''if (exact) emptyList() else try {
+            if (items.isEmpty()) actor.await() else withTimeoutOrNull(90L) { actor.await() }.orEmpty().also { actor.cancel() }
+        }''')
+code=code.replace('if (hits.any { titleTier(it) == 2 }) 450L else null','''when {
+                    hits.any { titleTier(it) == 2 } -> 115L
+                    hits.any { titleTier(it) == 1 } -> 240L
+                    else -> null
+                }''')
+code=code.replace('if (fullMatch) 500L else 1800L','if (fullMatch) 90L else 580L')
+code=code.replace('val people = personOrGenre.await()', '''val people = if (genre == null && direct.any { SearchQueryPlanner.words(it.name) == SearchQueryPlanner.words(clean) }) {
+            personOrGenre.cancel()
+            emptyList()
+        } else personOrGenre.await()''')
+code=code.replace('val direct = mergeTitleHits(directCub.await() + directTmdb.await())','''val direct = mergeTitleHits(PcoreCompletionRace.collectUntilDeadline(
+            listOf(directCub,directTmdb), 6800L, 2,
+            grace = { hits: List<AnimeDto> ->
+                if (hits.any { SearchQueryPlanner.words(it.name) == SearchQueryPlanner.words(clean) }) 130L else null
+            }) { it.await() })
+        directCub.cancel()
+        directTmdb.cancel()''')
+code=code.replace('val decorated = withTimeoutOrNull(2_000) { cub.withRegionalArtwork(scoped) } ?: scoped','''val decorated = if (scoped.none { it.posterPath.isNullOrBlank() }) scoped else
+            withTimeoutOrNull(if (id == "cub-search") 110L else 450L) { cub.withRegionalArtwork(scoped) } ?: scoped''')
+code=code.replace('if (id == "cub-search") 180L else 420L','if (id == "cub-search") 110L else 420L')
+change('    private fun preview(type: String, id: String, item: AnimeDetailsDto)', '''    private fun nativeRu63(item: AnimeDetailsDto) = item.nativeTitle?.takeIf {
+        item.originalLanguage == "ru" && it.hasRussianLetters()
+    }
+
+    private fun taggedPoster63(kind:String,id:Int,row:JsonObject):String? {
+        val best = row.obj("images")?.rows("posters").orEmpty().asSequence()
+            .filter { it.str("iso_639_1") == "ru" && it.str("file_path").startsWith("/") }
+            .maxByOrNull { it.str("width").toIntOrNull() ?: 0 }
+        return cub.ruPoster(kind,id,best?.str("file_path"))
+    }
+
+    private fun preview(type: String, id: String, item: AnimeDetailsDto)''')
+change('put("name", item.name)','put("name", nativeRu63(item) ?: item.name)')
+change('TmdbImages.url("w342", item.posterPath)','TmdbImages.url("w342", cub.ruPoster(tmdbType(type),item.id) ?: item.posterPath)')
+change('val localizedTitle = preferRussianText(titleFromSources, creditHint(type, id)?.name)','val localizedTitle = nativeRu63(details) ?: preferRussianText(titleFromSources, creditHint(type, id)?.name)')
+change('mapOf("append_to_response" to "external_ids,videos,$creditsResource")','mapOf("append_to_response" to "external_ids,videos,$creditsResource,images", "include_image_language" to "ru,null")')
+change('val name = preferRussianText(resolved.name, cached?.name)','val name = nativeRu63(resolved) ?: preferRussianText(resolved.name, cached?.name)')
+for line in ['resolved.posterPath?.takeIf(String::isNotBlank) ?: cached?.posterPath','cached?.posterPath?.takeIf(String::isNotBlank) ?: resolved.posterPath']:
+    code=code.replace('posterPath = '+line+',','posterPath = taggedPoster63(sourceType,numeric,response) ?: '+line+',')
+code=code.replace('tmdb("$kind/$tmdbId", emptyMap())?.takeIf','tmdb("$kind/$tmdbId", mapOf("append_to_response" to "images","include_image_language" to "ru,null"))?.takeIf')
+code=code.replace('row?.str("poster_path")?.let { TmdbImages.url("w342", it) }','''row?.let { image ->
+                    val path = tmdbId?.let { taggedPoster63(kind,it,image) } ?: image.str("poster_path")
+                    TmdbImages.url("w342",path)
+                }''')
+# No pre-flight metadata fetch if the local index already supplies both identifiers.
+code=code.replace('val details = withTimeoutOrNull(if (knownTmdb == null) 3_500 else 950)', 'val details = knownTmdb?.let { fullTitleDetails.get(type to it) ?: cub.summary(tmdbType(type), it) } ?: withTimeoutOrNull(if (knownTmdb == null) 3_500 else 950)')
+change('withTimeoutOrNull(if (knownTmdb == null) 3_500 else 950)', '''if (PcoreTitleIndex.byId(tmdbType(type),knownTmdb) != null ||
+                PcoreTitleIndex.byImdb(tmdbType(type),coords.parent) != null) null
+            else withTimeoutOrNull(if (knownTmdb == null) 3_500 else 360)''')
+
+# Only an explicitly marked complete film. Never use text search, a trailer, a playlist or an embed.
+change('        if (resolved62.isEmpty()) return failure62(reason62)','''        if (resolved62.isEmpty()) {
+            if (!kids && !downloadOnly && type == "movie" && !reason62.startsWith("P04")) {
+                val backup = withTimeoutOrNull(3900L) { optional { commons63(tmdb,identity.imdbId) } }
+                if (backup != null) return listOf(backup)
+            }
+            return failure62(reason62)
+        }''')
+change('    private fun nativeRu63(','''    private suspend fun commons63(tmdb:Int,imdb:String?):JsonObject? {
+        val entity = wikimedia.wikidataTitle("movie",imdb,tmdb) ?: return null
+        val movies = entity.titleClaims("P4947").distinct()
+        val titles = entity.titleClaims("P345").distinct()
+        if (movies != listOf(tmdb.toString())) return null
+        if (imdb != null && titles.isNotEmpty() && titles != listOf(imdb)) return null
+        val names = entity.obj("claims")?.rows("P10").orEmpty().mapNotNull { claim ->
+            if (claim.str("rank") == "deprecated" || claim.obj("qualifiers")?.rows("P3831").orEmpty().none {
+                it.obj("datavalue")?.obj("value")?.str("id") == "Q89347362"
+            }) return@mapNotNull null
+            claim.obj("mainsnak")?.obj("datavalue")?.str("value")?.takeIf {
+                it.endsWith(".webm", true) && it.length < 240 && '|' !in it &&
+                    !Regex("trailer|teaser|excerpt|promo|трейлер|тизер|фрагмент|реклам",RegexOption.IGNORE_CASE).containsMatchIn(it)
+            }
+        }.distinct().sortedByDescending { it.hasRussianLetters() }.take(3)
+        if (names.isEmpty()) return null
+        val request = "https://commons.wikimedia.org/w/api.php".toHttpUrl().newBuilder()
+            .addQueryParameter("action","query").addQueryParameter("format","json")
+            .addQueryParameter("formatversion","2").addQueryParameter("prop","imageinfo")
+            .addQueryParameter("iiprop","url|mime|size")
+            .addQueryParameter("titles",names.joinToString("|") { "File:" + it }).build()
+        val data = json.parseToJsonElement(http.read(Request.Builder().url(request))) as? JsonObject ?: return null
+        val pages = data.obj("query")?.rows("pages").orEmpty()
+        for (name in names) {
+            val info = pages.firstOrNull { it.str("title").replace('_',' ') == "File:" + name.replace('_',' ') }
+                ?.rows("imageinfo")?.firstOrNull() ?: continue
+            if (info.str("mime") != "video/webm") continue
+            val url = info.str("url").toHttpUrlOrNull() ?: continue
+            if (!url.isHttps || url.host != "upload.wikimedia.org" || url.port != 443 ||
+                url.username.isNotEmpty() || url.password.isNotEmpty() || url.query != null || url.fragment != null ||
+                !url.encodedPath.startsWith("/wikipedia/commons/") ||
+                url.pathSegments.last().replace('_',' ') != name.replace('_',' ')) continue
+            if (withTimeoutOrNull(1250L) { optional { skazHttp.probe(url,emptyMap()) } } != "video/webm") continue
+            return buildJsonObject {
+                put("name","Wikimedia Commons")
+                put("title",name.removeSuffix(".webm"))
+                put("url",url.toString())
+                put("type","video/webm")
+            }
+        }
+        return null
+    }
+
+    private fun nativeRu63(''')
+target.write_text(code)
+
+target=base/'SkazPlayback.kt'
+code=target.read_text()
+if 'finished: suspend () -> Boolean' in code:
+    change('finished: suspend () -> Boolean','finished: suspend (Int) -> Boolean')
+    change('if (out.isNotEmpty() && finished()) break','if (out.isNotEmpty() && finished(queue.minOf { priority(it.voice) })) break')
+    change('readMenus(origin, source, candidates, start) {','readMenus(origin, source, candidates, start) { nextVoice ->')
+    change('''val top = candidates.firstOrNull {
+                            !allSources && !source.ad && it.voiceRank == 0 &&
+                            it.quality.selectionRank() >= targetRank && it.url !in checked &&''','''val top = candidates.asSequence().sortedWith(compareBy<Candidate> { it.voiceRank }
+                            .thenByDescending { it.quality.selectionRank() }).firstOrNull {
+                            !allSources && !source.ad && it.voiceRank <= 1 &&
+                            ((it.voiceRank == 0 && it.quality.selectionRank() >= targetRank) ||
+                                (!downloadOnly && it.voiceRank < nextVoice &&
+                                    it.quality.selectionRank() >= minOf(targetRank, StreamQuality.Q720.rank))) &&
+                            it.url !in checked &&''')
+    code=code.replace('better -> first + 380L','better -> first + 250L').replace('listening && bestOrder > 0 -> first + 260L','listening && bestOrder > 0 -> first + 165L')
+    code=code.replace('if (index > 0) delay(105L)','if (index > 0) delay(65L)').replace('delay(130L)','delay(75L)')
+    code=code.replace('if (pending && !enough() && seenRows == before) delay(160)','if (pending && !enough() && seenRows == before) delay(100)')
+else:
+    code=code.replace('it.rank() >= targetRank } -> 250L','it.rank() >= targetRank } -> 130L')
+    code=code.replace('it.rank() >= targetRank } -> 1250L','it.rank() >= targetRank } -> 720L\n                        entries.any { it.voiceOrder() <= 1 && it.rank() >= StreamQuality.Q720.rank } -> 410L')
+    code=code.replace('''val playable = coroutineScope {
+                        batch.map { candidate -> async {
+                            val mimeType = withTimeoutOrNull(2400) { io { http.probe(candidate.url, candidate.headers) } }
+                            mimeType?.takeIf { !downloadOnly || isDownloadableMime(it) }?.let { candidate to it }
+                        } }.mapNotNull { it.await() }
+                    }''','''val playable = PcoreCompletionRace.collectUntilDeadline(batch,2500L,4,
+                        grace = { hits: List<Pair<Candidate,String>> ->
+                            if (!allSources && !downloadOnly && hits.firstOrNull()?.first == batch.first()) 95L else null
+                        }) { candidate ->
+                        val mimeType = withTimeoutOrNull(2400) { io { http.probe(candidate.url,candidate.headers) } }
+                        listOfNotNull(mimeType?.takeIf { !downloadOnly || isDownloadableMime(it) }?.let { candidate to it })
+                    }''')
+target.write_text(code)
+
+quality=base/'PcoreQuality.kt'
+if quality.exists():
+    quality.write_text(quality.read_text().replace('withTimeoutOrNull(360L) { http.sample(file)', 'withTimeoutOrNull(220L) { http.sample(file)'))
+
+if 'test61' in globals():
+    test61.write_text(test61.read_text().replace('class TitleAndStreamRegressionTest {','''class TitleAndStreamRegressionTest {
+    @Test fun ruPosterPriority() {
+        val catalog = CubCatalog(PublicContentClient(),kotlinx.serialization.json.Json)
+        check(catalog.ruPoster("movie",18,"/hint.jpg",false) == "/hint.jpg")
+        check(catalog.ruPoster("movie",18,"/ru.jpg") == "/ru.jpg")
+        check(catalog.ruPoster("movie",18,"/fallback.jpg",false) == "/ru.jpg")
+        check(catalog.ruPoster("tv",18) == null)
+    }
+    @Test fun earlyTitleMatch() = runBlocking {
+        val rows = PcoreCompletionRace.collectUntilDeadline(listOf(0,1),2000L,2,
+            grace = { hits:List<String> -> if(hits.isNotEmpty()) 120L else null }) {
+            if(it == 1) delay(1200)
+            listOf(if(it == 0) "Триггер" else "slow")
+        }
+        check(rows == listOf("Триггер"))
+    }'''))
