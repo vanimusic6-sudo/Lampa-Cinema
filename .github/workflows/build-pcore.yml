@@ -135,18 +135,6 @@ jobs:
       - name: Add personal shelves and paged catalogs
         if: steps.parts.outputs.ready == 'true'
         run: python3 "$GITHUB_WORKSPACE/ci/personal/apply.py" source mobile
-      - name: Check legacy catalog and playback source compatibility
-        uses: actions/upload-artifact@v4
-        with:
-          name: legacy-compat
-          retention-days: 1
-          path: |
-            source/**/SkazPlayback.kt
-            source/**/CubCatalog.kt
-            source/**/PublicContentClient.kt
-            source/**/SkazHttp.kt
-            source/**/SkazRules.kt
-            source/**/CapsuleSources.kt
       - uses: actions/setup-java@v4
         if: steps.parts.outputs.ready == 'true'
         with:
