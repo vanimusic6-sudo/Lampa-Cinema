@@ -881,6 +881,8 @@ change('    private fun nativeRu63(','''    private suspend fun commons63(tmdb:I
     }
 
     private fun nativeRu63(''')
+if 'kids: Boolean, downloadOnly: Boolean' not in code:
+    code=code.replace('!kids && !downloadOnly && type == "movie"', '!kids && type == "movie"')
 target.write_text(code)
 
 target=base/'SkazPlayback.kt'
@@ -939,3 +941,10 @@ if 'test61' in globals():
         }
         check(rows == listOf("Триггер"))
     }'''))
+
+for target in root63.rglob("SearchViewModel.kt"):
+    code=target.read_text()
+    if 'if (!settled && uiState.value.isSearching) return' in code:
+        code=code.replace('if (!settled && uiState.value.isSearching) return','if (!settled && catalogsMap.isEmpty()) return')
+        code=code.replace('catalogsMap[key] = result.data\n','catalogsMap[key] = result.data\n                    if (isCurrentSearch(generation, query)) updateCatalogRowsNow(settled = false)\n',1)
+        target.write_text(code)
