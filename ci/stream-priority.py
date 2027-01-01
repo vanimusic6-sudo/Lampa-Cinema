@@ -920,3 +920,108 @@ if 'test61' in globals():
         check(!PcoreFullVideo.direct("https://example.org/film.m3u8","video/mp4"))
         check(PcoreFullVideo.direct("https://example.org/film.mp4","video/mp4"))
     }'''))
+
+# No self-declared "ad-free" flag or filename counts as approval.
+(base/'PcoreReview.kt').write_text(r'''package com.nuvio.capsule
+
+import android.app.Activity
+import android.app.AlertDialog
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.widget.Toast
+import java.lang.ref.WeakReference
+
+internal class PcoreReview(context:Context,media:MediaIdentity,private val manual:Boolean) {
+    private val prefs = context.getSharedPreferences("pcore_reviewed_v1",Context.MODE_PRIVATE)
+    private val prefix = listOf(media.tmdbType,media.tmdbId,media.season,media.episode).joinToString(":")+":"
+    private val pending = java.util.concurrent.ConcurrentHashMap<String,Pair<String,String>>()
+    private fun current(date:Long) = date > 0 && System.currentTimeMillis()-date in 0L..2592000000L
+    fun shouldCheck() = manual || prefs.all.any { it.key.startsWith(prefix) && current(it.value as? Long ?: 0L) }
+
+    fun accepts(provider:String,id:String,title:String,length:Int):Boolean {
+        val page = when (provider) {
+            "OK" -> if (id.matches(Regex("[0-9]{1,20}"))) "https://ok.ru/video/"+id else return false
+            "VK" -> if (id.matches(Regex("-?[0-9]{1,20}_[0-9]{1,20}"))) "https://vkvideo.ru/video"+id else return false
+            "DZEN" -> if (id.matches(Regex("[a-zA-Z0-9_-]{1,64}"))) "https://dzen.ru/video/watch/"+id else return false
+            "Commons" -> if (id.matches(Regex("[a-fA-F0-9]{40}"))) "https://commons.wikimedia.org/wiki/File:"+Uri.encode(title) else return false
+            else -> return false
+        }
+        val key = prefix + provider + ":" + id + ":" + length + ":" + title
+        if (current(prefs.getLong(key,0L))) return true
+        if (manual) pending[key] = ("$provider · $title" to page)
+        return false
+    }
+
+    fun prompt():Boolean {
+        if (!manual || pending.isEmpty()) return false
+        val owner = host?.get() ?: return false
+        val entries = pending.entries.sortedBy { it.key }
+        owner.runOnUiThread {
+            if (owner.isFinishing || owner.isDestroyed || active?.get()?.isShowing == true) return@runOnUiThread
+            val list = AlertDialog.Builder(owner)
+                .setTitle("Нет проверенной версии")
+                .setItems(entries.map { it.value.first }.toTypedArray()) { _, pos ->
+                    val entry = entries[pos]
+                    val info = entry.value
+                    active = WeakReference(AlertDialog.Builder(owner)
+                        .setTitle("Проверка записи")
+                        .setMessage(info.first + "\n" + info.second +
+                            "\n\nПодтверди только если уже проверил всю запись и в ней нет рекламы. На сайте источника возможна реклама.")
+                        .setNegativeButton("Отмена",null)
+                        .setNeutralButton("Страница записи") { _,_ ->
+                            try { owner.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(info.second))) }
+                            catch (_: android.content.ActivityNotFoundException) {
+                                Toast.makeText(owner,"Браузер недоступен",Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                        .setPositiveButton("Проверил, без рекламы") { _,_ ->
+                            prefs.edit().putLong(entry.key,System.currentTimeMillis()).apply()
+                            Toast.makeText(owner,"Запись подтверждена на 30 дней. Повтори запуск.",Toast.LENGTH_LONG).show()
+                        }.show())
+                }.setNegativeButton("Закрыть",null).show()
+            active = WeakReference(list)
+        }
+        return true
+    }
+    companion object {
+        @Volatile private var host: WeakReference<Activity>? = null
+        private var active: WeakReference<AlertDialog>? = null
+        fun attach(activity:Activity) { host = WeakReference(activity) }
+    }
+}
+''')
+import re as re64
+bound64=False
+for main64 in Path(sys.argv[1]).rglob('MainActivity.kt'):
+    content64=main64.read_text()
+    if not re64.search(r'^package com\.nuvio\.(tv|app)\s*$',content64,re64.M): continue
+    content64,n64=re64.subn(r'(?m)^([ \t]*)super\.onCreate\((\w+)\)[ \t]*$',r'\g<0>\n\1com.nuvio.capsule.PcoreReview.attach(this)',content64,count=1)
+    if n64:
+        main64.write_text(content64)
+        bound64=True
+if not bound64: raise RuntimeError("No Android host for manual source review")
+
+target=base/'CapsuleTrailer.kt'
+code=target.read_text()
+change('suspend fun fullRecording64(media:MediaIdentity,minutes:Int?)','suspend fun fullRecording64(media:MediaIdentity,minutes:Int?,review:PcoreReview)')
+change('return@collectUntilDeadline listOf(verified)','''if (review.accepts(provider.name,hit.id,hit.title.orEmpty(),hit.duration ?: 0))
+                            return@collectUntilDeadline listOf(verified)
+                        break''')
+target.write_text(code)
+target=base/'CapsuleSources.kt'
+code=target.read_text()
+change('val reserve = kotlinx.coroutines.supervisorScope {','''val review = PcoreReview(playbackContext,identity,allSources)
+                if (!review.shouldCheck()) return failure62(reason62+" · Резерв требует проверки в ручном выборе")
+                val reserve = kotlinx.coroutines.supervisorScope {''')
+change('if (reserve != null) return listOf(reserve)','''if (reserve != null) return listOf(reserve)
+                if (review.prompt()) return emptyList()''')
+change('trailers.fullRecording64(identity,details?.typicalRuntime)','trailers.fullRecording64(identity,details?.typicalRuntime,review)')
+change('commons63(tmdb,identity.imdbId)','commons63(tmdb,identity.imdbId,review)')
+change('fun commons63(tmdb:Int,imdb:String?)','fun commons63(tmdb:Int,imdb:String?,review:PcoreReview)')
+change('addQueryParameter("iiprop","url|mime|size")','addQueryParameter("iiprop","url|mime|size|sha1")')
+change('''            return buildJsonObject {
+                put("name","Wikimedia Commons")''','''            if (!review.accepts("Commons",info.str("sha1"),name,0)) continue
+            return buildJsonObject {
+                put("name","Wikimedia Commons")''')
+target.write_text(code)
