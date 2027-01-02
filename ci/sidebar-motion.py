@@ -305,8 +305,8 @@ s = replace_once(s, 'compareByDescending<Pair<Int, AnimeDto>> { it.first }',
 p.write_text(s)
 
 p = Path(sys.argv[1]) / "app/build.gradle.kts"
-s = replace_once(p.read_text(), "versionCode = 1138", "versionCode = 1143")
-p.write_text(replace_once(s, 'versionName = "1.1.59"', 'versionName = "1.1.64"'))
+s = replace_once(p.read_text(), "versionCode = 1138", "versionCode = 1144")
+p.write_text(replace_once(s, 'versionName = "1.1.59"', 'versionName = "1.1.65"'))
 
 # 61: keep completed title hits, preserve provider identifiers and parse direct media menus.
 def change(old,new):
@@ -919,7 +919,7 @@ if 'finished: suspend () -> Boolean' in code:
                             !allSources && !source.ad && it.voiceRank <= 1 &&
                             ((it.voiceRank == 0 && it.quality.selectionRank() >= targetRank) ||
                                 (!downloadOnly && it.voiceRank < nextVoice &&
-                                    it.quality.selectionRank() >= minOf(targetRank, StreamQuality.Q720.rank))) &&
+                                    it.quality.selectionRank() >= targetRank)) &&
                             it.url !in checked &&''')
     code=code.replace('better -> first + 380L','better -> first + 250L').replace('listening && bestOrder > 0 -> first + 260L','listening && bestOrder > 0 -> first + 165L')
     code=code.replace('if (index > 0) delay(105L)','if (index > 0) delay(65L)').replace('delay(130L)','delay(75L)')
@@ -1332,3 +1332,59 @@ change('''            return buildJsonObject {
             return buildJsonObject {
                 put("name","Wikimedia Commons")''')
 target.write_text(code)
+
+# 65: keep probe completion order separate from automatic edition preference.
+playback65 = base / 'SkazPlayback.kt'
+src65 = playback65.read_text()
+def update65(old, new):
+    global src65
+    if src65.count(old) != 1:
+        raise RuntimeError("Unexpected playback source: " + old[:75])
+    src65 = src65.replace(old, new)
+
+update65('(it.quality.selectionRank() >= saved.quality || it.quality.selectionRank() >= StreamQuality.Q720.rank)',
+         'it.quality.selectionRank() >= saved.quality')
+
+update65('.thenBy { it.preference >= 4 }', '''.thenBy { !allSources && !downloadOnly && it.voice > 1 && it.voice < 50 }
+                    .thenByDescending { pack ->
+                        if (allSources || downloadOnly) 0 else pack.files.maxOf { it.quality.selectionRank() }
+                    }
+                    .thenBy { it.preference >= 4 }''')
+update65('var bestOrder = Int.MAX_VALUE', '''var bestOrder = Int.MAX_VALUE
+            var waitingForQuality = !allSources && !downloadOnly''')
+update65('bait && bestOrder > -4 && (better || listening) -> first + 2350L',
+         '''waitingForQuality && (running.isNotEmpty() || listening) -> first + 2000L
+                            bait && bestOrder > -4 && (better || listening) -> first + 2350L''')
+update65('bestOrder = minOf(bestOrder, usable.minOf { it.order() })',
+         '''bestOrder = minOf(bestOrder, usable.minOf { it.order() })
+                    if (usable.any { it.quality == StreamQuality.Q2160 }) waitingForQuality = false''')
+update65('val checked = mutableMapOf<HttpUrl, String?>()', '''val checked = mutableMapOf<HttpUrl, String?>()
+                // Local to this lookup. A cancelled check is not a negative cache entry.
+                val deferredUrls = mutableSetOf<HttpUrl>()
+                var fallbackDeadline = Long.MAX_VALUE''')
+update65('listOf(top, backup), 3950L, 2,', '''(listOf(top, backup) + candidates.filter {
+                                        it.voice == top.voice && it.url !in checked &&
+                                            it.quality.selectionRank() > backup.quality.selectionRank() &&
+                                            serverId(source,it) !in excludedServerIds
+                                    }.sortedByDescending { it.quality.selectionRank() })
+                                        .distinctBy { it.url }.take(4), 3950L, 4,''')
+update65('hit.first == top -> 75L', '''hits.any { it.first == top && it.second != null && it.first.url.toString() !in adUrls } -> 1L
+                                            !allSources && !downloadOnly -> 2000L''')
+start65 = src65.index('// Do not restart a cancelled slow probe')
+end65 = src65.index('\n                                ready', start65)
+src65 = src65[:start65] + '''if (ready) {
+                                    if (top.url !in checked) {
+                                        deferredUrls.add(top.url)
+                                        fallbackDeadline = seasonNow()
+                                    }
+                                    if (backup.url !in checked) deferredUrls.add(backup.url)
+                                }''' + src65[end65:]
+update65('val leader = ranked.firstOrNull()', '''val remaining = ranked.filterNot { it.url in deferredUrls }
+                val leader = remaining.firstOrNull()''')
+update65('safe == leader) ranked','safe == leader) remaining')
+update65('listOf(leader, safe) + ranked.filter', 'listOf(leader, safe) + remaining.filter')
+update65('4200L, if (allSources) 3 else 2', '4200L, if (allSources) 3 else if (downloadOnly) 2 else 4')
+update65('bestCandidate == batch.first() -> 75L', '''!downloadOnly && hits.any { it.first == batch.first() && it.first.url.toString() !in adUrls } -> 1L
+                                !downloadOnly -> minOf(2000L, (fallbackDeadline - seasonNow()).coerceAtLeast(1L))
+                                bestCandidate == batch.first() -> 75L''')
+playback65.write_text(src65)
