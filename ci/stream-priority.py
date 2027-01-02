@@ -1381,3 +1381,147 @@ update65('bestCandidate == batch.first() -> 75L', '''!downloadOnly && hits.any {
                                 !downloadOnly -> minOf(2000L, (fallbackDeadline - seasonNow()).coerceAtLeast(1L))
                                 bestCandidate == batch.first() -> 75L''')
 playback65.write_text(src65)
+
+# 66: finish the quality race and remove unreliable pre-playback downranking.
+from pathlib import Path
+import sys
+def q66_replace(s, old, new):
+    if s.count(old) != 1:
+        raise RuntimeError("Unexpected quality66 source: " + old[:100] + " (" + str(s.count(old)) + ")")
+    return s.replace(old, new)
+q66_root = Path(sys.argv[1])
+q66_p = next(q66_root.rglob("PcoreCompletionRace.kt"))
+q66_s = q66_p.read_text()
+q66_s = q66_replace(q66_s, "parallelism: Int, grace: (List<T>) -> Long? = { null }, work: suspend (I) -> List<T>)", "parallelism: Int, grace: (List<T>) -> Long? = { null },\n        stopAfter: (List<T>) -> Boolean = { false }, work: suspend (I) -> List<T>)")
+q66_s = q66_replace(q66_s, "                    val remaining = grace(result)", "                    if (stopAfter(result)) break\n                    val remaining = grace(result)")
+q66_s = q66_replace(q66_s, "                                completed[other] = entries", "                                completed[other] = entries\n                                if (stopAfter(entries)) break")
+q66_p.write_text(q66_s)
+q66_p = next(q66_root.rglob("SkazPlayback.kt"))
+q66_s = q66_p.read_text()
+# Respect previously approved ad, language and source tiers before comparing quality.
+q66_s = q66_replace(q66_s, """                    .thenByDescending { pack ->
+                        if (allSources || downloadOnly) 0 else pack.files.maxOf { it.quality.selectionRank() }
+                    }
+                    .thenBy { it.preference >= 4 }
+                    .thenBy { it.preference != -4 }""", """                    .thenBy { it.preference >= 4 }
+                    .thenBy { it.preference != -4 }
+                    .thenByDescending { pack ->
+                        if (allSources || downloadOnly) 0 else pack.files.maxOf { it.quality.selectionRank() }
+                    }""")
+q66_s = q66_replace(q66_s, "                    if (usable.any { it.quality == StreamQuality.Q2160 }) waitingForQuality = false", """                    // An unrelated UHD result must not close the search while the
+                    // selected (trusted, preferred-language) edition is still HD.
+                    val current = orderAutomatic(answers.values.flatten()).firstOrNull()
+                    waitingForQuality = !allSources && !downloadOnly &&
+                        (current == null || current.rank() < targetRank || current.voiceOrder() > 1)""")
+q66_s = q66_replace(q66_s, """                                    grace = { hits: List<Pair<Candidate,String?>> ->""", """                                    stopAfter = { hits: List<Pair<Candidate,String?>> ->
+                                        !allSources && !downloadOnly && hits.any {
+                                            it.first == top && it.second != null && it.first.url.toString() !in adUrls
+                                        }
+                                    },
+                                    grace = { hits: List<Pair<Candidate,String?>> ->""")
+q66_s = q66_replace(q66_s, "else ranked.firstOrNull {\n                    it.voice == leader.voice", "else remaining.firstOrNull {\n                    it.voice == leader.voice")
+q66_s = q66_replace(q66_s, """                        grace = { hits: List<Pair<Candidate,String>> ->""", """                        stopAfter = { hits: List<Pair<Candidate,String>> ->
+                            !allSources && !downloadOnly && hits.any {
+                                it.first == batch.first() && it.first.url.toString() !in adUrls
+                            }
+                        },
+                        grace = { hits: List<Pair<Candidate,String>> ->""")
+q66_p.write_text(q66_s)
+
+q66_p = next(q66_root.rglob("PcoreQuality.kt"))
+q66_s = q66_p.read_text()
+# This is a separate decision from adaptation during playback. No extra network probe
+# before start; preserve the current user-selected max and the mobile thermal cap.
+q66_s = q66_replace(q66_s, "    fun select(available: List<Int>, bps: Long?): Int {", """    fun startup(available: List<Int>, cap: Int): Int =
+        available.filter { it in 1..cap }.maxOrNull()
+            ?: available.filter { it > 0 }.minOrNull() ?: 0
+
+    fun select(available: List<Int>, bps: Long?): Int {""")
+begin = q66_s.index("            val rate = if (manual || files.size < 2 || selected !in batch) null")
+end = q66_s.index("            val edition = Edition",begin)
+q66_s = q66_s[:begin] + """            val rate = if (manual || files.size < 2 || selected !in batch) null
+                else recentRate(files.first())
+""" + q66_s[end:]
+if "val eligible = heights.filter { it in 1..PcoreThermal.cap.value }" in q66_s:
+    q66_s=q66_replace(q66_s, """                val heights = files.map { it.height() }
+                val eligible = heights.filter { it in 1..PcoreThermal.cap.value }
+                val target = PcoreRates.select(eligible.ifEmpty { heights },rate)""", """                val target = PcoreRates.startup(files.map { it.height() },
+                    minOf(MediaNetworkSettings.preferredHeight, PcoreThermal.cap.value))""")
+else:
+    q66_s=q66_replace(q66_s, "                val target = PcoreRates.select(files.map { it.height() },rate)", """                val target = PcoreRates.startup(files.map { it.height() }, MediaNetworkSettings.preferredHeight)""")
+q66_p.write_text(q66_s)
+
+q66_p = next(q66_root.rglob("PcoreCompletionRaceTest.kt"))
+q66_s=q66_p.read_text()
+q66_pos=q66_s.rfind("}")
+q66_s=q66_s[:q66_pos]+"""
+    @Test fun lateUhdWinsAndStopsWithoutWaitingForStraggler() = runBlocking {
+        val stopped = CompletableDeferred<Unit>()
+        val result = withTimeout(1_500L) {
+            PcoreCompletionRace.collectUntilDeadline(listOf(2160,720,1440), 5_000L, 3,
+                grace = { if (it.isNotEmpty()) 2_000L else null },
+                stopAfter = { 2160 in it }) { height ->
+                when (height) {
+                    2160 -> { delay(240); listOf(height) }
+                    720 -> { delay(10); listOf(height) }
+                    else -> try { awaitCancellation() } finally { stopped.complete(Unit) }
+                }
+            }
+        }
+        assertEquals(listOf(2160,720),result)
+        assertTrue(stopped.isCompleted)
+    }
+
+    @Test fun failedUhdLeavesPlayableFallback() = runBlocking {
+        val result = PcoreCompletionRace.collectUntilDeadline(listOf(2160,720,1080), 1_000L, 3,
+            grace = { if (it.isNotEmpty()) 500L else null },
+            stopAfter = { 2160 in it }) { height ->
+            if (height == 2160) { delay(30); emptyList() }
+            else { delay(if (height == 720) 10 else 150); listOf(height) }
+        }
+        assertEquals(listOf(720,1080),result)
+    }
+
+    @Test fun noExtraDelayWhenUhdRespondsFirst() = runBlocking {
+        val result = withTimeout(800L) {
+            PcoreCompletionRace.collectUntilDeadline(listOf(2160,720), 5_000L, 2,
+                grace = { if (it.isNotEmpty()) 2_000L else null },
+                stopAfter = { 2160 in it }) { height ->
+                if (height == 2160) listOf(height) else awaitCancellation()
+            }
+        }
+        assertEquals(listOf(2160),result)
+    }
+
+    @Test fun manualListingStillCollectsAllResults() = runBlocking {
+        val result = PcoreCompletionRace.collectUntilDeadline(listOf(2160,720), 1_000L, 2) { height ->
+            delay(if (height == 2160) 10 else 150)
+            listOf(height)
+        }
+        assertEquals(listOf(2160,720),result)
+    }
+
+    @Test fun startupPrefersMaximumWithoutBandwidthGuess() {
+        assertEquals(2160, PcoreRates.startup(listOf(720,2160,1080,1440),2160))
+        assertEquals(1440, PcoreRates.startup(listOf(720,2160,1080,1440),1440))
+        assertEquals(1080, PcoreRates.startup(listOf(720,2160,1080,1440),1080))
+        assertEquals(720, PcoreRates.startup(listOf(720),2160))
+        assertEquals(0, PcoreRates.startup(listOf(0),2160))
+        assertEquals(720, PcoreRates.select(listOf(720,1080,2160),5_000_000L))
+    }
+""" + q66_s[q66_pos:]
+q66_p.write_text(q66_s)
+
+q66_p = next(q66_root.rglob("SeasonPlaybackTest.kt"))
+q66_s = q66_p.read_text()
+q66_pos = q66_s.rfind("}")
+q66_s = q66_s[:q66_pos] + '\n    @Test fun lateUhdVariantWinsOverEarly720() = runBlocking {\n        val transport = object : SkazMediaTransport {\n            override suspend fun menu(url: HttpUrl, limit: Long): String =\n                if (url.encodedPath == "/lite/events")\n                    """[{"name":"Alloha","url":"/lite/quality"}]"""\n                else """[{"method":"play","voice_name":"Дубляж","url":"https://media.example.com/720.mp4","quality_label":"720p"},{"method":"play","voice_name":"Дубляж","url":"https://media.example.com/2160.mp4","quality_label":"2160p"}]"""\n            override suspend fun probe(url: HttpUrl, headers: Map<String,String>): String {\n                kotlinx.coroutines.delay(if (url.encodedPath == "/2160.mp4") 600L else 20L)\n                return "video/mp4"\n            }\n        }\n        val selected = SkazPlayback.Resolver(transport, CapsuleSecrets.Account("demo@example.com","qualityfixture"),\n            MediaIdentity(tmdbId=7937,tmdbType="movie",title="Demo"),false,2160,\n            origins=SkazRules.mirrors.take(1),preferResolution=true).find()\n        assertEquals(StreamQuality.Q2160,selected.first().quality)\n    }\n\n    @Test fun lateTrustedUhdProviderWinsOverEarly720() = runBlocking {\n        val transport = object : SkazMediaTransport {\n            override suspend fun menu(url: HttpUrl, limit: Long): String =\n                when (url.encodedPath) {\n                    "/lite/events" -> """[{"name":"Alloha","url":"/lite/sd"},{"name":"Filmix","url":"/lite/uhd"}]"""\n                    "/lite/sd" -> """{"method":"play","voice_name":"Дубляж","url":"https://media.example.com/720.mp4","quality_label":"720p"}"""\n                    else -> """{"method":"play","voice_name":"Дубляж","url":"https://media.example.com/2160.mp4","quality_label":"2160p"}"""\n                }\n            override suspend fun probe(url: HttpUrl, headers: Map<String,String>): String {\n                kotlinx.coroutines.delay(if (url.encodedPath == "/2160.mp4") 600L else 20L)\n                return "video/mp4"\n            }\n        }\n        val selected = SkazPlayback.Resolver(transport, CapsuleSecrets.Account("demo@example.com","qualityfixture"),\n            MediaIdentity(tmdbId=7938,tmdbType="movie",title="Demo"),false,2160,\n            origins=SkazRules.mirrors.take(1),preferResolution=true).find()\n        assertEquals(StreamQuality.Q2160,selected.first().quality)\n    }\n' + q66_s[q66_pos:]
+q66_p.write_text(q66_s)
+# Update package version without changing signing or the existing CI workflow.
+q66_tv = q66_root / "app/build.gradle.kts"
+if q66_tv.exists():
+    q66_tv.write_text(q66_replace(q66_replace(q66_tv.read_text(), "versionCode = 1144", "versionCode = 1145"), 'versionName = "1.1.65"', 'versionName = "1.1.66"'))
+else:
+    q66_v = q66_root / "iosApp/Configuration/Version.xcconfig"
+    q66_v.write_text(q66_replace(q66_replace(q66_v.read_text(), "CURRENT_PROJECT_VERSION=224", "CURRENT_PROJECT_VERSION=225"), "MARKETING_VERSION=1.0.65", "MARKETING_VERSION=1.0.66"))
+print("Pcore 66: immediate UHD winner, retained fallback, maximum startup quality")
