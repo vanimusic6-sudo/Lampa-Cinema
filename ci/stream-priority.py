@@ -1412,7 +1412,7 @@ q66_s = q66_replace(q66_s, "                    if (usable.any { it.quality == S
                     // selected (trusted, preferred-language) edition is still HD.
                     val current = orderAutomatic(answers.values.flatten()).firstOrNull()
                     waitingForQuality = !allSources && !downloadOnly &&
-                        (current == null || current.rank() < targetRank || current.voiceOrder() > 1)""")
+                        (current == null || current.rank() < targetRank)""")
 q66_s = q66_replace(q66_s, """                                    grace = { hits: List<Pair<Candidate,String?>> ->""", """                                    stopAfter = { hits: List<Pair<Candidate,String?>> ->
                                         !allSources && !downloadOnly && hits.any {
                                             it.first == top && it.second != null && it.first.url.toString() !in adUrls
@@ -1520,8 +1520,8 @@ q66_p.write_text(q66_s)
 # Update package version without changing signing or the existing CI workflow.
 q66_tv = q66_root / "app/build.gradle.kts"
 if q66_tv.exists():
-    q66_tv.write_text(q66_replace(q66_replace(q66_tv.read_text(), "versionCode = 1144", "versionCode = 1145"), 'versionName = "1.1.65"', 'versionName = "1.1.66"'))
+    q66_tv.write_text(q66_replace(q66_replace(q66_tv.read_text(), "versionCode = 1144", "versionCode = 1146"), 'versionName = "1.1.65"', 'versionName = "1.1.67"'))
 else:
     q66_v = q66_root / "iosApp/Configuration/Version.xcconfig"
-    q66_v.write_text(q66_replace(q66_replace(q66_v.read_text(), "CURRENT_PROJECT_VERSION=224", "CURRENT_PROJECT_VERSION=225"), "MARKETING_VERSION=1.0.65", "MARKETING_VERSION=1.0.66"))
-print("Pcore 66: immediate UHD winner, retained fallback, maximum startup quality")
+    q66_v.write_text(q66_replace(q66_replace(q66_v.read_text(), "CURRENT_PROJECT_VERSION=224", "CURRENT_PROJECT_VERSION=226"), "MARKETING_VERSION=1.0.65", "MARKETING_VERSION=1.0.67"))
+print("Pcore 67: full-quality winner never waits for unrelated unlabeled source; retained bounded voice grace")
