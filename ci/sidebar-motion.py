@@ -1532,3 +1532,295 @@ else:
     q66_v = q66_root / "iosApp/Configuration/Version.xcconfig"
     q66_v.write_text(q66_replace(q66_replace(q66_v.read_text(), "CURRENT_PROJECT_VERSION=224", "CURRENT_PROJECT_VERSION=226"), "MARKETING_VERSION=1.0.65", "MARKETING_VERSION=1.0.67"))
 print("Pcore 67: full-quality winner never waits for unrelated unlabeled source; retained bounded voice grace")
+
+
+# TV-only quality and recovery policy (68)
+from pathlib import Path
+import sys
+root68=Path(sys.argv[1])
+def replace68(p, old, new):
+    t=p.read_text()
+    assert t.count(old)==1,(str(p),old[:100],t.count(old))
+    p.write_text(t.replace(old,new))
+p68=next(root68.rglob("SkazPlayback.kt"))
+replace68(p68, 'PcoreQuality.prepare(found, http, allSources)', 'PcoreQuality.prepare(found, http, allSources, request.tvBackup)')
+replace68(p68, 'private val series = identity.tmdbType == "tv"', '''private val series = identity.tmdbType == "tv"
+        private val tvUhd = preferResolution && !allSources && !downloadOnly && heightCap >= 2160
+        private var filmixListed = false
+        var tvBackup: VideoServer? = null
+            private set''')
+# Clean, language-compatible, trusted UHD first. Preserve the special ad mitigation
+# and reserve tier, then distinguish Alloha before Filmix even if Filmix responds sooner.
+replace68(p68, '''                    .thenBy { !bait && it.voice >= 50 }
+                    .thenBy { !allSources && !downloadOnly && it.voice > 1 && it.voice < 50 }
+                    .thenBy { it.preference >= 4 }
+                    .thenBy { it.preference != -4 }''', '''                    .thenBy { it.preference >= 4 }
+                    .thenBy { it.preference != -4 }
+                    .thenBy { pack ->
+                        if (!tvUhd || pack.files.none { it.quality == StreamQuality.Q2160 }) 2
+                        else when (pack.key.family) {
+                            "alloha" -> 0
+                            "filmix" -> 1
+                            else -> 2
+                        }
+                    }
+                    .thenBy { !bait && it.voice >= 50 }
+                    .thenBy { !allSources && !downloadOnly && it.voice > 1 && it.voice < 50 }''')
+# For ordinary results retain previous tier order (ad and language before provider reserve).
+# Above moves reserve before unknown for all result types: instead keep original tiers
+# and add the pair-specific UHD criterion immediately before the voice buckets.
+replace68(p68, '''                    .thenBy { it.preference >= 4 }
+                    .thenBy { it.preference != -4 }
+                    .thenBy { pack ->
+                        if (!tvUhd || pack.files.none { it.quality == StreamQuality.Q2160 }) 2
+                        else when (pack.key.family) {
+                            "alloha" -> 0
+                            "filmix" -> 1
+                            else -> 2
+                        }
+                    }
+                    .thenBy { !bait && it.voice >= 50 }
+                    .thenBy { !allSources && !downloadOnly && it.voice > 1 && it.voice < 50 }''', '''                    .thenBy { pack ->
+                        if (!tvUhd || bait || pack.files.none { it.quality == StreamQuality.Q2160 }) 2
+                        else when (pack.key.family) {
+                            "alloha" -> 0
+                            "filmix" -> 1
+                            else -> 2
+                        }
+                    }
+                    .thenBy { !bait && it.voice >= 50 }
+                    .thenBy { !allSources && !downloadOnly && it.voice > 1 && it.voice < 50 }
+                    .thenBy { it.preference >= 4 }
+                    .thenBy { it.preference != -4 }''')
+replace68(p68, '''            if (!allSources && !denied.get()) {
+                val provider''', '''            if (tvUhd && result.firstOrNull()?.let {
+                    it.family() == "filmix" && it.quality == StreamQuality.Q2160 && !it.hasAds()
+                } == true) {
+                tvBackup = ranked.filter { it.family() == "alloha" && !it.hasAds() && it.voiceOrder() < 90 }
+                    .maxWithOrNull(compareBy<VideoServer> { it.quality.selectionRank() }.thenByDescending { it.voiceOrder() })
+            }
+            if (!allSources && !denied.get()) {
+                val provider''')
+replace68(p68, 'if (canIndex && fast == null && provider != null && best != null && best.voiceOrder() <= 7) {', '''if (canIndex && fast == null && provider != null && best != null && best.voiceOrder() <= 7 &&
+                    (!tvUhd || best.family() != "filmix" && (!filmixListed || best.rank() >= targetRank))) {''')
+replace68(p68, 'if (SkazRules.allowed(family) && name.isNotEmpty()) sources[family] = Source(name, path, family, row.adSignal())', '''if (SkazRules.allowed(family) && name.isNotEmpty()) {
+                            if (family == "filmix") filmixListed = true
+                            sources[family] = Source(name, path, family, row.adSignal())
+                        }''')
+replace68(p68, '''                        when {
+                            waitingForQuality && (running.isNotEmpty() || listening) -> first + 2000L''', '''                        val winner = orderAutomatic(answers.values.flatten()).firstOrNull()
+                        val waitingForAlloha = tvUhd && winner?.family() == "filmix" &&
+                            winner.quality == StreamQuality.Q2160 &&
+                            (running.any { it.family == "alloha" && !it.ad && !avoid(it.family) } ||
+                                listening && answers.keys.none { it.family == "alloha" })
+                        when {
+                            waitingForAlloha -> first + 2000L
+                            waitingForQuality && (running.isNotEmpty() || listening) -> first + 2000L''')
+# If full UHD was not found in both providers, re-check after a bounded cache lifetime.
+# Never keep Filmix season-only fast path; Alloha must be reconsidered for each episode.
+replace68(p68, '''            if (avoid(saved.indexes.first().source.family)) return null''', '''            if (avoid(saved.indexes.first().source.family)) return null
+            if (tvUhd && (saved.indexes.first().source.family == "filmix" ||
+                    saved.quality < targetRank && (saved.indexes.size > 1 || seasonNow() - saved.savedAt > 60_000L))) {
+                Playlists.discard(key,saved)
+                return null
+            }''')
+# Ensure returning lower-quality Alloha while Filmix is still running does not trim the wait.
+# existing 2-second progressive grace already handles this.
+p68=next(root68.rglob("PcoreQuality.kt"))
+replace68(p68, 'private data class Edition(val files: List<VideoServer>,val http: SkazHttp,val bps: Long?,val at: Long)', '''private data class Edition(val files: List<VideoServer>,val http: SkazHttp,val bps: Long?,val at: Long,
+        val tvBackup: VideoServer? = null)''')
+replace68(p68, 'suspend fun prepare(found: List<VideoServer>, http: SkazHttp, manual: Boolean): List<VideoServer> {', '''suspend fun prepare(found: List<VideoServer>, http: SkazHttp, manual: Boolean, tvBackup: VideoServer? = null): List<VideoServer> {''')
+replace68(p68, 'val edition = Edition(files,http,rate,SystemClock.elapsedRealtime())', '''val edition = Edition(files,http,rate,SystemClock.elapsedRealtime(), if (!manual && selected in batch) tvBackup else null)''')
+replace68(p68, '''        return if (manual) found else listOf(selected)
+    }
+
+    fun isMir''', '''        if (tvBackup != null && !manual) {
+            catalog.put(tvBackup.url, Edition(listOf(tvBackup),http,null,SystemClock.elapsedRealtime()))
+        }
+        return if (manual) found else listOf(selected)
+    }
+
+    private fun fresh(url: String): Edition? = catalog.get(url)?.takeIf {
+        SystemClock.elapsedRealtime() - it.at in 0L..1_800_000L
+    }
+    fun isFilmixUhd(url: String): Boolean = fresh(url)?.files?.any {
+        it.url == url && it.quality == StreamQuality.Q2160 &&
+            SkazRules.family(it.name.substringBefore(" · ")) == "filmix" && !it.advertised
+    } == true
+    fun verifiedAlloha(url: String): VideoServer? = fresh(url)?.files?.firstOrNull {
+        it.url == url && SkazRules.family(it.name.substringBefore(" · ")) == "alloha" &&
+            !it.advertised && PcoreVoicePriority.rank(it.name.substringAfter(" · ", "").removeSuffix(" · HDR"),
+                SkazRules.voiceRank(it.name.substringAfter(" · ", "").removeSuffix(" · HDR"))) < 90 &&
+            it.height() in 1..MediaNetworkSettings.preferredHeight
+    }
+    fun backup(url: String): VideoServer? = fresh(url)?.tvBackup?.let { verifiedAlloha(it.url) }
+
+    fun isMir''')
+replace68(p68, 'fun bind(player: ExoPlayer, url: String, switch: (VideoServer,Long)->Unit): ()->Unit {', '''fun bind(player: ExoPlayer, url: String, unstableFilmix: (String)->Boolean = { false },
+        switch: (VideoServer,Long)->Unit): ()->Unit {''')
+replace68(p68, 'val session = Session(player, url, group, fixed, switch)', 'val session = Session(player, url, group, fixed, unstableFilmix, switch)')
+replace68(p68, 'initialQuality: Int, val switch: (VideoServer, Long) -> Unit)', 'initialQuality: Int, val unstableFilmix: (String)->Boolean, val switch: (VideoServer, Long) -> Unit)')
+replace68(p68, '''                if (files.size <= 1) return@launch
+                // A rebuffer invalidates''', '''                // A single brief rebuffer is normal. Switch providers only after
+                // the UHD player has remained buffering for five seconds.
+                if (isFilmixUhd(current.url)) {
+                    delay( (5_000L - (if (played) maxOf(1300L, 5000L - (now()-since)) else 3400L)).coerceIn(0L, 5_000L) )
+                    if (!live() || ticket!=generation || manual!=0 || !player.playWhenReady ||
+                        player.playbackState!=Player.STATE_BUFFERING) return@launch
+                    if (unstableFilmix(current.url)) return@launch
+                }
+                if (files.size <= 1) return@launch
+                // A rebuffer invalidates''')
+# Main player owns source changes, preserving position/settings and not misreporting source.
+p68=next(root68.rglob("PlayerRuntimeControllerInitialization.kt"))
+replace68(p68, 'com.nuvio.capsule.PcoreQuality.bind(this,url) { option, position ->', '''com.nuvio.capsule.PcoreQuality.bind(this,url,
+                    unstableFilmix = { failed ->
+                        _exoPlayer === this && currentStreamUrl == failed && tryPcoreTvFilmixRecovery(buffering = true)
+                    }) { option, position ->''')
+replace68(p68, '                        val timeoutError = error.findCause<SocketTimeoutException>()', '''                        if (error.errorCode in 2000..2999 && tryPcoreTvFilmixRecovery(buffering = false)) return
+                        val timeoutError = error.findCause<SocketTimeoutException>()''')
+p68=next(root68.rglob("PlayerRuntimeControllerStreams.kt"))
+# Reuse source loading and the real switchToSourceStream path; use only independently verified
+# Alloha backups, never a different unverified provider, and don't interrupt a recovered player.
+p68.write_text(p68.read_text()+'''
+internal fun PlayerRuntimeController.tryPcoreTvFilmixRecovery(buffering: Boolean): Boolean {
+    val failed = currentStreamUrl
+    val quality = com.nuvio.capsule.PcoreQuality
+    if (!quality.isFilmixUhd(failed)) return false
+    if (pcoreRecoveryJob?.isActive == true) return true
+    val identity = currentVideoId ?: contentId ?: return false
+    if (pcoreRecoveryVideo != identity) {
+        pcoreRecoveryVideo = identity
+        pcoreFailedSourceUrls.clear()
+    }
+    if (pcoreFailedSourceUrls.size >= 4 || !pcoreFailedSourceUrls.add(failed)) return false
+    fun stillCurrent() = currentStreamUrl == failed && (currentVideoId ?: contentId) == identity &&
+        (!buffering || _exoPlayer?.let { it.playWhenReady && it.playbackState == androidx.media3.common.Player.STATE_BUFFERING } == true)
+    pcoreRecoveryJob = scope.launch {
+        // Yield out of Media3's listener dispatch before releasing its player.
+        kotlinx.coroutines.yield()
+        try {
+            if (!stillCurrent()) return@launch
+            var backup = quality.backup(failed)
+            if (backup == null) {
+                loadSourceStreams(forceRefresh = true, manualSelection = true)
+                repeat(36) {
+                    if (!stillCurrent()) return@launch
+                    val available = _uiState.value.sourceAllStreams.mapNotNull {
+                        it.getStreamUrl()?.let(quality::verifiedAlloha)
+                    }.filterNot { it.url in pcoreFailedSourceUrls }
+                    backup = available.maxByOrNull { it.quality.rank }
+                    if (backup != null) return@repeat
+                    if (!_uiState.value.isLoadingSourceStreams) return@repeat
+                    delay(350L)
+                }
+            }
+            if (!stillCurrent()) return@launch
+            val next = backup?.takeUnless { it.url in pcoreFailedSourceUrls }
+            if (next != null) {
+                pcoreRecoveryJob = null
+                switchToSourceStream(Stream(name = "Capsule Online · " + next.quality.label,
+                    title = next.name, description = next.name, url = next.url,
+                    ytId = null, infoHash = null, fileIdx = null, externalUrl = null,
+                    behaviorHints = com.nuvio.tv.domain.model.StreamBehaviorHints(
+                        notWebReady = next.headers.isNotEmpty(), bingeGroup = next.name, countryWhitelist = null,
+                        proxyHeaders = com.nuvio.tv.domain.model.ProxyHeaders(request = next.headers, response = null)),
+                    addonName = "Capsule Online", addonLogo = null))
+            } else if (!buffering) {
+                _uiState.update { it.copy(error = "Filmix: не найден проверенный резерв Alloha", isBuffering = false, showLoadingOverlay = false) }
+            }
+        } finally {
+            if (pcoreRecoveryJob === kotlin.coroutines.coroutineContext[kotlinx.coroutines.Job]) pcoreRecoveryJob = null
+        }
+    }
+    return true
+}
+'''.replace('repeat(36) {','for (attempt in 0 until 36) {').replace('return@repeat','break'))
+p68=next(root68.rglob("SkazPlaybackTest.kt"))
+# Test actual provider selection and fallback through Resolver, not a separate comparator.
+replace68(p68, '    private inner class Fixture(', '''    @Test fun tvUhdFilmixBeatsAlloha1080EvenWithDifferentVoiceLabels() = runBlocking {
+        val fixture = Fixture(mapOf(
+            "/lite/events" to """[{"name":"Alloha","url":"/lite/alloha"},{"name":"Filmix","url":"/lite/filmix"}]""",
+            "/lite/alloha" to """{"method":"play","voice_name":"Дубляж","quality":{"1080p":"/alloha.m3u8"}}""",
+            "/lite/filmix" to """{"method":"play","voice_name":"LostFilm","quality":{"2160p":"/filmix.m3u8"}}"""
+        ), delays = mapOf("/lite/filmix" to 600L))
+        val resolver = SkazPlayback.Resolver(fixture, account, MediaIdentity(16801,"movie",title="Film"),
+            false,2160,preferResolution=true,origins=SkazRules.mirrors.take(1))
+        assertEquals("Filmix · LostFilm",resolver.find().first().name)
+        assertEquals("Alloha · Дубляж",resolver.tvBackup?.name)
+        assertEquals(StreamQuality.Q1080,resolver.tvBackup?.quality)
+    }
+
+    @Test fun tvAllohaUhdWinsEvenIfFilmixRepliesFirst() = runBlocking {
+        val fixture = Fixture(mapOf(
+            "/lite/events" to """[{"name":"Alloha","url":"/lite/alloha"},{"name":"Filmix","url":"/lite/filmix"}]""",
+            "/lite/alloha" to """{"method":"play","voice_name":"LostFilm","quality":{"2160p":"/alloha.m3u8"}}""",
+            "/lite/filmix" to """{"method":"play","voice_name":"Дубляж","quality":{"2160p":"/filmix.m3u8"}}"""
+        ), delays = mapOf("/lite/alloha" to 700L))
+        val resolver = SkazPlayback.Resolver(fixture, account, MediaIdentity(16802,"movie",title="Film"),
+            false,2160,preferResolution=true,origins=SkazRules.mirrors.take(1))
+        assertEquals("Alloha · LostFilm",resolver.find().first().name)
+        assertEquals(null,resolver.tvBackup)
+    }
+
+    @Test fun tvDeadOrForeignFilmixUhdNeverDisplacesPlayableAlloha() = runBlocking {
+        for (filmix in listOf(
+            """{"method":"play","voice_name":"Дубляж","quality":{"2160p":"/dead.m3u8"}}""",
+            """{"method":"play","voice_name":"English","quality":{"2160p":"/filmix.m3u8"}}""",
+            """{"method":"play","voice_name":"Дубляж","preroll":true,"quality":{"2160p":"/filmix.m3u8"}}"""
+        )) {
+            val fixture = Fixture(mapOf(
+                "/lite/events" to """[{"name":"Alloha","url":"/lite/alloha"},{"name":"Filmix","url":"/lite/filmix"}]""",
+                "/lite/alloha" to """{"method":"play","voice_name":"Дубляж","quality":{"1080p":"/alloha.m3u8"}}""",
+                "/lite/filmix" to filmix
+            ))
+            val result = SkazPlayback.Resolver(fixture, account, MediaIdentity(16803,"movie",title="Film"),
+                false,2160,preferResolution=true,origins=SkazRules.mirrors.take(1)).find()
+            assertEquals("Alloha · Дубляж",result.first().name)
+        }
+    }
+    private inner class Fixture(''')
+p68=root68/"app/build.gradle.kts"
+replace68(p68,"versionCode = 1146","versionCode = 1147")
+replace68(p68,'versionName = "1.1.67"','versionName = "1.1.68"')
+print("Pcore TV 68: quality-first Alloha/Filmix, validated Alloha recovery, bounded fallback")
+p68=next(root68.rglob("SkazPlayback.kt"))
+replace68(p68, '''            val candidates = mutableListOf<Candidate>()
+            val manualResults''','''            val candidates = mutableListOf<Candidate>()
+            val providerUhd = tvUhd && !bait && source.family in setOf("alloha","filmix")
+            fun uhd(candidate: Candidate): Boolean =
+                providerUhd && candidate.voiceRank < 90 && candidate.quality == StreamQuality.Q2160
+            val manualResults''')
+replace68(p68, '''                val order = compareBy<Candidate> { it.url.toString() in adUrls }.thenBy { it.voiceRank }.thenByDescending { it.quality.selectionRank() }''','''                val order = compareBy<Candidate> { it.url.toString() in adUrls }
+                    .thenBy { it.voiceRank >= 90 }.thenBy { !uhd(it) }
+                    .thenBy { it.voiceRank }.thenByDescending { it.quality.selectionRank() }''')
+replace68(p68, '''                        if (best.url !in adUrls && (next.voiceRank > best.voiceOrder() ||
+                            (next.voiceRank == best.voiceOrder() && next.quality.selectionRank() <= best.rank()))) break''','''                        if (best.url !in adUrls && (!uhd(next) || best.quality == StreamQuality.Q2160) &&
+                            (next.voiceRank > best.voiceOrder() ||
+                                (next.voiceRank == best.voiceOrder() && next.quality.selectionRank() <= best.rank()))) break''')
+replace68(p68, '''                    }.thenBy { it.first.url.toString() in adUrls }.thenBy { it.first.voiceRank })?.first?.voice ?: continue''','''                    }.thenBy { it.first.url.toString() in adUrls }.thenBy { !uhd(it.first) }
+                        .thenBy { it.first.voiceRank })?.first?.voice ?: continue''')
+p68=next(root68.rglob("PcoreQuality.kt"))
+replace68(p68, '''                delay(if (played) maxOf(1300L, 5000L - (now()-since)) else 3400L)''','''                delay(if (file?.let { isFilmixUhd(it.url) } == true) 5000L
+                    else if (played) maxOf(1300L, 5000L - (now()-since)) else 3400L)''')
+replace68(p68, '''                    delay( (5_000L - (if (played) maxOf(1300L, 5000L - (now()-since)) else 3400L)).coerceIn(0L, 5_000L) )
+                    if (!live() || ticket!=generation || manual!=0 || !player.playWhenReady ||
+                        player.playbackState!=Player.STATE_BUFFERING) return@launch
+''','')
+p68=next(root68.rglob("SkazPlaybackTest.kt"))
+replace68(p68, '    @Test fun tvDeadOrForeignFilmixUhdNeverDisplacesPlayableAlloha()', '''    @Test fun tvAllohaUhdInAnotherRussianVoiceStillBeatsFilmix() = runBlocking {
+        val fixture = Fixture(mapOf(
+            "/lite/events" to """[{"name":"Alloha","url":"/lite/alloha"},{"name":"Filmix","url":"/lite/filmix"}]""",
+            "/lite/alloha" to """{"type":"movie","data":[{"method":"play","voice_name":"Дубляж","quality":{"1080p":"/dub.m3u8"}},{"method":"play","voice_name":"LostFilm","quality":{"2160p":"/alloha.m3u8"}}]}""",
+            "/lite/filmix" to """{"method":"play","voice_name":"Дубляж","quality":{"2160p":"/filmix.m3u8"}}"""
+        ), delays = mapOf("/lite/alloha" to 400L))
+        val result = SkazPlayback.Resolver(fixture, account, MediaIdentity(16804,"movie",title="Film"),
+            false,2160,preferResolution=true,origins=SkazRules.mirrors.take(1)).find()
+        assertEquals("Alloha · LostFilm",result.first().name)
+        assertEquals(StreamQuality.Q2160,result.first().quality)
+    }
+    @Test fun tvDeadOrForeignFilmixUhdNeverDisplacesPlayableAlloha()''')
+p68=next(root68.rglob("SkazPlayback.kt"))
+replace68(p68,'Playlists.save(key, Playlist(reordered, saved.voice, saved.quality, seasonNow()))','Playlists.save(key, Playlist(reordered, saved.voice, saved.quality, saved.savedAt))')
+p68=next(root68.rglob("PcoreQuality.kt"))
+replace68(p68,'fun isFilmixUhd(url: String): Boolean = fresh(url)?.files?.any {','fun isFilmixUhd(url: String): Boolean = catalog.get(url)?.files?.any {')
